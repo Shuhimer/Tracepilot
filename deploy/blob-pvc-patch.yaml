@@ -1,0 +1,12 @@
+spec:
+  strategy: {type: Recreate, rollingUpdate: null}
+  template:
+    spec:
+      securityContext: {fsGroup: 10001}
+      containers:
+      - name: web
+        env: [{name: BLOB_ROOT, value: /files}]
+        volumeMounts: [{name: files, mountPath: /files}]
+      volumes:
+      - name: files
+        persistentVolumeClaim: {claimName: workspace-files}

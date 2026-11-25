@@ -1,7 +1,7 @@
-import csv
+from . import blobs
 import hashlib
 import hmac
-import io
+from pathlib import PurePosixPath
 import json
 import os
 from uuid import UUID, uuid4
@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from flask import Flask, abort, g, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, url_for
 from werkzeug.security import check_password_hash
 
 app = Flask(__name__)
@@ -44,7 +44,7 @@ def authenticate():
 def headers(response):
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'"
     return response
 
 
@@ -57,10 +57,9 @@ def health():
 def home():
     with db() as c:
         stores = c.execute("SELECT * FROM personal_storage WHERE owner_id=%s ORDER BY name", (g.owner,)).fetchall()
-        files = c.execute("SELECT d.id,d.name,s.name AS storage FROM dataset d JOIN personal_storage s ON s.id=d.storage_id WHERE owner_id=%s ORDER BY d.name", (g.owner,)).fetchall()
-        sessions = c.execute("SELECT a.id,d.name,a.expires_at FROM analysis_session a JOIN dataset d ON d.id=a.dataset_id WHERE owner_id=%s AND expires_at>now() ORDER BY expires_at DESC", (g.owner,)).fetchall()
+        sessions = c.execute("SELECT a.id,s.name,a.expires_at FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC", (g.owner,)).fetchall()
         pubs = c.execute("SELECT id,report->>'title' AS title FROM publication WHERE owner_id=%s OR %s=ANY(readers)", (g.owner,g.owner)).fetchall()
-    return render_template("home.html", stores=stores, files=files, sessions=sessions, pubs=pubs)
+    return render_template("home.html", stores=stores, sessions=sessions, pubs=pubs)
 
 
 @app.post("/storage")
@@ -73,37 +72,93 @@ def storage():
     return redirect("/")
 
 
+def valid_path(value, empty=False):
+    if empty and not value:
+        return ""
+    if not value or len(value)>1024 or any(ord(ch)<32 or ch==chr(92) for ch in value) or any(p in ("",".","..") or len(p.encode())>255 for p in value.split("/")):
+        abort(400)
+    return value
+
+
+def owned(c,sid,lock=False):
+    sql="SELECT * FROM personal_storage WHERE id=%s AND owner_id=%s"
+    row=c.execute(sql+(" FOR UPDATE" if lock else ""), (sid,g.owner)).fetchone()
+    if not row: abort(404)
+    return row
+
+
+@app.get("/storage/<uuid:sid>")
+def explore(sid):
+    folder=valid_path(request.args.get("folder",""),empty=True)
+    prefix=folder+"/" if folder else ""
+    with db() as c:
+        store=owned(c,sid)
+        rows=c.execute("SELECT path,size_bytes FROM workspace_file WHERE storage_id=%s AND starts_with(path,%s) ORDER BY path",(sid,prefix)).fetchall()
+    dirs=set()
+    files=[]
+    for row in rows:
+        name=row["path"][len(prefix):]
+        if "/" in name: dirs.add(name.split("/")[0])
+        else: files.append(dict(row,name=name))
+    return render_template("files.html",store=store,folder=folder,prefix=prefix,dirs=sorted(dirs),files=files)
+
+
+def file_bytes(c,sid,path):
+    row=c.execute("SELECT f.blob,d.csv_text FROM workspace_file f LEFT JOIN dataset d ON d.id=f.legacy_id WHERE f.storage_id=%s AND path=%s",(sid,path)).fetchone()
+    if not row: abort(404)
+    return blobs.read(sid,row["blob"]) if row["blob"] else row["csv_text"].encode()
+
+
+@app.get("/storage/<uuid:sid>/download")
+def download(sid):
+    from flask import send_file
+    from io import BytesIO
+    path=valid_path(request.args["path"])
+    with db() as c:
+        owned(c,sid)
+        return send_file(BytesIO(file_bytes(c,sid,path)),as_attachment=True,download_name=PurePosixPath(path).name,mimetype="application/octet-stream")
+
+
 @app.post("/storage/<uuid:sid>/files")
 def upload(sid):
-    source = request.files["file"]
-    try:
-        data = source.read().decode("utf-8-sig")
-        if not next(csv.reader(io.StringIO(data)), []) or "\x00" in data:
-            abort(400)
-    except (UnicodeError,csv.Error):
-        abort(400)
+    source=request.files["file"]
+    folder=valid_path(request.form.get("folder",""),empty=True)
+    name=valid_path(source.filename)
+    if "/" in name: abort(400)
+    path=valid_path(folder+"/"+name if folder else name)
     with db() as c:
-        if not c.execute("INSERT INTO dataset(storage_id,name,csv_text) SELECT id,%s,%s FROM personal_storage WHERE id=%s AND owner_id=%s RETURNING id", ((source.filename or "data.csv")[:150],data,sid,g.owner)).fetchone():
-            abort(404)
-    return redirect("/")
+        owned(c,sid,lock=True)
+        if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
+            abort(409,description="분석이 끝나면 다시 업로드하세요.")
+        if c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND (starts_with(path,%s) OR starts_with(%s,path||'/'))",(sid,path+"/",path)).fetchone():
+            abort(409)
+        data=source.read()
+        blob=uuid4()
+        blobs.put(sid,blob,data)
+        c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
+            ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,len(data)))
+    return redirect(url_for("explore",sid=sid,folder=folder))
 
 
 @app.post("/sessions")
 def create_session():
     with db() as c:
-        row = c.execute("INSERT INTO analysis_session(owner_id,storage_id,dataset_id) SELECT owner_id,s.id,d.id FROM dataset d JOIN personal_storage s ON s.id=d.storage_id WHERE d.id=%s AND owner_id=%s RETURNING id", (request.form["dataset"],g.owner)).fetchone()
-        if not row:
-            abort(404)
-    return redirect(url_for("conversation", sid=row["id"]))
+        store=owned(c,request.form["storage"])
+        row=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES (%s,%s) RETURNING id",(g.owner,store["id"])).fetchone()
+    return redirect(url_for("conversation",sid=row["id"]))
 
 
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.*,d.name FROM analysis_session a JOIN dataset d ON d.id=a.dataset_id WHERE a.id=%s AND owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.storage_id,s.name FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         runs = c.execute("SELECT id,prompt,answer,status,report FROM analysis_run WHERE session_id=%s ORDER BY created_at,id", (sid,)).fetchall()
+        for run in runs:
+            run["events"]=c.execute("SELECT kind,body FROM chat_event WHERE run_id=%s ORDER BY id",(run["id"],)).fetchall()
+    if request.args.get("fragment")=="1":
+        return render_template("turns.html",runs=runs)
     return render_template("session.html", session=session, runs=runs, key=uuid4())
 
 
@@ -168,8 +223,8 @@ def unpublish(pid):
 def active_run(c, rid):
     if not hmac.compare_digest(request.headers.get("Authorization",""), "Bearer " + token(rid)):
         abort(403)
-    row = c.execute("""SELECT r.prompt,a.transcript,d.csv_text,d.id AS dataset_id,a.id AS sid
-        FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id JOIN dataset d ON d.id=a.dataset_id
+    row = c.execute("""SELECT r.prompt,a.transcript,a.storage_id,a.dataset_id,a.id AS sid
+        FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
         WHERE r.id=%s AND status='running' AND a.expires_at>now()""", (rid,)).fetchone()
     if not row:
         abort(404)
@@ -179,7 +234,37 @@ def active_run(c, rid):
 @app.get("/internal/<uuid:rid>/input")
 def job_input(rid):
     with db() as c:
-        return jsonify(active_run(c,rid))
+        row=active_run(c,rid)
+        row["files"]=c.execute("SELECT path FROM workspace_file WHERE storage_id=%s ORDER BY path",(row["storage_id"],)).fetchall()
+        if row["dataset_id"]:
+            row["legacy_path"]=c.execute("SELECT csv_text FROM dataset WHERE id=%s",(row["dataset_id"],)).fetchone()["csv_text"]
+        return jsonify(row)
+
+
+@app.route("/internal/<uuid:rid>/file",methods=["GET","PUT","DELETE"])
+def worker_file(rid):
+    path=valid_path(request.args["path"])
+    with db() as c:
+        storage=active_run(c,rid)["storage_id"]
+        if request.method=="GET": return Response(file_bytes(c,storage,path),mimetype="application/octet-stream")
+        data=request.get_data()
+        blob=None
+        if request.method=="PUT":
+            blob=uuid4()
+            blobs.put(storage,blob,data)
+        c.execute("""INSERT INTO workspace_change VALUES (%s,%s,%s,%s)
+            ON CONFLICT(run_id,path) DO UPDATE SET blob=excluded.blob,size_bytes=excluded.size_bytes""",(rid,path,blob,len(data)))
+    return "",204
+
+
+@app.post("/internal/<uuid:rid>/event")
+def worker_event(rid):
+    with db() as c:
+        active_run(c,rid)
+        event=request.get_json()
+        if event.get("kind") not in ("text","tool","output") or not isinstance(event.get("body"),str): abort(400)
+        c.execute("INSERT INTO chat_event(run_id,kind,body) VALUES (%s,%s,%s)",(rid,event["kind"],event["body"][:16000]))
+    return "",204
 
 
 @app.post("/internal/<uuid:rid>/result")

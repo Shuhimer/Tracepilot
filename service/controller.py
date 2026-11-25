@@ -20,9 +20,13 @@ def schedule(core,batch,run):
     rid = str(run["id"])
     name = "run-"+rid
     pvc = "data-"+str(run["storage_id"])
-    ensure(core.create_namespaced_persistent_volume_claim,{
-        "metadata":{"name":pvc},"spec":{"accessModes":["ReadWriteOncePod"],
-        "storageClassName":os.environ["STORAGE_CLASS"],"resources":{"requests":{"storage":"2Gi"}}}})
+    if os.getenv("S3_BUCKET"):
+        volume={"emptyDir":{"sizeLimit":"2Gi"}}
+    else:
+        volume={"persistentVolumeClaim":{"claimName":pvc}}
+        ensure(core.create_namespaced_persistent_volume_claim,{
+            "metadata":{"name":pvc},"spec":{"accessModes":["ReadWriteOncePod"],
+            "storageClassName":os.environ["STORAGE_CLASS"],"resources":{"requests":{"storage":"2Gi"}}}})
     env = {"RUN_URL":os.environ["INTERNAL_URL"]+"/internal/"+rid,"RUN_TOKEN":token(rid),"MODEL_ID":os.environ["MODEL_ID"]}
     container = {"name":"analysis","image":os.environ["WORKER_IMAGE"],"command":["python","-m","service.worker"],
         "env":[{"name":k,"value":v} for k,v in env.items()],
@@ -31,7 +35,7 @@ def schedule(core,batch,run):
         "volumeMounts":[{"name":"workspace","mountPath":"/workspace"},{"name":"tmp","mountPath":"/tmp"}]}
     pod = {"restartPolicy":"Never","automountServiceAccountToken":False,"runtimeClassName":os.environ["RUNTIME_CLASS"],
         "securityContext":{"runAsNonRoot":True,"runAsUser":10001,"fsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},
-        "containers":[container],"volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":pvc}},
+        "containers":[container],"volumes":[{"name":"workspace",**volume},
                                            {"name":"tmp","emptyDir":{"sizeLimit":"512Mi"}}]}
     return ensure(batch.create_namespaced_job,{"metadata":{"name":name},"spec":{"backoffLimit":0,"activeDeadlineSeconds":900,
         "template":{"metadata":{"labels":{"app":"analysis-run"}},"spec":pod}}})
@@ -76,6 +80,11 @@ def reconcile(core, batch, rid):
             # repeat file changes; keep the previous conversation checkpoint.
             success = False
         if success:
+            c.execute("""DELETE FROM workspace_file f USING workspace_change d
+                WHERE d.run_id=%s AND d.blob IS NULL AND f.storage_id=%s AND f.path=d.path""",(rid,run["storage_id"]))
+            c.execute("""INSERT INTO workspace_file(storage_id,path,blob,size_bytes)
+                SELECT %s,path,blob,size_bytes FROM workspace_change WHERE run_id=%s AND blob IS NOT NULL
+                ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(run["storage_id"],rid))
             c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s",
                       (run["pending_transcript"], run["session_id"]))
         c.execute("UPDATE analysis_run SET status=%s,pending_transcript=NULL WHERE id=%s",

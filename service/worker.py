@@ -1,5 +1,8 @@
 """Entry point inside a single sandbox; all remote credentials are run-scoped."""
 import json
+import hashlib
+import time
+import urllib.parse
 import os
 from pathlib import Path
 import subprocess
@@ -17,14 +20,28 @@ def call(path, data=None):
         return response.read()
 
 
+def transfer(name,method,data=None):
+    req=urllib.request.Request(base+"/file?"+urllib.parse.urlencode({"path":name}),method=method,data=data,headers=auth)
+    with urllib.request.urlopen(req,timeout=60) as response: response.read()
+
+
 def main():
     task = json.loads(call("/input"))
-    root = Path(os.environ.get("WORKSPACE_ROOT","/workspace")) / str(task["sid"])
-    root.mkdir(exist_ok=True)
-    (root/"input.csv").write_text(task["csv_text"])
-    report_path = root/"report.json"
-    report_path.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
+    mount=Path(os.environ.get("WORKSPACE_ROOT","/workspace"))
+    with tempfile.TemporaryDirectory(dir=mount) as work, tempfile.TemporaryDirectory() as tmp:
+        root=Path(work)
+        original={}
+        for entry in task["files"]:
+            name=entry["path"]
+            path=root/name
+            if path.is_absolute() and not path.resolve().is_relative_to(root): raise ValueError("invalid file path")
+            path.parent.mkdir(parents=True,exist_ok=True)
+            data=call("/file?"+urllib.parse.urlencode({"path":name}))
+            path.write_bytes(data)
+            original[name]=hashlib.sha256(data).digest()
+        if task.get("legacy_path") is not None and "input.csv" not in original:
+            (root/"input.csv").write_text(task["legacy_path"])
+        report_path=root/"report.json"
         home = Path(tmp)
         agent = home/".pi/agent"
         agent.mkdir(parents=True)
@@ -33,18 +50,68 @@ def main():
         (agent/"models.json").write_text(json.dumps(models))
         history = home/"history.jsonl"
         if task["transcript"]:
-            history.write_text(task["transcript"])
-        instruction = ("현재 디렉터리의 input.csv를 분석한다. 결과 표가 있으면 report.json에 "
+            header, sep, entries = task["transcript"].partition("\n")
+            session_header=json.loads(header)
+            if session_header.get("type")!="session": raise ValueError("invalid session header")
+            session_header["cwd"]=str(root)
+            history.write_text(json.dumps(session_header)+sep+entries)
+        instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. 파일을 확인한 뒤 요청에 맞게 분석한다. 결과 표가 있으면 report.json에 "
                        '{"title":"제목","columns":["열 이름"],"rows":[["값"]]} 형식으로 작성한다. '
                        "최대 50열, 5000행. 한국어로 분석 결과를 답한다.")
-        run = subprocess.run(["pi","--offline","-p","--no-extensions","--no-skills","--session",str(history),
+        answer=[]
+        pending=[]
+        last=time.monotonic()
+
+        def emit(kind,body):
+            if body: call("/event",{"kind":kind,"body":body[:16000]})
+
+        def flush():
+            if pending:
+                emit("text","".join(pending))
+                pending.clear()
+
+        with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills","--session",str(history),
                               "--model","service/"+os.environ["MODEL_ID"],"--append-system-prompt",instruction,
                               "--",task["prompt"]],cwd=root,env={**os.environ,"HOME":tmp,"PI_CODING_AGENT_DIR":str(agent)},
-                             capture_output=True,text=True,timeout=840,check=True)
+                              stdout=subprocess.PIPE,text=True) as proc:
+            for line in proc.stdout:
+                event=json.loads(line)
+                kind=event.get("type")
+                if kind=="message_update":
+                    update=event.get("assistantMessageEvent",{})
+                    if update.get("type")=="text_delta":
+                        pending.append(update["delta"])
+                        if time.monotonic()-last>0.35:
+                            flush()
+                            last=time.monotonic()
+                elif kind=="message_end" and event["message"].get("role")=="assistant":
+                    flush()
+                    msg=event["message"]
+                    if msg.get("stopReason")=="error": raise RuntimeError("Model request failed")
+                    answer.extend(x["text"] for x in msg.get("content",[]) if x["type"]=="text")
+                elif kind=="tool_execution_start":
+                    flush()
+                    args=event.get("args",{})
+                    emit("tool",event["toolName"]+" "+str(args.get("command") or args.get("path") or ""))
+                elif kind=="tool_execution_end":
+                    emit("output","".join(x["text"] for x in event.get("result",{}).get("content",[]) if x["type"]=="text"))
+            flush()
+            if proc.wait(): raise RuntimeError("analysis failed")
+        current=set()
+        for path in root.rglob("*"):
+            if path.is_symlink() or not path.is_file(): continue
+            name=path.relative_to(root).as_posix()
+            current.add(name)
+            if path.stat().st_size>8*1024*1024: raise ValueError("workspace file too large")
+            data=path.read_bytes()
+            if original.get(name)!=hashlib.sha256(data).digest():
+                transfer(name,"PUT",data)
+        for name in original.keys()-current:
+            transfer(name,"DELETE")
         if history.stat().st_size > 5_000_000 or (report_path.exists() and report_path.stat().st_size > 500_000):
             raise ValueError("result too large")
-        report = json.loads(report_path.read_text()) if report_path.exists() else None
-        call("/result", {"answer":run.stdout.strip(),"transcript":history.read_text(),"report":report})
+        report = json.loads(report_path.read_text()) if report_path.is_file() and not report_path.is_symlink() and original.get("report.json")!=hashlib.sha256(report_path.read_bytes()).digest() else None
+        call("/result", {"answer":"\n".join(answer).strip() or "분석 완료","transcript":history.read_text(),"report":report})
 
 
 if __name__ == "__main__":

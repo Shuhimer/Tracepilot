@@ -1,0 +1,8 @@
+# Optional web file store in place of S3; use a cluster-provided default
+# StorageClass or set storageClassName explicitly before applying.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: workspace-files, namespace: analysis}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 20Gi}}

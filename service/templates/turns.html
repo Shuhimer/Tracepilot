@@ -1,0 +1,4 @@
+{% for r in runs %}<div class="turn" data-state="{{r.status}}"><pre class="user">❯ {{r.prompt}}</pre>
+{% for e in r.events %}{% if e.kind=='text' %}<span class="delta">{{e.body}}</span>{% elif e.kind=='tool' %}<pre class="command">{{e.body}}</pre>{% else %}<details class="output" data-seq="{{loop.index}}-{{r.id}}"><summary>실행 출력</summary><pre>{{e.body}}</pre></details>{% endif %}{% endfor %}
+{% if r.status=='succeeded' %}{% if not r.events|selectattr('kind','equalto','text')|list %}<pre>{{r.answer}}</pre>{% endif %}{% if r.report %}<details><summary>{{r.report.title}}</summary>{% with report=r.report %}{% include 'table.html' %}{% endwith %}</details><form method="post" action="/publish/{{r.id}}"><input name="readers" aria-label="공유할 사용자" placeholder="공유할 사용자 ID"><button>결과 게시</button></form>{% endif %}
+{% else %}<small>{{ {'queued':'대기 중','running':'분석 중…','failed':'실행 실패','canceled':'취소됨'}.get(r.status) }}</small>{% endif %}</div>{% endfor %}

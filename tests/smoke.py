@@ -26,7 +26,7 @@ def model():
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
     if observed[-1][-1]["role"]=="user" and "FIRST_REQUEST" in json.dumps(observed[-1][-1]):
-        command = """python -c 'import csv,json; rows=list(csv.reader(open("input.csv"))); json.dump(dict(title="Sales",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
+        command = """python -c 'import csv,json; rows=list(csv.reader(open("sales.csv"))); json.dump(dict(title="Sales",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
         call = {"index":0,"id":"call_data","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     return Response(event({"role":"assistant","content":"fixture answer"})+event({},"stop")+"data: [DONE]\n\n",mimetype="text/event-stream")
@@ -46,6 +46,8 @@ class CompletedJobs:
 
 
 def main():
+    if not os.getenv("S3_BUCKET") and not os.getenv("BLOB_ROOT"):
+        os.environ["BLOB_ROOT"]=tempfile.mkdtemp()
     os.environ["MODEL_URL"]=serve(provider)+"/model"
     host=serve(app)
     client=app.test_client()
@@ -54,11 +56,11 @@ def main():
     alice,bob=headers("alice"),headers("bob")
     assert client.post("/storage",data={"name":"sales"},headers=alice).status_code==302
     with db() as c:
-        store=c.execute("SELECT id FROM personal_storage WHERE owner_id='alice'").fetchone()["id"]
+        store=c.execute("SELECT id FROM personal_storage WHERE owner_id='alice' ORDER BY ctid DESC LIMIT 1").fetchone()["id"]
     assert client.post(f"/storage/{store}/files",data={"file":(BytesIO(b"month,sales\nJan,10\n"),"sales.csv")},headers=alice).status_code==302
-    with db() as c:
-        file=c.execute("SELECT id FROM dataset WHERE storage_id=%s",(store,)).fetchone()["id"]
-    path=client.post("/sessions",data={"dataset":str(file)},headers=alice).location
+    assert client.get(f"/storage/{store}",headers=bob).status_code==404
+    assert b"sales.csv" in client.get(f"/storage/{store}",headers=alice).data
+    path=client.post("/sessions",data={"storage":str(store)},headers=alice).location
     assert client.get(path,headers=bob).status_code==404
     with tempfile.TemporaryDirectory() as workspace:
         os.environ["WORKSPACE_ROOT"]=workspace
@@ -72,6 +74,8 @@ def main():
             subprocess.run([sys.executable,"-m","service.worker"],check=True)
             controller.tick(None,CompletedJobs())
             assert b"fixture answer" in client.get(path,headers=alice).data
+        assert client.get(f"/storage/{store}/download?path=report.json",headers=alice).status_code==200
+        assert b'class="command"' in client.get(path,headers=alice).data
         assert "FIRST_REQUEST" in json.dumps(observed[-1])
     pub=client.post("/publish/"+str(report_id),headers=alice).location
     assert b"Sales" in client.get(pub,headers=alice).data
