@@ -39,10 +39,10 @@ def serve(app):
 
 
 class CompletedJobs:
-    def read_namespaced_job(self,*args):
+    def read_namespaced_job(self,*args,**kwargs):
         from types import SimpleNamespace as NS
-        return NS(status=NS(conditions=[NS(status="True",type="Complete")]))
-    def patch_namespaced_job(self,*args): pass
+        return NS(metadata=NS(uid="smoke",resource_version="1"),status=NS(conditions=[NS(status="True",type="Complete")]))
+    def patch_namespaced_job(self,*args,**kwargs): pass
 
 
 def main():

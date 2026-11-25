@@ -10,7 +10,7 @@ ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
 
 def ensure(create, body):
     try:
-        create(ns,body)
+        return create(ns,body,_request_timeout=10)
     except ApiException as error:
         if error.status != 409:
             raise
@@ -33,35 +33,87 @@ def schedule(core,batch,run):
         "securityContext":{"runAsNonRoot":True,"runAsUser":10001,"fsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},
         "containers":[container],"volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":pvc}},
                                            {"name":"tmp","emptyDir":{"sizeLimit":"512Mi"}}]}
-    ensure(batch.create_namespaced_job,{"metadata":{"name":name},"spec":{"backoffLimit":0,"activeDeadlineSeconds":900,
+    return ensure(batch.create_namespaced_job,{"metadata":{"name":name},"spec":{"backoffLimit":0,"activeDeadlineSeconds":900,
         "template":{"metadata":{"labels":{"app":"analysis-run"}},"spec":pod}}})
+
+
+def reconcile(core, batch, rid):
+    name = "run-" + str(rid)
+    with db() as c:
+        run = c.execute("""SELECT id, storage_id, session_id, job_uid, pending_transcript
+            FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
+        if not run:
+            return
+        job = None
+        try:
+            job = batch.read_namespaced_job(name, ns, _request_timeout=10)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+            if not run["job_uid"]:
+                try:
+                    job = schedule(core, batch, run)
+                except ApiException as create_error:
+                    if create_error.status not in (400, 403, 422):
+                        raise
+                    logging.warning("Job admission refused for run %s (HTTP %s)", rid, create_error.status)
+                else:
+                    if job is None:
+                        # A concurrent request already created this Job.
+                        return
+
+        uid = str(job.metadata.uid) if job else None
+        if job and run["job_uid"] in (None, uid):
+            terminal = {x.type for x in (job.status.conditions if job.status else []) or [] if x.status == "True"}
+            if not terminal.intersection({"Complete", "Failed"}):
+                if not run["job_uid"]:
+                    c.execute("UPDATE analysis_run SET job_uid=%s WHERE id=%s", (uid, rid))
+                return
+            success = "Complete" in terminal and bool(run["pending_transcript"])
+            c.execute("INSERT INTO job_cleanup VALUES (%s,%s) ON CONFLICT DO NOTHING", (rid, uid))
+        else:
+            # An observed Job disappeared or was replaced. Replaying could
+            # repeat file changes; keep the previous conversation checkpoint.
+            success = False
+        if success:
+            c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s",
+                      (run["pending_transcript"], run["session_id"]))
+        c.execute("UPDATE analysis_run SET status=%s,pending_transcript=NULL WHERE id=%s",
+                  ("succeeded" if success else "failed", rid))
+
+
+def cleanup_jobs(batch):
+    with db() as c:
+        rows = c.execute("SELECT * FROM job_cleanup").fetchall()
+    for row in rows:
+        try:
+            name = "run-" + str(row["run_id"])
+            job = batch.read_namespaced_job(name, ns, _request_timeout=10)
+            if str(job.metadata.uid) == row["job_uid"]:
+                batch.patch_namespaced_job(name, ns, {
+                    "metadata": {"resourceVersion": job.metadata.resource_version},
+                    "spec": {"ttlSecondsAfterFinished": 120}
+                }, _request_timeout=10)
+        except ApiException as exc:
+            if exc.status != 404:
+                logging.warning("Job cleanup pending for %s (HTTP %s)", name, exc.status)
+                continue
+        with db() as c:
+            c.execute("DELETE FROM job_cleanup WHERE run_id=%s", (row["run_id"],))
 
 
 def tick(core,batch):
     with db() as c:
-        # Serializes capacity checks across controller replicas.
         c.execute("SELECT pg_advisory_xact_lock(51983417)")
-        running = c.execute("SELECT * FROM analysis_run WHERE status='running'").fetchall()
+        running = c.execute("SELECT id FROM analysis_run WHERE status='running'").fetchall()
         if len(running)<int(os.environ.get("MAX_JOBS","8")):
-            running += c.execute("SELECT * FROM claim_analysis()").fetchall()
+            running += c.execute("SELECT id FROM claim_analysis()").fetchall()
     for run in running:
-        name = "run-"+str(run["id"])
         try:
-            job = batch.read_namespaced_job(name,ns)
-        except ApiException as e:
-            if e.status != 404: raise
-            schedule(core,batch,run)
-            continue
-        terminal = {x.type for x in job.status.conditions or [] if x.status=="True"}
-        if not terminal.intersection({"Complete","Failed"}): continue
-        with db() as c:
-            row = c.execute("SELECT pending_transcript FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE",(run["id"],)).fetchone()
-            if not row: continue
-            success = "Complete" in terminal and bool(row["pending_transcript"])
-            if success:
-                c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s",(row["pending_transcript"],run["session_id"]))
-            c.execute("UPDATE analysis_run SET status=%s,pending_transcript=NULL WHERE id=%s",("succeeded" if success else "failed",run["id"]))
-        batch.patch_namespaced_job(name,ns,{"spec":{"ttlSecondsAfterFinished":120}})
+            reconcile(core, batch, run["id"])
+        except Exception:
+            logging.exception("Could not reconcile run %s", run["id"])
+    cleanup_jobs(batch)
     with db() as c:
         c.execute("DELETE FROM analysis_session a WHERE expires_at<=now() AND NOT EXISTS(SELECT FROM analysis_run r WHERE r.session_id=a.id AND status='running')")
 
