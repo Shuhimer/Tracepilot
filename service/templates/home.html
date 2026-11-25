@@ -1,0 +1,6 @@
+{% extends 'base.html' %}{% block body %}
+<h1>내 작업공간</h1><section><h2>내 저장공간</h2><form method="post" action="/storage"><input name="name" placeholder="저장공간 이름" required maxlength="100"><button>생성</button></form>
+{% for s in stores %}<h3>{{ s.name }}</h3><form method="post" action="/storage/{{s.id}}/files" enctype="multipart/form-data"><label>CSV <input type="file" name="file" accept=".csv" required></label><button>업로드</button></form>{% endfor %}
+</section><section><h2>데이터셋</h2>{% for f in files %}<form method="post" action="/sessions"><input type="hidden" name="dataset" value="{{f.id}}">{{f.storage}} / {{f.name}} <button>새 분석</button></form>{% else %}CSV 파일을 업로드하세요.{% endfor %}</section>
+<section><h2>분석 기록</h2>{% for s in sessions %}<p><a href="/sessions/{{s.id}}">{{s.name}}</a> · {{s.expires_at.strftime('%Y-%m-%d')}} 만료</p>{% endfor %}</section>
+<section><h2>게시된 결과</h2>{% for p in pubs %}<p><a href="/p/{{p.id}}">{{p.title}}</a></p>{% endfor %}</section>{% endblock %}

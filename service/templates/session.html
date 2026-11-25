@@ -1,0 +1,6 @@
+{% extends 'base.html' %}{% block body %}<h1>{{session.name}}</h1><a href="">진행 상황 새로고침</a>
+{% for r in runs %}<article><strong>내 요청</strong><pre>{{r.prompt}}</pre>
+{% if r.status=='succeeded' %}<strong>분석 결과</strong><pre>{{r.answer}}</pre>{% if r.report %}{% with report=r.report %}{% include 'table.html' %}{% endwith %}
+<form method="post" action="/publish/{{r.id}}"><label>공유할 사용자 ID (공백 구분) <input name="readers"></label><button>결과 게시</button></form>{% endif %}
+{% else %}{{ {'running':'분석 중','queued':'대기 중','failed':'분석 실패','canceled':'취소됨'}.get(r.status) }}{% endif %}</article>{% endfor %}
+<form method="post"><input type="hidden" name="key" value="{{key}}"><label>분석 요청<textarea required name="prompt" maxlength="16000"></textarea></label><button>분석하기</button></form>{% endblock %}

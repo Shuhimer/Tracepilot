@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: analysis}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: analysis-web}}
+  template:
+    metadata: {labels: {app: analysis-web}}
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+      - name: migrate
+        image: analysis-web:release
+        command: [python, -m, service.migrate]
+        envFrom: [{secretRef: {name: analysis-config}}]
+      containers:
+      - name: web
+        image: analysis-web:release
+        envFrom: [{secretRef: {name: analysis-config}}]
+        ports: [{containerPort: 8080}]
+        readinessProbe: {httpGet: {path: /health, port: 8080}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: analysis}
+spec:
+  selector: {app: analysis-web}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: controller, namespace: analysis}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: analysis-controller}}
+  template:
+    metadata: {labels: {app: analysis-controller}}
+    spec:
+      serviceAccountName: controller
+      containers:
+      - name: controller
+        image: analysis-web:release
+        command: [python,-m,service.controller]
+        envFrom: [{secretRef: {name: analysis-config}}]

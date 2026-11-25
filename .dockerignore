@@ -1,0 +1,9 @@
+**
+!requirements.txt
+!service/
+!service/**
+!db/
+!db/**
+**/__pycache__/
+!licenses/
+!licenses/**

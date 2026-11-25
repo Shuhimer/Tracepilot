@@ -1,0 +1,55 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: analysis}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: analysis-runs, labels: {pod-security.kubernetes.io/enforce: restricted}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: controller, namespace: analysis}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: run-manager, namespace: analysis-runs}
+rules:
+- apiGroups: ["batch"]
+  resources: ["jobs"]
+  verbs: ["get","create","patch"]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: run-manager, namespace: analysis-runs}
+subjects: [{kind: ServiceAccount, name: controller, namespace: analysis}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: run-manager}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: isolate-runs, namespace: analysis-runs}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress,Egress]
+  ingress: []
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: analysis}}
+      podSelector: {matchLabels: {app: analysis-web}}
+    ports: [{port: 8080, protocol: TCP}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {k8s-app: kube-dns}}
+    ports: [{port: 53, protocol: UDP},{port: 53, protocol: TCP}]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: analysis-capacity, namespace: analysis-runs}
+spec:
+  hard:
+    pods: "32"
+    requests.storage: 256Gi
+    requests.cpu: "12"
+    limits.memory: 32Gi
