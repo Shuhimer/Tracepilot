@@ -6,13 +6,14 @@ import tempfile
 import threading
 import uuid
 from io import BytesIO
+from pathlib import Path
 
 from flask import Flask, Response, request
 from werkzeug.security import generate_password_hash
 from werkzeug.serving import make_server
 
 os.environ.update(USERS_JSON=json.dumps({u:generate_password_hash("pw") for u in ["alice","bob","operator"]}),
-                  ADMIN_USERS_JSON='["operator"]', WORKER_SECRET=uuid.uuid4().hex, PUBLIC_ORIGIN="https://test", MODEL_ID="test-model",MODEL_KEY="test")
+                  ADMIN_USERS_JSON='["operator"]', WORKER_SECRET=uuid.uuid4().hex, PUBLIC_ORIGIN="https://test", MODEL_IMAGE_INPUT="true", MODEL_ID="test-model",MODEL_KEY="test")
 from service.app import app, db, token
 from service import controller
 
@@ -28,8 +29,34 @@ def model():
     if observed[-1][-1]["role"]=="user" and "FIRST_REQUEST" in json.dumps(observed[-1][-1]):
         mention='@"월별 자료/매출 집계.csv"'
         content=observed[-1][-1]["content"]
+        assert isinstance(content,list) and any(part.get("type")=="image_url" and part["image_url"]["url"].startswith("data:image/") for part in content)
         assert mention in (content if isinstance(content,str) else "".join(part.get("text","") for part in content))
-        command = """python -c 'import csv,json,os; json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),open(os.environ["WORKSPACE_RESPONSE"],"w")); open("summary.md","w").write("# Summary"); rows=list(csv.reader(open("월별 자료/매출 집계.csv"))); json.dump(dict(title="Sales",sources=["월별 자료/매출 집계.csv"],method="월별 합계",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
+        layout_script=Path(__file__).resolve().parents[1]/"service"/"excel_layout.py"
+        command=f"""python - <<'PYTHON'
+import csv, json, os, subprocess, sys
+import pandas as pd
+from pathlib import Path
+
+sources = ["월별 자료/매출 집계."+ext for ext in ("csv","xls","xlsx")]
+with open(sources[0]) as source:
+    columns, *rows = csv.reader(source)
+for ext, source in zip(["XLS","XLSX"], sources[1:]):
+    layout = json.loads(subprocess.check_output([sys.executable, {str(layout_script)!r}, source]))
+    sheet = next(sheet for sheet in layout["sheets"] if sheet["sheet"] == "매출")
+    regions = sheet["occupied_regions"]
+    assert [r["range"] for r in regions] == ["B3:C5","G3:H5","B8:C8"]
+    assert regions[0]["sample"][0] == ["항목","금액"]
+    assert "A1:C1" in layout["sheets"][0]["merged"]
+    if ext == "XLSX":
+        assert sheet["tables"]["Sales"] == "B3:C5"
+    sales = pd.read_excel(source, sheet_name="매출", usecols="B:C", skiprows=2, nrows=2)
+    rows.append([ext, int(sales["금액"].sum())])
+Path("summary.md").write_text("# Summary")
+with open(os.environ["WORKSPACE_RESPONSE"],"w") as out:
+    json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),out)
+with open("report.json","w") as out:
+    json.dump(dict(title="Sales",sources=sources,method="매출!B3:C5 금액 합계",columns=columns,rows=rows),out)
+PYTHON"""
         call = {"index":0,"id":"call_data","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     return Response(event({"role":"assistant","content":"fixture answer"})+event({},"stop")+"data: [DONE]\n\n",mimetype="text/event-stream")
@@ -121,8 +148,35 @@ def main():
         os.environ["WORKSPACE_ROOT"]=workspace
         for prompt in ["FIRST_REQUEST","FOLLOWUP_REQUEST"]:
             if prompt=="FIRST_REQUEST":
+                import xlwt
+                from openpyxl import Workbook
+                from openpyxl.worksheet.table import Table
+                binary=xlwt.Workbook()
+                binary.add_sheet("안내").write_merge(0,0,0,2,"월간 보고서")
+                legacy_sheet=binary.add_sheet("매출")
+                modern=Workbook()
+                modern.active.title="안내"
+                modern.active.merge_cells("A1:C1")
+                modern.active["A1"]="월간 보고서"
+                modern_sheet=modern.create_sheet("매출")
+                for r,c,value in [(3,2,"항목"),(3,3,"금액"),(4,2,"A"),(5,2,"B"),
+                                   (3,7,"목표"),(3,8,"금액"),(4,7,"A"),(5,7,"B"),(4,8,500),(5,8,900),
+                                   (8,2,"전체 요약"),(8,3,1400)]:
+                    legacy_sheet.write(r-1,c-1,value)
+                    modern_sheet.cell(r,c,value)
+                legacy_sheet.write(3,2,15)
+                legacy_sheet.write(4,2,27)
+                modern_sheet["C4"]=30
+                modern_sheet["C5"]=45
+                modern_sheet.add_table(Table(displayName="Sales",ref="B3:C5"))
+                for ext,book in [("xls",binary),("xlsx",modern)]:
+                    data=BytesIO()
+                    book.save(data)
+                    data.seek(0)
+                    assert client.post(f"/storage/{store}/files",headers=alice,
+                        data={"file":(data,"월별 자료/매출 집계."+ext)}).status_code==302
                 assert client.post(f"/storage/{store}/files",headers=alice,data={"file":(BytesIO(b"month,sales\nJan,10\n"),"월별 자료/매출 집계.csv")}).status_code==302
-                assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":'@"월별 자료/매출 집계.csv" '+prompt},headers=alice).status_code==302
+                assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":'@"월별 자료/매출 집계.csv" @"월별 자료/매출 집계.xls" @"월별 자료/매출 집계.xlsx" @icon.gif 매출 합계를 계산해 줘. '+prompt},headers=alice).status_code==302
             else:
                 anchor=("question-"+str(report_id)).encode()
                 assert anchor in client.get("/",headers=alice).data
@@ -153,7 +207,8 @@ def main():
             if prompt=="FIRST_REQUEST":
                 assert b"<h1>Summary</h1>" in client.get(preview,headers=alice).data
             assert b"fixture answer" in client.get(path,headers=alice).data
-        assert client.get(f"/storage/{store}/download?path=report.json",headers=alice).status_code==200
+        report=client.get(f"/storage/{store}/download?path=report.json",headers=alice)
+        assert report.status_code==200 and json.loads(report.data)["rows"][-2:]==[["XLS",42],["XLSX",75]]
         assert b'class="command"' in client.get(path,headers=alice).data
         assert "FIRST_REQUEST" in json.dumps(observed[-1])
         assert "FOLLOWUP_REQUEST" in json.dumps(observed[-1][-1])

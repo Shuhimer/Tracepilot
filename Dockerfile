@@ -9,11 +9,15 @@ USER 10001
 CMD ["gunicorn","--bind","0.0.0.0:8080","--workers","2","--threads","8","--timeout","240","service.app:app"]
 
 FROM node:22-bookworm-slim AS worker
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pandas bash ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.6.1 && ln -s /usr/bin/python3 /usr/local/bin/python
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pandas python3-venv python3-openpyxl bash ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.6.1
+ENV PATH="/opt/analysis-python/bin:${PATH}"
+RUN /usr/bin/python3 -m venv --system-site-packages /opt/analysis-python \
+    && python -m pip install --no-cache-dir xlrd==2.0.2 \
+    && python -c 'from pandas.compat._optional import import_optional_dependency as check; check("xlrd"); check("openpyxl")'
 ARG PI_NPM_PACKAGES=[]
 RUN python3 -c 'import json,os,subprocess; packages=json.loads(os.environ["PI_NPM_PACKAGES"]); assert isinstance(packages,list) and all(isinstance(p,str) and not p.startswith("-") for p in packages); packages and subprocess.run(["npm","install","--ignore-scripts","--prefix","/opt/tracepilot","--",*packages],check=True)'
 WORKDIR /app
-COPY service/worker.py service/a2a.js service/mcp_probe.py service/
+COPY service/worker.py service/excel_layout.py service/a2a.js service/mcp_probe.py service/
 COPY licenses/pi.txt /usr/share/licenses/pi/LICENSE
 USER 10001
 CMD ["python","-m","service.worker"]

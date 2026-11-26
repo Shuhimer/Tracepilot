@@ -46,6 +46,7 @@ def form_config(form, kind, personal, previous):
             model=form.get("model_id","").strip()
             if not model: abort(400,description="모델 ID가 필요합니다.")
             config["id"]=model
+            if form.get("image_input"): config["image_input"]=True
     token=form.get("token","")
     if token and kind=="servers" and not personal: abort(400,description="공용 stdio 명령은 사용자 워커에서 실행되므로 공용 비밀을 전달할 수 없습니다.")
     if token: config["token"]=cipher().encrypt(token.encode()).decode()
@@ -86,7 +87,11 @@ def test_http(kind,config,personal):
     from uuid import uuid4
     identifier=str(uuid4())
     if kind=="models":
-        payload={"model":config["id"],"messages":[{"role":"user","content":"Reply OK."}]}
+        content="Reply OK."
+        if config.get("image_input"):
+            pixel="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKUlEQVR4nO3NMQEAAAjDMEA50jHBvlRA07UVbbJ7AAAAAAAAAAAA8NcBn4kAwO7os6MAAAAASUVORK5CYII="
+            content=[{"type":"text","text":content},{"type":"image_url","image_url":{"url":"data:image/png;base64,"+pixel}}]
+        payload={"model":config["id"],"messages":[{"role":"user","content":content}]}
     else:
         payload={"jsonrpc":"2.0","id":identifier,"method":"message/send","params":{
             "message":{"kind":"message","role":"user","messageId":identifier,"parts":[{"kind":"text","text":"Connection test. Reply OK."}]},

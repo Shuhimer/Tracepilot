@@ -1,6 +1,7 @@
 """Entry point inside a single sandbox; all remote credentials are run-scoped."""
 import json
 import hashlib
+import re
 import time
 import urllib.parse
 import os
@@ -65,6 +66,18 @@ def package_path(source, target):
     return target/"node_modules"/name
 
 
+def image_arguments(prompt,root,files):
+    """Attach only explicitly referenced images from the workspace manifest."""
+    arguments=[]
+    for match in re.finditer(r'(?:^|\s)@(?:"([^"]+)"|([^\s"]+))',prompt):
+        name=match.group(1) or match.group(2)
+        path=root/name
+        if name in files and path.suffix.lower() in {".png",".jpg",".jpeg",".gif",".webp"}:
+            argument="@"+str(path.resolve())
+            if argument not in arguments: arguments.append(argument)
+    return arguments
+
+
 def main():
     task = json.loads(call("/input"))
     mount=Path(os.environ.get("WORKSPACE_ROOT","/workspace"))
@@ -100,8 +113,13 @@ def main():
         if runtime.get("servers"):
             (agent/"mcp.json").write_text(json.dumps({"mcpServers":runtime["servers"]}))
             extensions.extend(["-e","builtin:mcp"])
+        vision=runtime.get("image_input",False)
+        model_config={"id":model_id,"input":["text","image"] if vision else ["text"]}
+        if vision:
+            model_config["inputLimits"]={"images":{"resize":{"maxBytes":768*1024}}}
+        image_args=image_arguments(task["prompt"],root,original) if vision else []
         models = {"providers":{"service":{"baseUrl":base+"/v1","api":"openai-completions",
-                  "apiKey":"$RUN_TOKEN","models":[{"id":model_id}]}}}
+                  "apiKey":"$RUN_TOKEN","models":[model_config]}}}
         (agent/"models.json").write_text(json.dumps(models))
         history = home/"history.jsonl"
         if task["transcript"]:
@@ -110,9 +128,19 @@ def main():
             if session_header.get("type")!="session": raise ValueError("invalid session header")
             session_header["cwd"]=str(root)
             history.write_text(json.dumps(session_header)+sep+entries)
-        instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. 파일 참조에서 앞의 @와 경로를 감싸는 따옴표는 표시용이다. 공백을 포함한 경로 전체를 하나의 파일명으로 사용한다. 파일을 확인한 뒤 요청에 맞게 분석한다. 결과 표가 있으면 report.json에 "
+        instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. 파일 참조에서 앞의 @와 경로를 감싸는 따옴표는 표시용이다. 공백을 포함한 경로 전체를 하나의 파일명으로 사용한다. 파일 분석 요청은 샌드박스에서 Python 코드를 작성하고 실행하여 실제 데이터로 답한다. "
+                       "먼저 요청한 파일의 경로와 실제 형식(헤더, 텍스트 인코딩, 컨테이너 구조)을 확인하고 형식에 맞는 파서를 고른다. "
+                       "Excel은 pandas.ExcelFile로 시트명을 확인하고 필요한 시트와 열을 읽는다. BIFF .xls는 xlrd, .xlsx/.xlsm은 openpyxl을 사용한다. "
+                       "확장자와 내용이 다르면 확인한 실제 형식으로 읽는다. 파일 안의 매크로나 프로그램은 실행하지 않는다. "
+                       "파싱에 실패하면 구체적인 오류와 필요한 조치를 알려 주고 읽지 못한 값은 추정하지 않는다. 결과 표가 있으면 report.json에 "
                        '{"title":"제목","columns":["열 이름"],"rows":[["값"]]} 형식으로 작성한다. '
                        "최대 50열, 5000행. 보고서나 차트 요청은 도구로 report.json을 실제 저장하고, 서술형 보고서는 report.md를 저장한다. 채팅에는 결론만 간단히 한국어로 답한다.")
+        layout_script=Path(__file__).resolve().with_name("excel_layout.py")
+        instruction += (f" Excel 분석은 먼저 python {layout_script} '파일 경로'로 모든 시트의 셀 영역 후보·예시·병합·명시된 표를 확인한다. "
+                        "한 시트에는 좌우 또는 상하로 여러 표, 메모, 요약, 수식, 차트가 섞일 수 있다. 후보는 빈 셀로 나눈 추정치다. "
+                        "제목과 헤더가 바뀌거나 소계가 반복되면 붙어 있는 영역도 직접 읽어 분리하고, 희소한 표는 이어지는지 확인한다. "
+                        "집계는 필요한 시트와 범위만 골라 실행하고 보고서 method에 시트명·셀 주소와 합계행 처리 방식을 남긴다. "
+                        "범위의 의미가 불분명해 결과가 달라질 때는 후보를 제시하고 사용자에게 묻는다.")
         instruction += (' 차트는 기존 표의 열 이름만 참조한다: chart={"type":"bar","x":"지역","y":"매출"}. '
                         'bar(범주별 한 행), line(행 순서), scatter(숫자 X/Y), pie/donut(비음수), '
                         'histogram(Y만), box(Y와 선택 X). Y는 JSON 숫자. 차트 코드나 데이터 복제는 필요 없다.')
@@ -122,6 +150,10 @@ def main():
                         '가리키는 파일에 JSON을 쓴다. 예: {"images":["매출.png"],"question":"집계 단위는?",'
                         '"options":["월별","분기별"]}. 이미지는 현재 공간의 PNG/JPEG/GIF/WebP 상대경로이며 최대 8개다. '
                         '필요한 필드만 쓴다. 질문에는 2~8개의 서로 다른 선택지를 주고 사용자 답변을 기다린다.')
+        if vision:
+            instruction += " 이미지 내용을 묻는 요청은 첨부된 이미지를 보고 분석한다. 첨부되지 않은 이미지가 필요하면 워크스페이스의 해당 경로를 read 도구로 읽는다."
+        else:
+            instruction += " 현재 모델에는 이미지 입력이 설정되지 않았다. 시각적 해석이 필요하면 이미지 입력을 지원하는 모델을 안내한다. 크기나 형식처럼 Python으로 측정 가능한 값은 직접 확인한다."
         response_path = home/"response.json"
         previews={}
         answer=[]
@@ -137,7 +169,7 @@ def main():
                 pending.clear()
 
         with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills",*extensions,"--session",str(history),
-                              "--model","service/"+model_id,"--append-system-prompt",instruction],cwd=root,env={**os.environ,"HOME":tmp,"TRACEPILOT_AGENTS":json.dumps(runtime.get("agents",{})),"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
+                              "--model","service/"+model_id,"--append-system-prompt",instruction,*image_args],cwd=root,env={**os.environ,"HOME":tmp,"TRACEPILOT_AGENTS":json.dumps(runtime.get("agents",{})),"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8") as proc:
             # Pi interprets positional arguments starting with @ as file attachments.
             proc.stdin.write(task["prompt"])

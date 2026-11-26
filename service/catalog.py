@@ -62,6 +62,9 @@ def worker_settings(settings):
         config=dict(item["config"])
         if item.get("token"): config["env"]={"MCP_TOKEN":credential(item)}
         mcp[key]=config
-    return {"model":model(settings)[0],
+    key=settings.get("model")
+    vision=(entry(settings,models,key).get("image_input") is True if key
+            else os.getenv("MODEL_IMAGE_INPUT","").lower()=="true")
+    return {"model":model(settings)[0],"image_input":vision,
             "agents":{key:entry(settings,agents,key).get("label",key) for key in settings.get("agents",[])},
             "packages":[packages[key]["path"] for key in settings.get("packages",[])],"servers":mcp}
