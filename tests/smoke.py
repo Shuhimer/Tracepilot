@@ -22,13 +22,21 @@ observed = []
 
 @provider.post("/model")
 def model():
+    if request.json["messages"]==[{"role":"user","content":"DENIED_REQUEST"}]: return "fixture-private-body",403
     observed.append(request.json["messages"])
     def event(delta, finish=None):
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
-    if observed[-1][-1]["role"]=="user" and "FIRST_REQUEST" in json.dumps(observed[-1][-1]):
+    latest=observed[-1][-1]
+    if latest["role"]=="user" and "FIRST_REQUEST" in json.dumps(latest):
+        # The first parser choice fails; the next model call must receive its actual error.
+        command="""python -c 'import json; json.load(open("raw.data"))'"""
+        call={"index":0,"id":"try_json","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
+        return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
+    if latest["role"]=="tool" and "UnicodeDecodeError" in json.dumps(latest):
+
         mention='@"월별 자료/매출 집계.csv"'
-        content=observed[-1][-1]["content"]
+        content=next(m["content"] for m in reversed(observed[-1]) if m["role"]=="user")
         assert isinstance(content,list) and any(part.get("type")=="image_url" and part["image_url"]["url"].startswith("data:image/") for part in content)
         assert mention in (content if isinstance(content,str) else "".join(part.get("text","") for part in content))
         layout_script=Path(__file__).resolve().parents[1]/"service"/"excel_layout.py"
@@ -51,6 +59,18 @@ for ext, source in zip(["XLS","XLSX"], sources[1:]):
         assert sheet["tables"]["Sales"] == "B3:C5"
     sales = pd.read_excel(source, sheet_name="매출", usecols="B:C", skiprows=2, nrows=2)
     rows.append([ext, int(sales["금액"].sum())])
+for source in ["raw.data","orders.json","orders.jsonl"]:
+    with open(source,"rb") as stream:
+        prefix=stream.read(4)
+    if prefix==b"PAR1":
+        total=int(pd.read_parquet(source)["sales"].sum())
+    else:
+        text=Path(source).read_text()
+        try: records=json.loads(text)["orders"]
+        except json.JSONDecodeError: records=[json.loads(line) for line in text.splitlines()]
+        total=sum(record["sales"] for record in records)
+    rows.append([source,total])
+    sources.append(source)
 Path("summary.md").write_text("# Summary")
 with open(os.environ["WORKSPACE_RESPONSE"],"w") as out:
     json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),out)
@@ -151,6 +171,13 @@ def main():
                 import xlwt
                 from openpyxl import Workbook
                 from openpyxl.worksheet.table import Table
+                import pyarrow as pa
+                import pyarrow.parquet as pq
+                parquet=BytesIO()
+                pq.write_table(pa.table({"sales":[17,24]}),parquet)
+                for name,data in [("raw.data",parquet.getvalue()),("orders.json",b'{"orders":[{"sales":10},{"sales":20}]}'),
+                                  ("orders.jsonl",b'{"sales":4}\n{"sales":6}\n')]:
+                    assert client.post(f"/storage/{store}/files",headers=alice,data={"file":(BytesIO(data),name)}).status_code==302
                 binary=xlwt.Workbook()
                 binary.add_sheet("안내").write_merge(0,0,0,2,"월간 보고서")
                 legacy_sheet=binary.add_sheet("매출")
@@ -208,7 +235,8 @@ def main():
                 assert b"<h1>Summary</h1>" in client.get(preview,headers=alice).data
             assert b"fixture answer" in client.get(path,headers=alice).data
         report=client.get(f"/storage/{store}/download?path=report.json",headers=alice)
-        assert report.status_code==200 and json.loads(report.data)["rows"][-2:]==[["XLS",42],["XLSX",75]]
+        assert report.status_code==200 and json.loads(report.data)["rows"][-5:]==[["XLS",42],["XLSX",75],["raw.data",41],["orders.json",30],["orders.jsonl",10]]
+        assert "도구 오류".encode() in client.get(path,headers=alice).data
         assert b'class="command"' in client.get(path,headers=alice).data
         assert "FIRST_REQUEST" in json.dumps(observed[-1])
         assert "FOLLOWUP_REQUEST" in json.dumps(observed[-1][-1])
@@ -227,6 +255,14 @@ def main():
     shared=client.post("/publish/"+str(report_id),data={"readers":"bob"},headers=alice).location
     assert shared==pub and client.get(pub,headers=bob).status_code==200
     assert client.post(pub+"/remove",headers=bob).status_code==404
+    assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":"DENIED_REQUEST"},headers=alice).status_code==302
+    with db() as c: denied=c.execute("SELECT id FROM claim_analysis()").fetchone()["id"]
+    response=client.post(f"/internal/{denied}/v1/chat/completions",headers={"Authorization":"Bearer "+token(denied)},
+                         json={"messages":[{"role":"user","content":"DENIED_REQUEST"}]})
+    assert response.status_code==502
+    controller.tick(None,CompletedJobs())
+    failure=client.get(path,headers=alice).data
+    assert "모델 서버가 HTTP 403".encode() in failure and b"fixture-private-body" not in failure
     with db() as c:
         c.execute("UPDATE analysis_session SET expires_at=now() WHERE id=%s",(path.split("/")[-1],))
     controller.tick(None,CompletedJobs())

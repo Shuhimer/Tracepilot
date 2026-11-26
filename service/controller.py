@@ -53,6 +53,7 @@ def reconcile(core, batch, rid):
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
+        reason="실행 중인 Kubernetes Job이 사라졌거나 교체되었습니다."
         job = None
         try:
             job = batch.read_namespaced_job(name, ns, _request_timeout=10)
@@ -65,6 +66,7 @@ def reconcile(core, batch, rid):
                 except ApiException as create_error:
                     if create_error.status not in (400, 403, 422):
                         raise
+                    reason=f"Kubernetes가 분석 Job 생성을 거부했습니다 (HTTP {create_error.status})."
                     logging.warning("Job admission refused for run %s (HTTP %s)", rid, create_error.status)
                 else:
                     if job is None:
@@ -78,12 +80,17 @@ def reconcile(core, batch, rid):
                 if not run["job_uid"]:
                     c.execute("UPDATE analysis_run SET job_uid=%s WHERE id=%s", (uid, rid))
                 return
+            deadline=any(getattr(x,"reason",None)=="DeadlineExceeded" and x.status=="True" for x in job.status.conditions or [])
+            reason=("분석 Job의 실행 시간이 초과되었습니다." if deadline else
+                    "워커가 분석 결과를 저장하기 전에 종료되었습니다. 관리자는 해당 Job의 상태를 확인하세요.")
             success = "Complete" in terminal and bool(run["pending_transcript"])
             c.execute("INSERT INTO job_cleanup VALUES (%s,%s) ON CONFLICT DO NOTHING", (rid, uid))
         else:
             # An observed Job disappeared or was replaced. Replaying could
             # repeat file changes; keep the previous conversation checkpoint.
             success = False
+        if not success:
+            c.execute("UPDATE analysis_run SET failure_reason=COALESCE(failure_reason,%s) WHERE id=%s",(reason,rid))
         if success:
             c.execute("""DELETE FROM workspace_file f USING workspace_change d
                 WHERE d.run_id=%s AND d.blob IS NULL AND f.storage_id=%s AND f.path=d.path""",(rid,run["storage_id"]))

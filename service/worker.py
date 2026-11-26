@@ -1,6 +1,7 @@
 """Entry point inside a single sandbox; all remote credentials are run-scoped."""
 import json
 import hashlib
+import logging
 import re
 import time
 import urllib.parse
@@ -54,7 +55,7 @@ def sync_previews(root, original, sent):
 def package_path(source, target):
     path=Path(source)
     if not path.is_absolute() or not path.exists():
-        raise ValueError("Configured package is unavailable")
+        raise RunFailure("선택한 확장 패키지가 워커 이미지에 없습니다. 패키지 경로를 확인하세요.")
     if path.suffix!=".tgz":
         return path
     # A selected catalog archive is installed in the run's private directory.
@@ -76,6 +77,10 @@ def image_arguments(prompt,root,files):
             argument="@"+str(path.resolve())
             if argument not in arguments: arguments.append(argument)
     return arguments
+
+
+class RunFailure(Exception):
+    """Actionable message suitable for the owner of this run."""
 
 
 def main():
@@ -129,12 +134,16 @@ def main():
             session_header["cwd"]=str(root)
             history.write_text(json.dumps(session_header)+sep+entries)
         instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. 파일 참조에서 앞의 @와 경로를 감싸는 따옴표는 표시용이다. 공백을 포함한 경로 전체를 하나의 파일명으로 사용한다. 파일 분석 요청은 샌드박스에서 Python 코드를 작성하고 실행하여 실제 데이터로 답한다. "
-                       "먼저 요청한 파일의 경로와 실제 형식(헤더, 텍스트 인코딩, 컨테이너 구조)을 확인하고 형식에 맞는 파서를 고른다. "
+                       "확장자 목록에 제한되지 않는다. 경로와 크기를 확인하고 file, 바이트 서명, 압축 구조, 인코딩과 소량의 샘플로 형식을 조사한다. 요청에 맞는 라이브러리를 직접 골라 Python을 실행하고 스키마와 집계 결과를 확인한다. pandas, pyarrow와 Python 표준 라이브러리를 사용할 수 있다. 도구 오류는 원인을 살펴 경로·파서·인코딩 등의 가설을 수정하고 타당한 대안을 실행한다. "
                        "Excel은 pandas.ExcelFile로 시트명을 확인하고 필요한 시트와 열을 읽는다. BIFF .xls는 xlrd, .xlsx/.xlsm은 openpyxl을 사용한다. "
                        "확장자와 내용이 다르면 확인한 실제 형식으로 읽는다. 파일 안의 매크로나 프로그램은 실행하지 않는다. "
-                       "파싱에 실패하면 구체적인 오류와 필요한 조치를 알려 주고 읽지 못한 값은 추정하지 않는다. 결과 표가 있으면 report.json에 "
+                       "시도 가능한 방법을 확인한 뒤에도 파싱에 실패하면 구체적인 오류와 필요한 조치를 알려 주고 읽지 못한 값은 추정하지 않는다. 결과 표가 있으면 report.json에 "
                        '{"title":"제목","columns":["열 이름"],"rows":[["값"]]} 형식으로 작성한다. '
                        "최대 50열, 5000행. 보고서나 차트 요청은 도구로 report.json을 실제 저장하고, 서술형 보고서는 report.md를 저장한다. 채팅에는 결론만 간단히 한국어로 답한다.")
+        instruction += (" 폐쇄망에서 실행한다. 필요한 내용은 현재 워크스페이스, 설치된 명령·모듈, 구성된 내부 도구에서 직접 찾는다. "
+                        "외부 검색이나 패키지 다운로드에 의존하지 않는다. importlib.metadata, help(), 명령의 --help로 사용 가능한 기능을 확인한다. "
+                        "전용 리더가 없으면 표준 라이브러리와 로컬 도구로 컨테이너의 목록·메타데이터·읽을 수 있는 내용을 살핀다. "
+                        "중간에 오류가 나도 다른 방법이 있으면 실행을 계속하고, 확인한 범위와 남은 한계를 구분한다.")
         layout_script=Path(__file__).resolve().with_name("excel_layout.py")
         instruction += (f" Excel 분석은 먼저 python {layout_script} '파일 경로'로 모든 시트의 셀 영역 후보·예시·병합·명시된 표를 확인한다. "
                         "한 시트에는 좌우 또는 상하로 여러 표, 메모, 요약, 수식, 차트가 섞일 수 있다. 후보는 빈 셀로 나눈 추정치다. "
@@ -187,7 +196,7 @@ def main():
                 elif kind=="message_end" and event["message"].get("role")=="assistant":
                     flush()
                     msg=event["message"]
-                    if msg.get("stopReason")=="error": raise RuntimeError("Model request failed")
+                    if msg.get("stopReason")=="error": raise RunFailure("모델 응답이 중단되었습니다. 모델 연결과 입력 한도를 확인하세요.")
                     answer.extend(x["text"] for x in msg.get("content",[]) if x["type"]=="text")
                 elif kind=="tool_execution_start":
                     flush()
@@ -195,9 +204,9 @@ def main():
                     emit("tool",event["toolName"]+" "+str(args.get("command") or args.get("path") or ""))
                 elif kind=="tool_execution_end":
                     previews=sync_previews(root,original,previews)
-                    emit("output","".join(x["text"] for x in event.get("result",{}).get("content",[]) if x["type"]=="text"))
+                    emit("tool_error" if event.get("isError") else "output","".join(x["text"] for x in event.get("result",{}).get("content",[]) if x["type"]=="text"))
             flush()
-            if proc.wait(): raise RuntimeError("analysis failed")
+            if proc.wait(): raise RunFailure("분석 에이전트가 정상적으로 종료되지 않았습니다. 워커의 CLI와 확장 설정을 확인하세요.")
         sync_previews(root,original,previews)
         current=set()
         generated_images=[]
@@ -206,7 +215,7 @@ def main():
             if path.is_symlink() or not path.is_file(): continue
             name=path.relative_to(root).as_posix()
             current.add(name)
-            if path.stat().st_size>8*1024*1024: raise ValueError("workspace file too large")
+            if path.stat().st_size>8*1024*1024: raise RunFailure(f"파일당 8 MiB 한도를 초과했습니다: {name}")
             data=path.read_bytes()
             if original.get(name)!=hashlib.sha256(data).digest():
                 changed_files.append({"path":name,"action":"수정" if name in original else "생성"})
@@ -216,9 +225,15 @@ def main():
         for name in original.keys()-current:
             changed_files.append({"path":name,"action":"삭제"})
             transfer(name,"DELETE")
-        if history.stat().st_size > 5_000_000 or (report_path.exists() and report_path.stat().st_size > 500_000):
-            raise ValueError("result too large")
-        report = json.loads(report_path.read_text()) if report_path.is_file() and not report_path.is_symlink() and original.get("report.json")!=hashlib.sha256(report_path.read_bytes()).digest() else None
+        if history.stat().st_size > 5_000_000:
+            raise RunFailure("대화 기록이 5 MB를 초과했습니다. 같은 워크스페이스에서 새 대화를 시작하세요.")
+        report = None
+        if any(f["path"]=="report.json" and f["action"]!="삭제" for f in changed_files):
+            if report_path.stat().st_size > 500_000:
+                raise RunFailure("생성한 report.json이 500 KB를 초과했습니다. 보고서 행이나 열을 줄여 주세요.")
+            try: report=json.loads(report_path.read_bytes())
+            except (ValueError,UnicodeError) as error:
+                raise RunFailure("생성한 report.json을 읽을 수 없습니다. 올바른 JSON으로 다시 작성해야 합니다.") from error
         if isinstance(report,dict):
             names=report.pop("sources",[])
             sources=[{"path":n,"sha256":input_versions[n].hex()} for n in sorted(input_versions)
@@ -241,4 +256,17 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        if isinstance(error,RunFailure):
+            reason=str(error)
+        elif isinstance(error,urllib.error.HTTPError):
+            operation=urllib.parse.urlsplit(error.url).path.rsplit("/",1)[-1]
+            stage={"input":"작업 준비","file":"파일 전송","result":"분석 결과 저장","preview":"미리보기 저장"}.get(operation,"작업 동기화")
+            reason=f"{stage} 단계에서 서버가 요청을 거부했습니다 (HTTP {error.code})."
+        else:
+            reason=f"분석 워커에서 {type(error).__name__} 오류가 발생했습니다. 작업 로그를 확인하세요."
+        try: call("/event",{"kind":"failure","body":reason})
+        except Exception: logging.exception("Could not report worker failure")
+        raise

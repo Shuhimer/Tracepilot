@@ -95,3 +95,13 @@ status는 두 Deployment의 rollout과 Ingress 상태를 확인한다. verify는
 사용자는 **내 연결**, 관리자는 **공용 연결 관리**에서 **연결 추가**를 선택합니다. 팝업에서 모델, MCP 서버 또는 A2A 에이전트 정보를 입력하고 연결 테스트에 성공하면 등록할 수 있습니다. 주소, 모델 ID, 실행 명령, 인수 또는 인증 정보가 바뀌면 다시 테스트합니다. 테스트 결과는 요청한 계정과 개인·공용 범위에 묶이며 10분 동안 한 번 사용할 수 있습니다.
 
 모델 테스트는 짧은 채팅 요청을, A2A 테스트는 실제 메시지를 보냅니다. 제공자의 과금이나 에이전트 동작이 발생할 수 있습니다. MCP 테스트는 워커 이미지에 설치된 명령을 임시 Kubernetes Job에서 시작해 초기화와 도구 목록 조회를 확인합니다. 이 Job에는 사용자 저장공간을 마운트하지 않습니다. 배포 시 DB 마이그레이션 011을 적용하고 웹, 컨트롤러와 워커 이미지를 함께 업데이트하세요.
+
+### 폐쇄망 분석 워커 배포
+
+인터넷에 접근할 수 있는 빌드 환경 또는 내부 패키지 미러에서 대상 노드 아키텍처용 web·worker 이미지를 준비한다. 두 이미지를 폐쇄망 레지스트리에 반입하고 설치 설정의 `web_image`와 `env.WORKER_IMAGE`를 해당 태그로 지정한다. `env.MODEL_URL`은 웹 서비스에서 접근할 수 있고 도구 호출을 지원하는 내부 모델 서버의 Chat Completions 주소로 설정한다. 설치 시 `build`를 생략하고 `check`와 `deploy`를 실행한다.
+
+워커 이미지는 파일 서명을 확인하는 `file`, pandas, PyArrow, Excel 리더, Pillow, XML·YAML·PDF·Word·PowerPoint 리더와 Python 표준 라이브러리를 포함한다. Pi는 원본 파일을 열고 로컬에서 Python을 실행하며 오류 출력을 다음 모델 호출에 전달한다. 형식 판별과 분석에는 인터넷 검색이 필요하지 않다. PDF에서 추출할 텍스트가 없거나 전용 포맷이 암호화된 경우 등은 사용할 수 있는 도구와 파일 내용에 따라 분석 범위가 달라진다.
+
+사내 전용 포맷용 리더는 워커 이미지에 추가해 배포할 수 있다. 기본 워커 이미지를 기반으로 `USER root`를 지정하고, 준비된 wheel과 의존성을 복사한 뒤 `python -m pip install --no-index --find-links=/wheels 패키지명`을 실행한다. 마지막에 `USER 10001`로 복귀한다. 이미지를 반입하기 전에 아래 명령으로 외부 네트워크 없이 Python과 주요 파서가 동작하는지 확인할 수 있다.
+
+    docker run --rm --network none --entrypoint python WORKER_IMAGE -c 'from io import BytesIO; import pyarrow as pa, pyarrow.parquet as pq; stream=BytesIO(); pq.write_table(pa.table({"value":[2,3]}),stream); stream.seek(0); assert sum(pq.read_table(stream)["value"].to_pylist())==5'

@@ -603,7 +603,7 @@ def conversation(sid):
             boundary=f" AND (created_at,id) {order} (SELECT created_at,id FROM analysis_run WHERE session_id=%s AND id=%s)"
             params.extend((sid,cursor))
         ordering="ASC" if direction=="after" else "DESC"
-        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,report,interaction,
+        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,failure_reason,report,interaction,
             EXISTS(SELECT FROM analysis_run reply WHERE reply.session_id=r.session_id AND reply.request_key=r.id) AS answered
             FROM analysis_run r WHERE session_id=%s {boundary}
             ORDER BY created_at {ordering},id {ordering} LIMIT %s""",[*params,60 if "active" in request.args else 21]).fetchall()
@@ -780,7 +780,10 @@ def worker_event(rid):
     with db() as c:
         active_run(c,rid)
         event=request.get_json()
-        if event.get("kind") not in ("text","tool","output") or not isinstance(event.get("body"),str): abort(400)
+        if event.get("kind") not in ("text","tool","output","tool_error","failure") or not isinstance(event.get("body"),str): abort(400)
+        if event["kind"]=="failure":
+            c.execute("UPDATE analysis_run SET failure_reason=COALESCE(failure_reason,%s) WHERE id=%s",(event["body"][:512],rid))
+            return "",204
         c.execute("INSERT INTO chat_event(run_id,kind,body) VALUES (%s,%s,%s)",(rid,event["kind"],event["body"][:16000]))
     return "",204
 
@@ -896,7 +899,9 @@ def completions(rid):
         selected=catalog.model(settings)
         budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id", (rid,)).fetchone()
         if not budget:
-            abort(429)
+            c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",("모델 호출 한도(40회)에 도달했습니다. 요청을 나눠 주세요.",rid))
+            return "",429
+        c.execute("UPDATE analysis_run SET failure_reason=NULL WHERE id=%s",(rid,))
     body = request.get_json()
     body["model"] = selected[0]
     if settings.get("reasoning_effort"):
@@ -904,9 +909,18 @@ def completions(rid):
     endpoint=settings.get("connections",{}).get(settings.get("model"),{})
     headers={"Authorization":"Bearer "+selected[2]} if selected[2] else {}
     try: upstream=connections.post(endpoint,selected[1],headers=headers,json=body,stream=True,timeout=(10,180))
-    except (requests.RequestException,OSError): abort(502)
-    if not upstream.ok:
-        upstream.close()
+    except (requests.RequestException,OSError):
+        reason="모델 서버에 연결하지 못했습니다. 엔드포인트와 네트워크를 확인하세요."
+    else:
+        reason=None
+        if not upstream.ok:
+            code=upstream.status_code
+            upstream.close()
+            hint={401:"인증 정보를 확인하세요.",403:"모델 접근 권한을 확인하세요.",429:"요청 한도나 잔여 사용량을 확인하세요.",
+                  400:"모델의 입력 형식과 컨텍스트 한도를 확인하세요."}
+            reason=f"모델 서버가 HTTP {code}을 반환했습니다. "+hint.get(code,"모델 연결 상태를 확인하세요.")
+    if reason:
+        with db() as c: c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",(reason,rid))
         abort(502)
     def chunks():
         try:

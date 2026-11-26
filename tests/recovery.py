@@ -54,6 +54,8 @@ def main():
     with db() as c:
         for rid, status in [(denied,"failed"),(lost,"failed"),(done,"succeeded")]:
             assert c.execute("SELECT status FROM analysis_run WHERE id=%s",(rid,)).fetchone()["status"]==status
+        assert "403" in c.execute("SELECT failure_reason FROM analysis_run WHERE id=%s",(denied,)).fetchone()["failure_reason"]
+        assert "교체" in c.execute("SELECT failure_reason FROM analysis_run WHERE id=%s",(lost,)).fetchone()["failure_reason"]
         assert not c.execute("SELECT 1 FROM job_cleanup WHERE run_id=%s",(done,)).fetchone()
     print("Admission failure, lost Job and TTL retry passed.")
 

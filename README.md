@@ -47,7 +47,7 @@ deploy/service.yaml의 analysis-web:release를 배포한 web 이미지로 교체
 
 ## 파일 분석
 
-워크스페이스에 파일을 올리고 채팅에서 `@"월별 자료/매출 집계.xls" 시트별 매출 합계를 계산해 줘`처럼 요청한다. 분석 워커는 파일 원본을 받아 Python으로 읽고 집계한다. 구형 Excel BIFF는 xlrd, XLSX와 XLSM은 openpyxl을 사용한다. 각 시트의 명시된 표, 병합 셀, 값이 모여 있는 영역과 예시 값을 먼저 확인해 분석 범위를 정한다. 시트 안에서 제목·메모·요약표가 섞여 있으면 영역 후보의 의미를 확인한 후 집계한다. 다른 파일도 실제 형식에 맞는 파서가 워커에 있으면 분석할 수 있다. 암호화·손상된 파일이나 전용 디코더가 필요한 파일은 분석이 제한된다.
+워크스페이스에 파일을 올리고 채팅에서 `@"월별 자료/매출 집계.xls" 시트별 매출 합계를 계산해 줘`처럼 요청한다. 분석 워커는 파일 원본을 받아 Python으로 읽고 집계한다. 구형 Excel BIFF는 xlrd, XLSX와 XLSM은 openpyxl을 사용한다. 각 시트의 명시된 표, 병합 셀, 값이 모여 있는 영역과 예시 값을 먼저 확인해 분석 범위를 정한다. 시트 안에서 제목·메모·요약표가 섞여 있으면 영역 후보의 의미를 확인한 후 집계한다. 워커는 파일 이름, 바이트 서명, 인코딩과 데이터 샘플을 조사해 읽는 방법을 선택한다. Parquet·Arrow에는 PyArrow, JSON·JSON Lines에는 Python 표준 라이브러리 등을 사용할 수 있다. 도구 호출이 실패하면 Pi가 오류 출력을 받아 다른 방법을 시도할 수 있다. 채팅에서 해당 단계의 **도구 오류**를 펼쳐 확인할 수 있다. 작업 전체가 종료된 경우에는 실행 상태 옆에 워커나 모델 서버가 보고한 실패 원인이 표시된다. 암호화·손상된 파일이나 전용 디코더가 필요한 파일은 분석이 제한된다.
 
 모델이 비전 입력을 지원하면 모델 연결의 **이미지 입력 지원**을 켜고 연결 테스트를 실행한다. 설치 시 지정한 기본 모델에는 `MODEL_IMAGE_INPUT=true`, `MODELS_JSON`의 개별 모델에는 `"image_input": true`를 설정한다. 예를 들어 `@"차트 이미지.png" 추세를 설명해 줘`라고 요청하면 선택한 모델에 이미지가 전달된다. 직접 참조할 수 있는 형식은 PNG, JPEG, GIF, WebP다.
 
@@ -55,7 +55,7 @@ deploy/service.yaml의 analysis-web:release를 배포한 web 이미지로 교체
 
 전용 빈 PostgreSQL DB에서 실행한다. 테스트 데이터는 테스트 DB에 남는다. Python 3.12, Node 22.19 이상, pi CLI 1.6.1과 python 명령이 PATH에 있어야 한다.
 
-    pip install -r requirements.txt pandas xlrd openpyxl xlwt
+    pip install -r requirements.txt pandas pyarrow xlrd openpyxl xlwt
     npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.6.1
     python -m service.migrate
     PYTHONPATH=. python tests/smoke.py
