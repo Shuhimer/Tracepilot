@@ -20,7 +20,11 @@ body{font-family:Inter,"Noto Sans KR",system-ui,sans-serif}
 #chat-workbench .terminal{font:inherit}
 #chat-workbench:has(#artifact-panel[hidden]) .terminal{max-width:830px;margin:auto}
 #chat-workbench #compose{padding:12px 16px 8px;border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:0 4px 24px #0000000d;bottom:10px;z-index:1}
-#chat-workbench #compose textarea{border:0;background:transparent;outline-offset:0}
+#chat-workbench #compose textarea{
+  border:1px solid color-mix(in srgb,var(--line) 72%,var(--muted));border-radius:8px;
+  background:color-mix(in srgb,var(--panel) 75%,var(--soft));padding-inline:12px
+}
+#chat-workbench #compose textarea:focus-visible{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
 #compose .compose-tools{display:flex;gap:4px;align-items:center}
 .compose-tools button{background:var(--soft);border:0;border-radius:8px;color:var(--ink)}
 #compose footer{padding:6px 0 0}#compose footer>button{border-radius:12px;white-space:nowrap}
