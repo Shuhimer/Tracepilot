@@ -1,7 +1,31 @@
 const turns = document.querySelector('#turns');
 const form = document.querySelector('#compose');
-form.prompt.addEventListener('keydown', e => {
-  if(e.key==='Enter' && !e.shiftKey && !e.isComposing) {e.preventDefault();form.requestSubmit();}
+const message = form.elements.prompt;
+if (!CSS.supports('field-sizing', 'content')) {
+  // scrollHeight includes padding, but excludes the two one-pixel borders.
+  const fitMessage = () => {
+    message.style.height = 'auto';
+    message.style.height = (message.scrollHeight + 2) + 'px';
+  };
+  message.addEventListener('input', fitMessage);
+  window.addEventListener('resize', fitMessage);
+  window.addEventListener('pageshow', fitMessage);
+  fitMessage();
+}
+message.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  if (event.altKey) {
+    // Use the browser's editing operation so the line break can be undone.
+    if (!document.execCommand('insertLineBreak') &&
+        message.value.length - (message.selectionEnd - message.selectionStart) < message.maxLength) {
+      message.setRangeText('\n', message.selectionStart, message.selectionEnd, 'end');
+      message.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+  } else if (!event.repeat) {
+    form.requestSubmit();
+  }
 });
 turns.addEventListener('submit', event => {
   const question = event.target;

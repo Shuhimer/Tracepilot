@@ -5,7 +5,17 @@
 .command,.output{background:var(--soft);color:var(--ink);margin:4px 0;padding:6px 12px}
 .terminal details{margin:8px 0}.terminal summary{cursor:pointer}
 #compose{position:sticky;bottom:0;background:var(--bg);padding:12px 0;border-top:1px solid var(--line)}
-#compose label{display:flex;gap:10px}#compose textarea{background:var(--panel);resize:vertical;min-height:50px}
+#compose label{display:flex;gap:10px}#compose textarea{
+  background:var(--panel);
+  field-sizing:content;
+  line-height:1.6;
+  padding-block:5px;
+  border-width:1px;
+  min-height:calc(1lh + 12px);
+  max-height:calc(10lh + 12px);
+  resize:none;
+  overflow-y:auto;
+}
 .question{margin:14px 0}.question fieldset{border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .question label{display:block;margin:6px 0}.question legend{font-weight:bold}
 .terminal:has(.question) #compose{position:static}
