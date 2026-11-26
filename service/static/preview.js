@@ -14,7 +14,17 @@ mobileViews.addEventListener('click',event=>{
   if (event.target.dataset.view==='preview') {dismissed=false;refreshPreviews();}
   mobileView(event.target.dataset.view);
 });
-function artifactKey(button) {return button.closest('.turn').id+'/'+button.dataset.path;}
+const knownArtifacts=new Map();
+function artifactKey(button) {return button.dataset.turn+'/'+button.dataset.path;}
+function previewItems(){
+  for(const turn of document.querySelectorAll('#turns .turn')){
+    const items=[...turn.querySelectorAll('.artifact-links button')];
+    for(const b of items) b.dataset.turn=turn.id;
+    if(items.length) knownArtifacts.set(turn.id,{order:turn.dataset.created+turn.id,items:items.map(b=>b.cloneNode(true))});
+    else knownArtifacts.delete(turn.id);
+  }
+  return [...knownArtifacts.values()].sort((a,b)=>a.order.localeCompare(b.order)).flatMap(record=>record.items);
+}
 function closePreview() {
   dismissed=true;
   mobileView('chat');
@@ -35,15 +45,15 @@ function previewFailed(ticket) {
   content.replaceChildren('미리보기를 불러올 수 없습니다. ',retry);
 }
 async function refreshPreviews(preferred) {
-  const items=[...document.querySelectorAll('.artifact-links button')];
+  const items=previewItems();
   mobileViews.hidden=!items.length;
   if (!items.length) {panel.hidden=true;selected='';loaded='';generation++;return;}
-  const lastRun=items.at(-1).closest('.turn');
-  if (newestRun!==lastRun.id) {newestRun=lastRun.id;selected='';dismissed=false;}
-  const item=preferred || items.find(b=>artifactKey(b)===selected) || lastRun.querySelector('.artifact-links button');
+  const lastRun=items.at(-1).dataset.turn;
+  if (newestRun!==lastRun) {newestRun=lastRun;selected='';dismissed=false;}
+  const item=preferred || items.find(b=>artifactKey(b)===selected) || items.find(b=>b.dataset.turn===lastRun);
   if (preferred) dismissed=false;
   selected=artifactKey(item);
-  for (const b of items) b.setAttribute('aria-pressed',String(b===item && !dismissed));
+  for (const b of document.querySelectorAll('.artifact-links button')) b.setAttribute('aria-pressed',String(artifactKey(b)===selected && !dismissed));
   if (dismissed) return;
   panel.hidden=false;
   picker.hidden=items.length===1 && item.dataset.kind==='report';
@@ -75,7 +85,7 @@ document.querySelector('#turns').addEventListener('click',e=>{
   const b=e.target.closest('.artifact-links button');
   if (b) {refreshPreviews(b);mobileView('preview');}
 });
-picker.onchange=()=>refreshPreviews([...document.querySelectorAll('.artifact-links button')].find(b=>artifactKey(b)===picker.value));
+picker.onchange=()=>refreshPreviews(previewItems().find(b=>artifactKey(b)===picker.value));
 document.querySelector('#close-preview').onclick=closePreview;
 document.addEventListener('DOMContentLoaded',()=>refreshPreviews());
 

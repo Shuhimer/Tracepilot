@@ -587,22 +587,42 @@ def conversation(sid):
         session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,s.name FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
-        runs = c.execute("SELECT id,request_key,prompt,answer,status,report,interaction FROM analysis_run WHERE session_id=%s ORDER BY created_at,id", (sid,)).fetchall()
+        direction=next((key for key in ("before","after","around") if key in request.args),None)
+        params=[sid]
+        boundary=""
+        if request.args.getlist("active"):
+            ids=request.args.getlist("active")
+            if direction or len(ids)>60 or request.args.get("fragment")!="1": abort(400)
+            try: params.append([UUID(value) for value in ids])
+            except ValueError: abort(400)
+            boundary=" AND r.id=ANY(%s)"
+        if direction:
+            try: cursor=UUID(request.args[direction])
+            except ValueError: abort(400)
+            order={"before":"<","after":">","around":"<="}[direction]
+            boundary=f" AND (created_at,id) {order} (SELECT created_at,id FROM analysis_run WHERE session_id=%s AND id=%s)"
+            params.extend((sid,cursor))
+        ordering="ASC" if direction=="after" else "DESC"
+        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,report,interaction,
+            EXISTS(SELECT FROM analysis_run reply WHERE reply.session_id=r.session_id AND reply.request_key=r.id) AS answered
+            FROM analysis_run r WHERE session_id=%s {boundary}
+            ORDER BY created_at {ordering},id {ordering} LIMIT %s""",[*params,60 if "active" in request.args else 21]).fetchall()
+        more=len(runs)>20
+        if "active" not in request.args: runs=runs[:20]
+        if ordering=="DESC": runs.reverse()
         if request.args.get("fragment")!="1":
             labels,defaults=catalog.available(c,g.owner)
             sessions=recent_sessions(c)
             stores=c.execute("SELECT id,name FROM personal_storage WHERE owner_id=%s ORDER BY name",(g.owner,)).fetchall()
-        answered={r["request_key"] for r in runs}
         for run in runs:
             run["previews"]=preview_items(c,run)
-            run["answered"]=run["id"] in answered
             run["events"]=c.execute("SELECT kind,body FROM chat_event WHERE run_id=%s ORDER BY id",(run["id"],)).fetchall()
             run["events"]=[{"kind":kind,"body":"".join(e["body"] for e in group)} if kind=="text" else
                            {"kind":kind,"body":"\n".join(e["body"] for e in group)}
                            for kind,group in groupby(run["events"],key=lambda e:e["kind"])]
     if request.args.get("fragment")=="1":
-        return render_template("turns.html",runs=runs,session=session)
-    return render_template("session.html", session=session, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
+        return render_template("turns.html",runs=runs,session=session),200,{"X-More-Turns":str(int(more))}
+    return render_template("session.html", session=session, more=more, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
 
 
 @app.post("/sessions/<uuid:sid>/title")

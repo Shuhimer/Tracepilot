@@ -36,29 +36,122 @@ turns.addEventListener('submit', event => {
     question.note.setCustomValidity('');
   }
 });
+const viewport=document.querySelector('#chat-scroll');
+const jump=document.querySelector('#jump-latest');
+let older=turns.dataset.older==='1', newer=false, following=true;
+let loading=false, navigation=0;
+let pinnedTop=0;
+const atBottom=()=>viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<=24;
+function syncJump(){jump.hidden=following && !newer;}
+function stick(){
+  if(following && !newer && viewport.clientHeight){viewport.scrollTop=viewport.scrollHeight;pinnedTop=viewport.scrollTop;}
+  syncJump();
+}
+async function fetchTurns(direction,id,active=[]){
+  const query=new URLSearchParams({fragment:'1'});
+  if(direction) query.set(direction,id);
+  for(const turn of active) query.append('active',turn.id.slice(4));
+  const response=await fetch('?'+query);
+  if(!response.ok) throw Error('history');
+  const page=new DOMParser().parseFromString(await response.text(),'text/html');
+  return {nodes:[...page.querySelectorAll('.turn')],more:response.headers.get('X-More-Turns')==='1'};
+}
+function anchorTurn(){
+  const top=viewport.getBoundingClientRect().top;
+  const node=[...turns.children].find(turn=>turn.getBoundingClientRect().bottom>top);
+  return node && {node,offset:node.getBoundingClientRect().top};
+}
+function restoreAnchor(anchor){
+  if(anchor?.node.isConnected) viewport.scrollTop+=anchor.node.getBoundingClientRect().top-anchor.offset;
+}
+async function pageHistory(direction){
+  if(loading) return;
+  const ticket=navigation;
+  loading=true;
+  const back=direction==='before';
+  try{
+    const edge=back?turns.firstElementChild:turns.lastElementChild;
+    const page=await fetchTurns(direction,edge.id.slice(4));
+    if(ticket!==navigation) return;
+    const anchor=anchorTurn();
+    if(back){turns.prepend(...page.nodes);older=page.more;}
+    else{turns.append(...page.nodes);newer=page.more;}
+    while(turns.childElementCount>60){
+      const distant=back?turns.lastElementChild:turns.firstElementChild;
+      if(distant===anchor?.node || distant.contains(document.activeElement)) break;
+      distant.remove();
+      if(back) newer=true; else older=true;
+    }
+    restoreAnchor(anchor);
+    following=!newer && atBottom();
+    syncJump();updateWorkStatus();refreshPreviews();
+  }catch{/* Keep the cursor for the next scroll attempt. */}
+  finally{if(ticket===navigation) loading=false;}
+}
+viewport.addEventListener('scroll',()=>{
+  if(!viewport.clientHeight) return;
+  if(following && !loading && !newer && !atBottom() && viewport.scrollTop>=pinnedTop){stick();return;}
+  following=!newer && atBottom();
+  syncJump();
+  if(viewport.scrollTop<80 && older && !following) pageHistory('before');
+  else if(newer && viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<80) pageHistory('after');
+},{passive:true});
+async function openWindow(target){
+  const ticket=++navigation;
+  loading=true;
+  try{
+    const page=await fetchTurns(target?'around':null,target);
+    if(ticket!==navigation || (target && !page.nodes.length)) return;
+    turns.replaceChildren(...page.nodes);
+    older=page.more;newer=Boolean(target);following=!target;
+    updateWorkStatus();refreshPreviews();
+    if(target) document.getElementById('question-'+target)?.scrollIntoView({block:'center'});
+    stick();
+  }catch{syncJump();}
+  finally{if(ticket===navigation) loading=false;}
+}
+jump.onclick=()=>{
+  if(newer || loading) openWindow(null);
+  else{following=true;stick();}
+};
+if(workbench.classList.contains('session-chat')){
+  const target=/^#question-([a-f0-9-]{36})$/.exec(location.hash)?.[1];
+  if(target && !document.getElementById('question-'+target)) openWindow(target);
+  else if(target){following=false;document.getElementById('question-'+target).scrollIntoView({block:'center'});syncJump();}
+  else stick();
+  const resize=new ResizeObserver(()=>{
+    stick();
+    if(older && !loading && viewport.clientHeight && viewport.scrollHeight<=viewport.clientHeight){
+      pageHistory('before');
+    }
+  });
+  resize.observe(turns);resize.observe(viewport);
+}
 async function poll(){
   const active=turns.querySelectorAll('[data-state="queued"],[data-state="running"]');
-  if(!active.length) return;
   try {
-    const response=await fetch('?fragment=1');
-    if(response.ok){
-      const page=new DOMParser().parseFromString(await response.text(),'text/html');
-      for (const turn of active) {
-        const latest=page.getElementById(turn.id);
-        if (!latest) continue;
-        for (const detail of turn.querySelectorAll('details[data-seq][open]')) {
-          const match=latest.querySelector('[data-seq="'+detail.dataset.seq+'"]');
-          if (match) match.open=true;
-        }
-        turn.replaceWith(latest);
-        updateWorkStatus();
-        prepareReports(latest);
-        refreshPreviews();
+    if(!active.length || loading || newer || document.hidden) return;
+    const ticket=navigation;
+    const page=await fetchTurns(null,null,active);
+    if(ticket!==navigation || loading || newer) return;
+    const anchor=anchorTurn();
+    for(const turn of active){
+      const latest=page.nodes.find(node=>node.id===turn.id);
+      if(!latest || !turn.isConnected) continue;
+      for(const detail of turn.querySelectorAll('details[data-seq][open]')){
+        const match=latest.querySelector('[data-seq="'+detail.dataset.seq+'"]');
+        if(match) match.open=true;
       }
+      turn.replaceWith(latest);
+      if(anchor?.node===turn) anchor.node=latest;
+      prepareReports(latest);
     }
-  } finally {setTimeout(poll,1200);}
+    updateWorkStatus();refreshPreviews();
+    if(following) stick(); else restoreAnchor(anchor);
+  }catch{/* Retry after a temporary connection failure. */}
+  finally{setTimeout(poll,1200);}
 }
-setTimeout(poll,500);
+if(workbench.classList.contains('session-chat')) setTimeout(poll,500);
 
 function updateWorkStatus() {
   const active=turns.querySelector('.turn[data-state=running], .turn[data-state=queued]');

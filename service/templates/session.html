@@ -7,9 +7,10 @@
 <form method="post" action="{{url_for('rename_conversation',sid=session.id)}}"><label id="title-label">대화 제목 <input name="title" value="{{session.title or ''}}" maxlength="100" required autofocus></label>
 <footer><button type="button" id="cancel-title">취소</button><button>저장</button></footer></form></dialog>{% endif %}
 <div id="mobile-views" hidden><button type="button" data-view="chat" aria-pressed="true">대화</button><button type="button" data-view="preview" aria-pressed="false">미리보기</button></div>
-<div id="chat-workbench" data-owner="{{g.owner}}"><div class="terminal">
+<div id="chat-workbench" class="{{'session-chat' if session else 'new-chat'}}" data-owner="{{g.owner}}"><div class="terminal">
 {% if not runs %}<div class="welcome"><h2>무엇을 함께 분석할까요?</h2><p>질문을 입력하거나, 파일을 찾아 분석을 시작하세요.</p></div>{% endif %}
-<p id="work-status" role="status" hidden></p><div id="turns">{% include 'turns.html' %}</div>
+<div id="chat-scroll" tabindex="0" aria-label="대화 기록"><div id="turns" data-older="{{1 if more else 0}}">{% include 'turns.html' %}</div><p id="work-status" role="status" hidden></p></div>
+<div class="composer-dock"><button type="button" id="jump-latest" hidden>↓ 최신 대화</button>
 <form method="post" id="compose" action="{{url_for('submit',sid=session.id) if session else url_for('create_session')}}" data-space="{{current.id if current else ''}}">
 {% if not session and current %}<input type="hidden" name="storage" value="{{current.id}}">{% endif %}{% set selected=session.tool_settings if session else {} %}
 <div class="prompt-options">
@@ -18,7 +19,7 @@
 <label>추론 수준 <select name="reasoning_effort">{% for value,label in [('','모델 기본값'),('low','낮음'),('medium','중간'),('high','높음')] %}<option value="{{value}}" {% if selected.reasoning_effort==value %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
 <button id="open-tools" type="button" aria-haspopup="dialog">세부 설정</button>
 {% if catalog.packages %}<details><summary>확장 패키지</summary>{% for id,label in catalog.packages.items() %}<label><input type="checkbox" name="packages" value="{{id}}" {% if id in selected.get('packages',[]) %}checked{% endif %}>{{label}}</label>{% endfor %}</details>{% endif %}
-</div><div id="suggestions" hidden aria-label="입력 제안"></div><input type="hidden" name="key" value="{{key}}"><label><textarea aria-label="메시지" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="메시지 입력 · / 명령어 · @ 파일 검색" maxlength="16000">{% if not runs and request.args.get("reference") %}{{request.args.reference[:2000]}} 파일을 분석해 줘.{% endif %}</textarea></label><footer><div class="compose-tools"><button type="button" id="show-upload">파일 추가</button></div><small id="compose-keys">Enter 전송 · Shift+Enter 또는 Alt+Enter 줄바꿈</small><button>전송 ↑</button></footer></form></div>
+</div><div id="suggestions" hidden aria-label="입력 제안"></div><input type="hidden" name="key" value="{{key}}"><label><textarea aria-label="메시지" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="메시지 입력 · / 명령어 · @ 파일 검색" maxlength="16000">{% if not runs and request.args.get("reference") %}{{request.args.reference[:2000]}} 파일을 분석해 줘.{% endif %}</textarea></label><footer><div class="compose-tools"><button type="button" id="show-upload">파일 추가</button></div><small id="compose-keys">Enter 전송 · Shift+Enter 또는 Alt+Enter 줄바꿈</small><button>전송 ↑</button></footer></form></div></div>
 {% include 'runtime_settings.html' %}
 <dialog id="chat-upload"><h2>워크스페이스에 추가</h2>{% set store=current %}{% include 'upload.html' %}<button type="button" id="dismiss-upload">닫기</button></dialog>
 <div id="preview-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="artifact-panel" aria-label="미리보기 너비" aria-valuemin="35" aria-valuemax="65" aria-valuenow="50" title="끌거나 좌우 방향키로 너비 조절"></div>
