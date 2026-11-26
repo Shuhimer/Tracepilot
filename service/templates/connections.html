@@ -1,25 +1,47 @@
 {% extends 'base.html' %}
 {% set kinds={'models':'모델','servers':'MCP 서버','agents':'A2A 에이전트'} %}
-{% block title %}{{'공용 연결 관리' if scope=='shared' else '내 연결 관리'}}{% endblock %}
-{% macro fields(kind,row) %}
-<label>표시 이름 <input name="label" maxlength="100" required value="{{row.label if row else ''}}"></label>
-{% if kind=='servers' %}
-<label>워커 실행 명령 <input name="command" required value="{{row.config.config.command if row else ''}}"></label>
-<label>인수 (JSON 배열) <input name="args" value="{{row.config.config.args|tojson|forceescape if row else '[]'}}"></label>
-{% else %}
-<label>엔드포인트 URL <input type="url" name="url" required value="{{row.config.url if row else ''}}"></label>
-{% if kind=='models' %}<label>모델 ID <input name="model_id" required value="{{row.config.id if row else ''}}"></label>{% endif %}
-{% endif %}
-{% if kind!='servers' or scope=='personal' %}<label>{{'MCP_TOKEN' if kind=='servers' else 'API 토큰'}} <input type="password" name="token" autocomplete="new-password" placeholder="{{'저장됨 · 변경할 때 입력' if row and row.config.token else '선택 사항'}}"></label>{% endif %}
-{% if row and row.config.token %}<label><input type="checkbox" name="clear_token"> 저장된 토큰 제거</label>{% endif %}
-{% if scope=='shared' and kind=='models' %}<label><input type="checkbox" name="is_default" {% if row and row.is_default %}checked{% endif %}> 공용 기본값으로 사용</label>{% endif %}
-{% endmacro %}
+{% set heading='공용 연결 관리' if scope=='shared' else '내 연결' %}
+{% set list_url=url_for('manage_connections',scope=scope,group=group if group else none) %}
+{% set return_url=list_url~('#edit-'~row.id if row else '#add-connection') %}
+{% block title %}{{heading}}{% endblock %}
 {% block body %}
-<h1>{{self.title()}}</h1>
-<p>{{'모든 사용자가 선택할 수 있습니다. 기본 모델을 지정할 수 있습니다. 새 대화에서는 등록된 MCP와 A2A가 모두 선택됩니다.' if scope=='shared' else '이 계정의 대화에서 선택할 수 있습니다. 모델과 A2A는 공개 HTTPS 주소를, MCP는 워커에 설치된 명령을 사용합니다.'}}</p>
-{% for kind,title in kinds.items() %}<section class="connection-list"><h2>{{title}}</h2>
-{% for row in entries if row.kind==kind %}<details><summary>{{row.label}}{{' · 기본값' if row.is_default and kind=='models'}}</summary>
-<form method="post"><input type="hidden" name="id" value="{{row.id}}">{{fields(kind,row)}}<button>변경 저장</button></form>
-<form method="post"><input type="hidden" name="id" value="{{row.id}}"><button name="action" value="delete">연결 삭제</button></form></details>{% endfor %}
-<details><summary>{{title}} 추가</summary><form method="post"><input type="hidden" name="kind" value="{{kind}}">{{fields(kind,none)}}<button>등록</button></form></details></section>{% endfor %}
-{% endblock %}
+<div class="connections">
+
+<header class="connections-head"><div><h1>{{heading}}</h1><p>{{'모든 사용자가 대화에서 선택할 수 있는 연결입니다.' if scope=='shared' else '내 계정에서만 사용할 모델과 도구를 관리합니다.'}}</p></div>
+<a id="add-connection" class="connection-primary" href="{{url_for('manage_connections',scope=scope,new=group or 'models',group=group or none)}}">연결 추가</a></header>
+<nav class="connection-filters" aria-label="연결 유형">{% for key,title in [('', '전체')]+kinds.items()|list %}
+<a href="{{url_for('manage_connections',scope=scope,group=key or none)}}" {% if group==key %}aria-current="page"{% endif %}>{{title}} <span>{{entries|length if not key else entries|selectattr('kind','equalto',key)|list|length}}</span></a>{% endfor %}</nav>
+{% if notice %}<p role="status" class="connection-notice">{{notice}}</p>{% endif %}
+<ul class="connection-cards">{% for row in entries if not group or row.kind==group %}
+<li class="connection-card"><div class="connection-identity"><small>{{kinds[row.kind]}}</small><strong>{{row.label}} {% if row.kind=='models' and row.is_default %}<span class="connection-default">기본 모델</span>{% endif %}</strong>
+<span>{{row.config.config.command if row.kind=='servers' else (row.config.id~' · ' if row.kind=='models' else '')~row.config.url.split('?')[0]}}</span></div>
+<a id="edit-{{row.id}}" class="connection-action" aria-label="{{row.label}} 편집" href="{{url_for('manage_connections',scope=scope,edit=row.id,group=group or none)}}">편집</a></li>
+{% else %}<li class="connection-empty">등록된 {{kinds.get(group,'연결')}}이 없습니다.</li>{% endfor %}</ul>
+{% if mode!='list' %}<dialog class="connection-dialog" id="connection-dialog" aria-labelledby="connection-dialog-title" data-list="{{return_url}}" data-test="{{url_for('test_connection',scope=scope)}}">
+<div class="dialog-context"><small>{{heading}}</small><a href="{{return_url}}" aria-label="팝업 닫기">닫기</a></div>
+{% if mode=='delete' %}
+<h2 id="connection-dialog-title">연결 삭제</h2><p><strong>{{row.label}}</strong> 연결을 삭제할까요? {{'모든 사용자의 다음 요청에 영향을 줍니다.' if scope=='shared' else '내 대화에서 이 연결을 다시 선택하려면 새로 등록해야 합니다.'}}</p>
+<form method="post" class="connection-actions"><input type="hidden" name="id" value="{{row.id}}"><a href="{{url_for('manage_connections',scope=scope,edit=row.id,group=group or none)}}">취소</a><button class="danger" name="action" value="delete">삭제 확인</button></form>
+{% else %}
+<h2 id="connection-dialog-title">{{kinds[kind]}} {{'편집' if row else '추가'}}</h2>
+{% if not row %}<nav class="connection-filters" aria-label="추가할 연결 유형">{% for key,title in kinds.items() %}<a {% if key==kind %}aria-current="page"{% endif %} href="{{url_for('manage_connections',scope=scope,new=key,group=group or none)}}">{{title}}</a>{% endfor %}</nav>{% endif %}
+{% if error %}<p class="connection-notice" role="alert">{{error}}</p>{% endif %}
+<form class="connection-editor" method="post" data-new="{{1 if not row else 0}}"><input type="hidden" name="proof">
+<input type="hidden" name="kind" value="{{kind}}">{% if row %}<input type="hidden" name="id" value="{{row.id}}">{% endif %}
+<label>표시 이름<input name="label" required maxlength="100" value="{{values.get('label',row.label if row else '')}}" placeholder="예: {{'문서 분석 모델' if kind=='models' else '자료 검색'}}"></label>
+{% if kind=='servers' %}<label>실행 명령<input name="command" required value="{{values.get('command',row.config.config.command if row else '')}}"><small>워커 이미지에 설치된 명령을 입력하세요.</small></label>
+<fieldset><legend>실행 인수 <small>선택 사항</small></legend><div id="connection-args">{% for arg in arguments %}<div class="argument-row"><input name="argument" aria-label="실행 인수 {{loop.index}}" value="{{arg}}"><button type="button" data-remove>제거</button></div>{% endfor %}</div><button type="button" id="add-argument">인수 추가</button></fieldset>
+{% else %}
+{% if kind=='models' %}<label>모델 ID<input name="model_id" required value="{{values.get('model_id',row.config.id if row else '')}}"><small>제공자가 요청에 사용하는 모델 식별자입니다.</small></label>{% endif %}
+<label>엔드포인트 URL<input type="url" name="url" required value="{{values.get('url',row.config.url if row else '')}}" placeholder="{{'https://api.example.com/v1/chat/completions' if kind=='models' else 'https://agent.example.com/rpc'}}"><small>{{'공개 HTTPS 주소를 사용하세요.' if scope=='personal' else '웹 서비스에서 접근 가능한 주소를 입력하세요.'}}</small></label>
+{% endif %}
+{% if kind!='servers' or scope=='personal' %}<label>{{'MCP_TOKEN' if kind=='servers' else 'API 토큰'}} <small>{{'저장됨 · 비워 두면 기존 토큰을 사용합니다.' if row and row.config.token else '선택 사항'}}</small><input type="password" name="token" autocomplete="new-password"></label>
+{% if row and row.config.token %}<label class="check"><input type="checkbox" name="clear_token" {% if values.get('clear_token') %}checked{% endif %}>저장된 토큰 제거</label>{% endif %}{% endif %}
+{% if scope=='shared' and kind=='models' %}<label class="check"><input type="checkbox" name="is_default" {% if row and row.is_default %}checked{% endif %}>새 대화의 기본 모델로 사용</label>{% endif %}
+<div class="connection-test"><button type="button" id="test-connection">연결 테스트</button>
+<small>{{'격리 워커에서 서버를 시작하고 도구 목록을 확인합니다.' if kind=='servers' else '짧은 테스트 메시지를 보냅니다. 제공자 사용량에 포함될 수 있습니다.'}}</small></div>
+<p id="test-status" role="status" aria-live="polite"></p>
+<div class="connection-actions"><button type="submit" {% if not row %}disabled{% endif %}>{{'변경 저장' if row else '연결 등록'}}</button><a href="{{return_url}}">취소</a>
+{% if row %}<a class="delete-link" href="{{url_for('manage_connections',scope=scope,remove=row.id,group=group or none)}}">연결 삭제</a>{% endif %}</div></form>
+{% if kind=='servers' %}<script src="/static/connection-args.js" defer></script>{% endif %}
+{% endif %}</dialog><script src="/static/connection-dialog.js" defer></script>{% endif %}</div>{% endblock %}

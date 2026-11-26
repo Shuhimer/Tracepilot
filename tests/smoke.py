@@ -67,7 +67,13 @@ def main():
     page="/settings/connections/"
     config={"kind":"models","label":"Personal analysis","model_id":"analysis","url":"https://model.example/chat","token":"test-only"}
     assert client.post(page+"shared",headers=alice,data=config).status_code==403
-    assert client.post(page+"personal",headers=alice,data=config).status_code==302
+    assert client.post(page+"personal",headers=alice,data=config).status_code==400
+    from unittest.mock import patch
+    with patch("service.connections.test_http",return_value=(True,"ok")):
+        proof=client.post(page+"personal/test",headers=alice,data=config).get_json()["id"]
+    assert client.post(page+"personal",headers=alice,data={**config,"model_id":"different","proof":proof}).status_code==400
+    assert client.post(page+"personal",headers=alice,data={**config,"proof":proof}).status_code==302
+    assert client.post(page+"personal",headers=alice,data={**config,"proof":proof}).status_code==400
     with db() as c:
         entry=c.execute("SELECT id,config FROM runtime_connection WHERE owner_id='alice' AND label='Personal analysis'").fetchone()
     assert entry["config"]["token"]!="test-only"

@@ -85,7 +85,7 @@ def recent_sessions(c):
 
 @app.context_processor
 def page_sidebar():
-    if request.endpoint not in {"explore","admin_storage","published"}: return {}
+    if request.endpoint not in {"explore","admin_storage","published","manage_connections"}: return {}
     with db() as c:
         return {"sidebar_spaces":c.execute("SELECT id,name FROM personal_storage WHERE owner_id=%s ORDER BY name",(g.owner,)).fetchall(),
                 "sessions":recent_sessions(c)}
@@ -341,11 +341,65 @@ def manage_file(sid):
     return redirect(url_for("explore",sid=sid,folder=folder))
 
 
-@app.route("/settings/connections/<scope>",methods=["GET","POST"])
-def manage_connections(scope):
+def connection_owner(scope):
     if scope not in ("personal","shared"): abort(404)
     if scope=="shared" and not g.is_admin: abort(403)
-    owner=g.owner if scope=="personal" else None
+    return g.owner if scope=="personal" else None
+
+
+def connection_row(c,key,owner):
+    row=c.execute("SELECT * FROM runtime_connection WHERE id=%s AND owner_id IS NOT DISTINCT FROM %s",(key,owner)).fetchone()
+    if not row: abort(404)
+    return row
+
+
+@app.post("/settings/connections/<scope>/test")
+def test_connection(scope):
+    owner=connection_owner(scope)
+    with db() as c:
+        old=connection_row(c,request.form["id"],owner) if request.form.get("id") else None
+        kind=old["kind"] if old else request.form.get("kind")
+        if kind not in ("models","servers","agents"): abort(400)
+        config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
+    if kind!="servers":
+        ok,message=connections.test_http(kind,config,owner is not None)
+        if not ok: return jsonify(message=message),422
+    with db() as c:
+        if kind=="servers":
+            c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",(g.owner,))
+            if c.execute("SELECT 1 FROM connection_probe WHERE actor=%s AND status IN ('queued','running') AND expires_at>now()",(g.owner,)).fetchone():
+                return jsonify(message="MCP 테스트가 이미 진행 중입니다."),409
+        row=c.execute("""INSERT INTO connection_probe(actor,scope,kind,config,status) VALUES (%s,%s,%s,%s,%s)
+            RETURNING id,status""",(g.owner,scope,kind,Jsonb(config),"queued" if kind=="servers" else "passed")).fetchone()
+    return jsonify(row)
+
+
+@app.get("/settings/connections/<scope>/test/<uuid:pid>")
+def probe_status(scope,pid):
+    connection_owner(scope)
+    with db() as c:
+        row=c.execute("SELECT status FROM connection_probe WHERE id=%s AND actor=%s AND scope=%s AND expires_at>now()",(pid,g.owner,scope)).fetchone()
+        if not row: abort(404)
+    return jsonify(row)
+
+
+@app.get("/internal/<uuid:pid>/probe")
+def probe_config(pid):
+    if not hmac.compare_digest(request.headers.get("Authorization",""),"Bearer "+token("probe-"+str(pid))): abort(403)
+    with db() as c:
+        row=c.execute("""SELECT config FROM connection_probe WHERE id=%s AND kind='servers'
+            AND status IN ('queued','running') AND expires_at>now()""",(pid,)).fetchone()
+        if not row: abort(404)
+    config=dict(row["config"]["config"])
+    if row["config"].get("token"): config["env"]={"MCP_TOKEN":connections.credential(row["config"])}
+    return jsonify(config)
+
+
+@app.route("/settings/connections/<scope>",methods=["GET","POST"])
+def manage_connections(scope):
+    owner=connection_owner(scope)
+    group=request.args.get("group","")
+    if group not in ("","models","agents","servers"): abort(404)
     with db() as c:
         if request.method=="POST":
             # Serialize simultaneous default changes, including the first default.
@@ -369,6 +423,14 @@ def manage_connections(scope):
                 label=request.form.get("label","").strip()
                 if kind not in ("models","agents","servers") or not 0<len(label)<=100: abort(400)
                 config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
+                if not old or not connections.same_config(config,old["config"]):
+                    try: proof_id=UUID(request.form.get("proof",""))
+                    except ValueError: abort(400,description="먼저 현재 설정으로 연결 테스트를 완료하세요.")
+                    proof=c.execute("""DELETE FROM connection_probe WHERE id=%s AND actor=%s AND scope=%s
+                        AND kind=%s AND status='passed' AND expires_at>now() RETURNING config""",
+                        (proof_id,g.owner,scope,kind)).fetchone()
+                    if not proof or not connections.same_config(config,proof["config"]):
+                        abort(400,description="연결 테스트가 만료되었거나 설정이 달라졌습니다. 다시 테스트하세요.")
                 default=owner is None and bool(request.form.get("is_default"))
                 if default and kind=="models":
                     c.execute("UPDATE runtime_connection SET is_default=false WHERE kind='models' AND is_default")
@@ -376,9 +438,17 @@ def manage_connections(scope):
                     c.execute("UPDATE runtime_connection SET label=%s,config=%s,is_default=%s WHERE id=%s",(label,Jsonb(config),default,key))
                 else:
                     c.execute("INSERT INTO runtime_connection(owner_id,kind,label,config,is_default) VALUES (%s,%s,%s,%s,%s)",(owner,kind,label,Jsonb(config),default))
-            return redirect(url_for("manage_connections",scope=scope))
+            notice="deleted" if request.form.get("action")=="delete" else "saved" if old else "created"
+            return redirect(url_for("manage_connections",scope=scope,group=group or None,notice=notice))
         rows=c.execute("SELECT * FROM runtime_connection WHERE owner_id IS NOT DISTINCT FROM %s ORDER BY kind,label",(owner,)).fetchall()
-    return render_template("connections.html",scope=scope,entries=rows)
+        key=request.args.get("edit") or request.args.get("remove")
+        row=connection_row(c,key,owner) if key else None
+    mode="delete" if request.args.get("remove") else "edit" if row else "add" if request.args.get("new") else "list"
+    kind=row["kind"] if row else request.args.get("new","models")
+    if kind not in ("models","agents","servers"): abort(404)
+    notice={"created":"연결을 등록했습니다.","saved":"변경 사항을 저장했습니다.","deleted":"연결을 삭제했습니다."}.get(request.args.get("notice"))
+    return render_template("connections.html",scope=scope,entries=rows,group=group,mode=mode,kind=kind,row=row,
+                           values={},arguments=row["config"]["config"]["args"] if row and kind=="servers" else [],notice=notice)
 
 
 def selected_tools(c):

@@ -16,13 +16,13 @@ def ensure(create, body):
             raise
 
 
-def schedule(core,batch,run):
+def schedule(core,batch,run,probe=False):
     rid = str(run["id"])
-    name = "run-"+rid
-    pvc = "data-"+str(run["storage_id"])
-    if os.getenv("S3_BUCKET"):
+    name = ("probe-" if probe else "run-")+rid
+    if probe or os.getenv("S3_BUCKET"):
         volume={"emptyDir":{"sizeLimit":"2Gi"}}
     else:
+        pvc = "data-"+str(run["storage_id"])
         volume={"persistentVolumeClaim":{"claimName":pvc}}
         ensure(core.create_namespaced_persistent_volume_claim,{
             "metadata":{"name":pvc},"spec":{"accessModes":["ReadWriteOncePod"],
@@ -33,11 +33,16 @@ def schedule(core,batch,run):
         "securityContext":{"allowPrivilegeEscalation":False,"readOnlyRootFilesystem":True,"capabilities":{"drop":["ALL"]}},
         "resources":{"limits":{"cpu":"1","memory":"1Gi","ephemeral-storage":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}},
         "volumeMounts":[{"name":"workspace","mountPath":"/workspace"},{"name":"tmp","mountPath":"/tmp"}]}
+    if probe:
+        container["command"]=["python","-m","service.mcp_probe"]
+        env["RUN_TOKEN"]=token("probe-"+rid)
+        container["env"]=[{"name":k,"value":v} for k,v in env.items() if k!="MODEL_ID"]
     pod = {"restartPolicy":"Never","automountServiceAccountToken":False,"runtimeClassName":os.environ["RUNTIME_CLASS"],
         "securityContext":{"runAsNonRoot":True,"runAsUser":10001,"fsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},
         "containers":[container],"volumes":[{"name":"workspace",**volume},
                                            {"name":"tmp","emptyDir":{"sizeLimit":"512Mi"}}]}
-    return ensure(batch.create_namespaced_job,{"metadata":{"name":name},"spec":{"backoffLimit":0,"activeDeadlineSeconds":900,
+    return ensure(batch.create_namespaced_job,{"metadata":{"name":name},"spec":{"backoffLimit":0,"activeDeadlineSeconds":60 if probe else 900,
+        **({"ttlSecondsAfterFinished":180} if probe else {}),
         "template":{"metadata":{"labels":{"app":"analysis-run"}},"spec":pod}}})
 
 
@@ -115,11 +120,36 @@ def cleanup_jobs(batch):
             c.execute("DELETE FROM job_cleanup WHERE run_id=%s", (row["run_id"],))
 
 
+def check_probes(core,batch,capacity):
+    with db() as c:
+        c.execute("DELETE FROM connection_probe WHERE expires_at<=now()")
+        pending=c.execute("""SELECT id,status FROM connection_probe WHERE kind='servers' AND status IN ('queued','running')
+            ORDER BY status DESC,expires_at FOR UPDATE SKIP LOCKED""").fetchall()
+        occupied=sum(row["status"]=="running" for row in pending)
+        for row in pending:
+            if row["status"]=="queued" and occupied>=capacity: continue
+            try:
+                if row["status"]=="queued":
+                    schedule(core,batch,row,probe=True)
+                    status="running"
+                    occupied+=1
+                else:
+                    job=batch.read_namespaced_job("probe-"+str(row["id"]),ns,_request_timeout=5)
+                    conditions={v.type for v in (job.status.conditions or []) if v.status=="True"}
+                    if not conditions.intersection({"Failed","Complete"}): continue
+                    status="passed" if "Complete" in conditions else "failed"
+            except ApiException as error:
+                if error.status not in (400,403,404,422): raise
+                status="failed"
+            c.execute("UPDATE connection_probe SET status=%s WHERE id=%s",(status,row["id"]))
+
+
 def tick(core,batch):
     with db() as c:
         c.execute("SELECT pg_advisory_xact_lock(51983417)")
         running = c.execute("SELECT id FROM analysis_run WHERE status='running'").fetchall()
-        if len(running)<int(os.environ.get("MAX_JOBS","8")):
+        probing=c.execute("SELECT count(*) AS n FROM connection_probe WHERE status='running' AND expires_at>now()").fetchone()["n"]
+        if len(running)+probing<int(os.environ.get("MAX_JOBS","8")):
             running += c.execute("SELECT id FROM claim_analysis()").fetchall()
     for run in running:
         try:
@@ -127,6 +157,7 @@ def tick(core,batch):
         except Exception:
             logging.exception("Could not reconcile run %s", run["id"])
     cleanup_jobs(batch)
+    check_probes(core,batch,max(0,int(os.environ.get("MAX_JOBS","8"))-len(running)))
     with db() as c:
         c.execute("DELETE FROM analysis_session a WHERE expires_at<=now() AND NOT EXISTS(SELECT FROM analysis_run r WHERE r.session_id=a.id AND status='running')")
 

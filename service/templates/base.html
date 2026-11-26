@@ -15,8 +15,8 @@
 {% if request.endpoint=='explore' and g.owner!=store.owner_id %}{% set active='admin' %}{% endif %}
 {% for key,label,href in [('home','새 대화',url_for('home')),('files','내 파일',url_for('home',view='files')),('chats','대화',url_for('home',view='chats')),('reports','보고서',url_for('home',view='reports'))] %}
 <a href="{{href}}"{% if active==key %} aria-current="page"{% endif %}>{{label}}</a>{% endfor %}
-<a href="{{url_for('manage_connections',scope='personal')}}">내 연결</a>
-{% if g.is_admin %}<a href="{{url_for('manage_connections',scope='shared')}}">공용 연결 관리</a><a class="admin-nav" href="{{url_for('admin_storage')}}"{% if active=='admin' %} aria-current="page"{% endif %}>전체 저장공간 관리</a>{% endif %}
+<a href="{{url_for('manage_connections',scope='personal')}}"{% if request.endpoint=='manage_connections' and scope=='personal' %} aria-current="page"{% endif %}>내 연결</a>
+{% if g.is_admin %}<a href="{{url_for('manage_connections',scope='shared')}}"{% if request.endpoint=='manage_connections' and scope=='shared' %} aria-current="page"{% endif %}>공용 연결 관리</a><a class="admin-nav" href="{{url_for('admin_storage')}}"{% if active=='admin' %} aria-current="page"{% endif %}>전체 저장공간 관리</a>{% endif %}
 {% if sessions is defined %}<div class="history"><small>최근 대화</small>
 {% for entry in sessions[:40] %}<a {% if session and entry.id==session.id %}aria-current="page"{% endif %} href="{{url_for('conversation',sid=entry.id)}}">{{entry.topic or '새 대화'}}</a>{% else %}<small>아직 대화가 없습니다</small>{% endfor %}
 {% for q in questions|default([]) %}<a href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}">답변 필요 · {{q.question}}</a>{% endfor %}</div>{% endif %}

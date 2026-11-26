@@ -29,7 +29,7 @@ def credential(entry):
 def form_config(form, kind, personal, previous):
     if kind=="servers":
         cmd=form.get("command","").strip()
-        try: args=json.loads(form.get("args","").strip() or "[]")
+        try: args=form.getlist("argument") if "argument" in form else json.loads(form.get("args","").strip() or "[]")
         except ValueError: abort(400,description="MCP 인수는 문자열 JSON 배열로 입력하세요.")
         if not cmd or not isinstance(args,list) or not all(isinstance(a,str) for a in args): abort(400)
         config={"config":{"command":cmd,"args":args,"exposure":"direct"}}
@@ -75,3 +75,43 @@ def post(entry, url, **kwargs):
         session.trust_env=False
         session.mount("https://",PublicHTTPS())
         return session.post(url,allow_redirects=False,**kwargs)
+
+
+def same_config(a,b):
+    return ({k:v for k,v in a.items() if k!="token"}=={k:v for k,v in b.items() if k!="token"}
+            and hmac.compare_digest(credential(a).encode(),credential(b).encode()))
+
+
+def test_http(kind,config,personal):
+    from uuid import uuid4
+    identifier=str(uuid4())
+    if kind=="models":
+        payload={"model":config["id"],"messages":[{"role":"user","content":"Reply OK."}]}
+    else:
+        payload={"jsonrpc":"2.0","id":identifier,"method":"message/send","params":{
+            "message":{"kind":"message","role":"user","messageId":identifier,"parts":[{"kind":"text","text":"Connection test. Reply OK."}]},
+            "configuration":{"blocking":True}}}
+    key=credential(config)
+    headers={"Authorization":"Bearer "+key} if key else {}
+    try:
+        with post({"personal":personal},config["url"],json=payload,headers=headers,stream=True,timeout=(5,20)) as upstream:
+            if upstream.status_code!=200:
+                return False,f"서비스가 HTTP {upstream.status_code}을 반환했습니다. 주소와 인증 정보를 확인하세요."
+            raw=bytearray()
+            for chunk in upstream.iter_content(8192):
+                raw.extend(chunk)
+                if len(raw)>512000: return False,"테스트 응답이 너무 큽니다."
+            result=json.loads(raw)
+        if kind=="models":
+            ok=isinstance(result["choices"][0]["message"],dict) and result["choices"][0]["message"].get("role")=="assistant"
+        else:
+            reply=result["result"]
+            ok=result.get("jsonrpc")=="2.0" and result.get("id")==identifier and (
+                reply.get("kind")=="message" and isinstance(reply.get("parts"),list) or
+                reply.get("kind")=="task" and reply.get("status",{}).get("state") in ("completed","working","submitted","input-required"))
+        if ok: return True,"연결 테스트 성공"
+    except (OSError,requests.RequestException):
+        return False,"연결할 수 없습니다. 네트워크와 서버 주소를 확인하세요."
+    except (KeyError,IndexError,ValueError,TypeError,AttributeError):
+        pass
+    return False,"서비스 응답 형식이 연결 유형과 일치하지 않습니다."
