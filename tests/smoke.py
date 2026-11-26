@@ -29,6 +29,7 @@ def model():
         return "data: "+json.dumps(payload)+"\n\n"
     latest=observed[-1][-1]
     if latest["role"]=="user" and "FIRST_REQUEST" in json.dumps(latest):
+        assert "workspace-reports" in json.dumps(observed[-1])
         # The first parser choice fails; the next model call must receive its actual error.
         command="""python -c 'import json; json.load(open("raw.data"))'"""
         call={"index":0,"id":"try_json","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
@@ -71,6 +72,13 @@ for source in ["raw.data","orders.json","orders.jsonl"]:
         total=sum(record["sales"] for record in records)
     rows.append([source,total])
     sources.append(source)
+paths=sorted(Path("지역 자료").rglob("sales.json"))
+assert len(paths)==2 and Path("지역 자료/대기").is_dir()
+regional=sum(json.loads(p.read_text())["sales"] for p in paths)
+spec=dict(title="지역 실적",summary="합계 "+str(regional),sections=[dict(heading="지역별 실적",columns=["경로","금액"],
+    rows=[[str(p),json.loads(p.read_text())["sales"]] for p in paths])],sources=list(map(str,paths)))
+with open("지역 자료/결과.html","w") as output:
+    subprocess.run([sys.executable,{str(layout_script.with_name("html_report.py"))!r}],input=json.dumps(spec),text=True,stdout=output,check=True)
 Path("summary.md").write_text("# Summary")
 with open(os.environ["WORKSPACE_RESPONSE"],"w") as out:
     json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),out)
@@ -178,6 +186,11 @@ def main():
                 for name,data in [("raw.data",parquet.getvalue()),("orders.json",b'{"orders":[{"sales":10},{"sales":20}]}'),
                                   ("orders.jsonl",b'{"sales":4}\n{"sales":6}\n')]:
                     assert client.post(f"/storage/{store}/files",headers=alice,data={"file":(BytesIO(data),name)}).status_code==302
+                for region,value in [("서울",12),("부산",23)]:
+                    assert client.post(f"/storage/{store}/files",headers=alice,data={"directory":"지역 자료/대기",
+                        "file":(BytesIO(json.dumps({"sales":value}).encode()),f"지역 자료/{region}/sales.json")}).status_code==302
+                paths=client.get(f"/storage/{store}/search",query_string={"folders":"1","q":"지역 자료"},headers=alice).json
+                assert "지역 자료/" in paths and "지역 자료/부산/" in paths and "지역 자료/대기/" in paths
                 binary=xlwt.Workbook()
                 binary.add_sheet("안내").write_merge(0,0,0,2,"월간 보고서")
                 legacy_sheet=binary.add_sheet("매출")
@@ -233,6 +246,14 @@ def main():
             controller.tick(None,CompletedJobs())
             if prompt=="FIRST_REQUEST":
                 assert b"<h1>Summary</h1>" in client.get(preview,headers=alice).data
+                url=f"/runs/{rid}/preview"
+                query={"path":"지역 자료/결과.html"}
+                html=client.get(url,query_string=query,headers=alice)
+                assert "합계 35".encode() in html.data and b"<table>" in html.data
+                assert "HTML 다운로드".encode() in html.data
+                assert client.get(url,query_string=query,headers=bob).status_code==404
+                downloaded=client.get(url,query_string={**query,"download":"1"},headers=alice)
+                assert downloaded.data.startswith(b"<!doctype html>") and "attachment" in downloaded.headers["Content-Disposition"]
             assert b"fixture answer" in client.get(path,headers=alice).data
         report=client.get(f"/storage/{store}/download?path=report.json",headers=alice)
         assert report.status_code==200 and json.loads(report.data)["rows"][-5:]==[["XLS",42],["XLSX",75],["raw.data",41],["orders.json",30],["orders.jsonl",10]]

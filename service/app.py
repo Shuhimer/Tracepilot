@@ -2,6 +2,8 @@ from . import blobs, catalog, answer_preview, connections
 from .review import compare_reports
 from .charts import chart_view
 import mistune
+import nh3
+from .report_schema import valid_report
 from itertools import groupby
 from urllib.parse import urlsplit, unquote
 import hashlib
@@ -292,7 +294,18 @@ def matching_files(c,sid,query):
 def search_files(sid):
     with db() as c:
         accessible_storage(c,sid)
-        return jsonify(matching_files(c,sid,request.args.get("q","")[:1024]))
+        query=request.args.get("q","")[:1024]
+        if request.args.get("folders")!="1": return jsonify(matching_files(c,sid,query))
+        rows=c.execute("""WITH entries AS (
+            SELECT path,false AS directory FROM workspace_file WHERE storage_id=%s
+            UNION ALL SELECT path,true FROM workspace_folder WHERE storage_id=%s
+        ), parts AS (SELECT string_to_array(path,'/') AS names,directory FROM entries),
+        paths AS (
+            SELECT array_to_string(names[1:n],'/') ||
+                CASE WHEN n<cardinality(names) OR directory THEN '/' ELSE '' END AS path
+            FROM parts CROSS JOIN LATERAL generate_series(1,cardinality(names)) n
+        ) SELECT DISTINCT path FROM paths WHERE strpos(lower(path),lower(%s))>0 ORDER BY path LIMIT 40""",(sid,sid,query)).fetchall()
+        return jsonify([row["path"] for row in rows])
 
 
 @app.post("/storage/<uuid:sid>/manage")
@@ -506,6 +519,8 @@ def preview_items(c,run):
         for row in c.execute("SELECT path,kind,revision FROM run_preview WHERE run_id=%s ORDER BY path",(rid,)):
             if items and any(item["path"]==row["path"] for item in items): continue
             items.append(dict(label=row["path"],kind=row["kind"],path=row["path"],url=url_for("preview_content",rid=rid,path=row["path"],v=row["revision"])))
+    if "html" in run["prompt"].lower():
+        items.sort(key=lambda item:item["kind"]!="html")
     return items
 
 
@@ -523,6 +538,14 @@ def preview_content(rid):
         row=c.execute("SELECT kind,body FROM run_preview WHERE run_id=%s AND path=%s",(rid,path)).fetchone()
         if not row: abort(404)
         data=bytes(row["body"])
+        if row["kind"]=="html":
+            if request.args.get("download")=="1":
+                from flask import send_file
+                from io import BytesIO
+                return send_file(BytesIO(data),as_attachment=True,download_name=PurePosixPath(path).name,mimetype="application/octet-stream")
+            tags=set("main article section header footer h1 h2 h3 h4 p blockquote ul ol li dl dt dd table caption thead tbody tfoot tr th td strong em b i small br hr pre code".split())
+            content=nh3.clean(data.decode("utf-8"),tags=tags,attributes={},clean_content_tags={"script","style","head","svg","iframe","template"})
+            return render_template("html_preview.html",content=content,rid=rid,path=path)
         if row["kind"]=="image": return image_response(data)
         if row["kind"]=="report": return render_template("table.html",report=json.loads(data))
         return render_template("markdown.html",content=markdown_preview(data.decode("utf-8")))
@@ -568,6 +591,10 @@ def stage_preview(rid):
                 try:
                     if valid_report(json.loads(data)): kind="report"
                 except (UnicodeError,ValueError): pass
+            elif path.lower().endswith((".html",".htm")) and len(data)<=500000:
+                try:
+                    if data.decode("utf-8").strip(): kind="html"
+                except UnicodeError: pass
             elif path.lower().endswith((".md",".markdown")) and len(data)<=128000:
                 try:
                     if data.decode("utf-8").strip(): kind="markdown"
@@ -822,7 +849,7 @@ def result(rid):
             abort(400)
         if report is None and answer_preview.REQUEST.search(row["prompt"]) and len(body["answer"].encode())<=500000:
             report=answer_preview.answer_report(body["answer"],row["prompt"],valid_report)
-            if not report and not c.execute("SELECT 1 FROM run_preview WHERE run_id=%s AND kind IN ('markdown','image')",(rid,)).fetchone():
+            if not report and not c.execute("SELECT 1 FROM run_preview WHERE run_id=%s AND kind IN ('markdown','image','html')",(rid,)).fetchone():
                 c.execute("""INSERT INTO run_preview(run_id,path,kind,body) VALUES (%s,'응답 보고서.md','markdown',%s)
                     ON CONFLICT DO NOTHING""",(rid,body["answer"].encode()))
         # Stage results; controller commits the checkpoint only after the Job succeeds.
@@ -834,14 +861,6 @@ def result(rid):
         c.execute("UPDATE analysis_run SET answer=%s,report=%s,interaction=%s,pending_folders=%s,pending_transcript=%s WHERE id=%s AND status='running' AND pending_transcript IS NULL", (body["answer"],Jsonb(report) if report else None,Jsonb(meta),Jsonb(folders) if folders is not None else None,body["transcript"],rid))
     return "",204
 
-
-def valid_report(report):
-    return (isinstance(report,dict) and isinstance(report.get("title"),str)
-            and isinstance(report.get("columns"),list) and 0 < len(report["columns"]) <= 50
-            and all(isinstance(x,str) for x in report["columns"])
-            and isinstance(report.get("rows"),list) and len(report["rows"]) <= 5000
-            and all(isinstance(r,list) and len(r)==len(report["columns"])
-                    and all(isinstance(x,(str,int,float,bool)) or x is None for x in r) for r in report["rows"]))
 
 @app.post("/internal/<uuid:rid>/a2a")
 def ask_agent(rid):

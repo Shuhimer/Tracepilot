@@ -18,7 +18,9 @@ RUN python -c 'import PIL, lxml, yaml, PyPDF2, docx, pptx, sqlite3'
 ARG PI_NPM_PACKAGES=[]
 RUN python3 -c 'import json,os,subprocess; packages=json.loads(os.environ["PI_NPM_PACKAGES"]); assert isinstance(packages,list) and all(isinstance(p,str) and not p.startswith("-") for p in packages); packages and subprocess.run(["npm","install","--ignore-scripts","--prefix","/opt/tracepilot","--",*packages],check=True)'
 WORKDIR /app
-COPY service/worker.py service/excel_layout.py service/a2a.js service/mcp_probe.py service/
+COPY service/worker.py service/excel_layout.py service/html_report.py service/report_schema.py service/a2a.js service/mcp_probe.py service/
+COPY service/skills service/skills
+COPY service/static/html-report.css service/static/
 COPY licenses/pi.txt /usr/share/licenses/pi/LICENSE
 USER 10001
 CMD ["python","-m","service.worker"]

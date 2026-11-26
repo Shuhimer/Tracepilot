@@ -1,0 +1,3 @@
+<link rel="stylesheet" href="{{url_for('static',filename='html-report.css')}}">
+<a href="{{url_for('preview_content',rid=rid,path=path,download=1)}}">HTML 다운로드</a>
+<article class="html-report">{{content|safe}}</article>

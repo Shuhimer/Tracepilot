@@ -102,7 +102,7 @@ def reconcile(core, batch, rid):
                 c.execute("INSERT INTO workspace_folder SELECT %s,unnest(%s::text[])",(run["storage_id"],run["pending_folders"]))
             c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s",
                       (run["pending_transcript"], run["session_id"]))
-        c.execute("DELETE FROM run_preview WHERE run_id=%s AND (kind<>'markdown' OR NOT %s)",(rid,success))
+        c.execute("DELETE FROM run_preview WHERE run_id=%s AND (kind NOT IN ('markdown','html') OR NOT %s)",(rid,success))
         c.execute("UPDATE analysis_run SET status=%s,pending_transcript=NULL,pending_folders=NULL WHERE id=%s",
                   ("succeeded" if success else "failed", rid))
 

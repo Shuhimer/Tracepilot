@@ -19,6 +19,7 @@
     input.setRangeText(item[2],start,input.selectionStart,'end');
     input.focus();
     input.dispatchEvent(new Event('input',{bubbles:true}));
+    if(item[2]!=='@') hide();
   }
   async function suggest(){
     const ticket=++sequence;
@@ -35,13 +36,13 @@
       else {
         menu.textContent='파일 검색 중…';menu.hidden=false;
         try {
-          const r=await fetch('/storage/'+form.dataset.space+'/search?q='+encodeURIComponent(match[2]));
+          const r=await fetch('/storage/'+form.dataset.space+'/search?folders=1&q='+encodeURIComponent(match[2]));
           if (!r.ok) throw Error();
           const paths=await r.json();
           if(ticket!==sequence) return;
           choices=paths.map(path=>{
             const quoted=match[1]==='@"' || /[\s"]/.test(path);
-            return [path,'',(quoted ? JSON.stringify(path) : path)+' '];
+            return [path,path.endsWith('/')?'폴더':'','@'+(quoted ? JSON.stringify(path) : path)+' '];
           });
         } catch {if(ticket!==sequence)return;info='파일 목록을 불러오지 못했습니다.';}
       }
