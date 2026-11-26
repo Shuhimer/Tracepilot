@@ -64,10 +64,5 @@
       } else choose(index);
     }
   },true);
-  for(const b of form.querySelectorAll('[data-token]')) b.onclick=()=>{
-    const pad=input.selectionStart && !/\s/.test(input.value[input.selectionStart-1])?' ':'';
-    input.setRangeText(pad+b.dataset.token,input.selectionStart,input.selectionEnd,'end');
-    input.focus();input.dispatchEvent(new Event('input',{bubbles:true}));
-  };
   document.addEventListener('pointerdown',e=>{if(!form.contains(e.target))hide();});
 })();

@@ -1,13 +1,13 @@
 {% extends 'base.html' %}{% block title %}{{current.name if current else "새 대화"}} · 채팅{% endblock %}{% block body %}
 <link rel="stylesheet" href="/static/chat.css">
 <header class="chat-heading"><div><h1>{{'분석 대화' if runs else '새 대화'}}</h1>{% if current %}<a href="/storage/{{current.id}}">{{current.name}} ↗</a>{% endif %}</div>
-{% if session %}{% include 'runtime_settings.html' %}{% endif %}</header>
+{% include 'runtime_settings.html' %}</header>
 <div id="mobile-views" hidden><button type="button" data-view="chat" aria-pressed="true">대화</button><button type="button" data-view="preview" aria-pressed="false">미리보기</button></div>
 <div id="chat-workbench" data-owner="{{g.owner}}"><div class="terminal">
 {% if not runs %}<div class="welcome"><h2>무엇을 함께 분석할까요?</h2><p>질문을 입력하거나, 파일을 찾아 분석을 시작하세요.</p></div>{% endif %}
 <p id="work-status" role="status" hidden></p><div id="turns">{% include 'turns.html' %}</div>
 <form method="post" id="compose" action="{{url_for('submit',sid=session.id) if session else url_for('create_session')}}" data-space="{{current.id if current else ''}}">
-{% if not session and current %}<input type="hidden" name="storage" value="{{current.id}}">{% endif %}<div id="suggestions" hidden aria-label="입력 제안"></div><input type="hidden" name="key" value="{{key}}"><label><textarea aria-label="메시지" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="메시지 입력 · / 명령어 · @ 파일 검색" maxlength="16000">{% if not runs and request.args.get("reference") %}{{request.args.reference[:2000]}} 파일을 분석해 줘.{% endif %}</textarea></label><footer><div class="compose-tools"><button type="button" data-token="/" title="명령어">/</button><button type="button" data-token="@" title="파일 찾기">@</button><button type="button" id="show-upload">파일 추가</button></div><small id="compose-keys">Enter 전송 · Shift+Enter 또는 Alt+Enter 줄바꿈</small><button>전송 ↑</button></footer></form></div>
+{% if not session and current %}<input type="hidden" name="storage" value="{{current.id}}">{% endif %}<div id="suggestions" hidden aria-label="입력 제안"></div><input type="hidden" name="key" value="{{key}}"><label><textarea aria-label="메시지" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="메시지 입력 · / 명령어 · @ 파일 검색" maxlength="16000">{% if not runs and request.args.get("reference") %}{{request.args.reference[:2000]}} 파일을 분석해 줘.{% endif %}</textarea></label><footer><div class="compose-tools"><button type="button" id="show-upload">파일 추가</button></div><small id="compose-keys">Enter 전송 · Shift+Enter 또는 Alt+Enter 줄바꿈</small><button>전송 ↑</button></footer></form></div>
 <dialog id="chat-upload"><h2>워크스페이스에 추가</h2>{% set store=current %}{% include 'upload.html' %}<button type="button" id="dismiss-upload">닫기</button></dialog>
 <div id="preview-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="artifact-panel" aria-label="미리보기 너비" aria-valuemin="35" aria-valuemax="65" aria-valuenow="50" title="끌거나 좌우 방향키로 너비 조절"></div>
 <aside id="artifact-panel" hidden aria-label="작업 미리보기"><header><h2>작업 미리보기</h2><button type="button" id="close-preview">닫기</button></header>

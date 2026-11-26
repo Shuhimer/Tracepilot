@@ -110,7 +110,7 @@ def home():
         current = next((store for store in stores if str(store["id"]) == space or (not space and store["is_personal_default"])), None)
         if space and not current: abort(404)
         return render_template("session.html", session=None, current=current, runs=[], key=uuid4(),
-                               sessions=sessions, stores=stores, questions=questions)
+                               sessions=sessions, stores=stores, questions=questions,catalog=catalog.choices(),default_model=os.environ.get("MODEL_ID","기본 모델"))
     return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs, questions=questions,pending_sessions={q["session_id"] for q in questions})
 
 
@@ -341,6 +341,17 @@ def manage_file(sid):
     return redirect(url_for("explore",sid=sid,folder=folder))
 
 
+def selected_tools():
+    model=request.form.get("model","")
+    if model and model not in catalog.models: abort(400)
+    settings={"model":model}
+    for group,available in (("packages",catalog.packages),("servers",catalog.servers),("agents",catalog.agents)):
+        selected=set(request.form.getlist(group))
+        if selected-available.keys(): abort(400)
+        settings[group]=sorted(selected)
+    return settings
+
+
 @app.post("/sessions")
 def create_session():
     with db() as c:
@@ -356,7 +367,7 @@ def create_session():
             if not 0 < len(prompt) <= 16000: abort(400)
             try: key=UUID(request.form["key"])
             except ValueError: abort(400)
-            c.execute("INSERT INTO analysis_session(id,owner_id,storage_id) VALUES (%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"]))
+            c.execute("INSERT INTO analysis_session(id,owner_id,storage_id,tool_settings) VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"],Jsonb(selected_tools())))
             row=c.execute("SELECT id FROM analysis_session WHERE id=%s AND owner_id=%s AND storage_id=%s AND expires_at>now()",(key,g.owner,store["id"])).fetchone()
             if not row: abort(409)
             try: c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,key,key,prompt))
@@ -478,11 +489,7 @@ def conversation(sid):
 
 @app.post("/sessions/<uuid:sid>/settings")
 def session_settings(sid):
-    model=request.form.get("model","")
-    packages=request.form.getlist("packages")
-    servers=request.form.getlist("servers")
-    if (model and model not in catalog.models) or set(packages)-catalog.packages.keys() or set(servers)-catalog.servers.keys(): abort(400)
-    settings={"model":model,"packages":sorted(set(packages)),"servers":sorted(set(servers))}
+    settings=selected_tools()
     with db() as c:
         if not c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
                          (Jsonb(settings),sid,g.owner)).fetchone(): abort(404)
@@ -677,6 +684,52 @@ def valid_report(report):
             and isinstance(report.get("rows"),list) and len(report["rows"]) <= 5000
             and all(isinstance(r,list) and len(r)==len(report["columns"])
                     and all(isinstance(x,(str,int,float,bool)) or x is None for x in r) for r in report["rows"]))
+
+@app.post("/internal/<uuid:rid>/a2a")
+def ask_agent(rid):
+    import requests
+    body=request.get_json()
+    if not isinstance(body,dict): abort(400)
+    target=body.get("agent")
+    message=body.get("message")
+    with db() as c:
+        settings=active_run(c,rid)["tool_settings"]
+        if not isinstance(target,str) or target not in settings.get("agents",[]) or target not in catalog.agents: abort(403)
+        if not isinstance(message,str) or not 0<len(message.strip())<=16000: abort(400)
+        if not c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id",(rid,)).fetchone(): abort(429)
+    peer=catalog.agents[target]
+    headers={"Authorization":"Bearer "+os.environ[peer["key_env"]]} if peer.get("key_env") else {}
+    rpc_id=str(uuid4())
+    rpc={"jsonrpc":"2.0","id":rpc_id,"method":"message/send","params":{
+        "message":{"kind":"message","role":"user","messageId":str(uuid4()),"parts":[{"kind":"text","text":message}]},
+        "configuration":{"blocking":True}}}
+    try:
+        with requests.post(peer["url"],json=rpc,headers=headers,timeout=(5,50),allow_redirects=False,stream=True) as upstream:
+            if upstream.status_code!=200: abort(502)
+            data=bytearray()
+            for chunk in upstream.iter_content(16384):
+                data.extend(chunk)
+                if len(data)>512000: abort(502)
+            response=json.loads(data)
+    except (requests.RequestException, ValueError): abort(502)
+    if not isinstance(response,dict) or response.get("id")!=rpc_id or not isinstance(response.get("result"),dict): abort(502)
+    result=response["result"]
+    status=result.get("status",{})
+    if not isinstance(status,dict): abort(502)
+    if result.get("kind")=="message":
+        sources=[result]
+    elif result.get("kind")=="task":
+        artifacts=result.get("artifacts",[])
+        if not isinstance(artifacts,list): abort(502)
+        sources=[*artifacts,status.get("message",{})]
+    else: abort(502)
+    texts=[]
+    for source in sources:
+        if not isinstance(source,dict) or not isinstance(source.get("parts",[]),list): abort(502)
+        texts.extend(part["text"] for part in source.get("parts",[]) if isinstance(part,dict)
+                     and part.get("kind")=="text" and isinstance(part.get("text"),str))
+    return jsonify(text="\n".join(texts)[:32000],state=status.get("state"))
+
 
 @app.post("/internal/<uuid:rid>/v1/chat/completions")
 def completions(rid):

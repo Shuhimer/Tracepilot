@@ -95,6 +95,8 @@ def main():
         for index,package in enumerate(runtime.get("packages",[])):
             path=package_path(package,home/f"package-{index}")
             extensions.extend(["-e",str(path)])
+        if runtime.get("agents"):
+            extensions.extend(["-e",str(Path(__file__).resolve().with_name("a2a.js"))])
         if runtime.get("servers"):
             (agent/"mcp.json").write_text(json.dumps({"mcpServers":runtime["servers"]}))
             extensions.extend(["-e","builtin:mcp"])
@@ -136,7 +138,7 @@ def main():
 
         with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills",*extensions,"--session",str(history),
                               "--model","service/"+model_id,"--append-system-prompt",instruction,
-                              "--",task["prompt"]],cwd=root,env={**os.environ,"HOME":tmp,"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
+                              "--",task["prompt"]],cwd=root,env={**os.environ,"HOME":tmp,"TRACEPILOT_AGENTS":json.dumps(runtime.get("agents",{})),"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
                               stdout=subprocess.PIPE,text=True) as proc:
             for line in proc.stdout:
                 event=json.loads(line)
