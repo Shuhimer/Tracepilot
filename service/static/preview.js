@@ -82,6 +82,7 @@ document.addEventListener('DOMContentLoaded',()=>refreshPreviews());
 const workbench=document.querySelector('#chat-workbench');
 const placement=document.querySelector('#placement');
 const panelWidth=document.querySelector('#panel-width');
+const divider=document.querySelector('#preview-divider');
 const layoutKey='tracepilot.layout.'+workbench.dataset.owner;
 try {
   const saved=JSON.parse(localStorage.getItem(layoutKey));
@@ -92,6 +93,8 @@ panelWidth.addEventListener('input',applyLayout);
 function applyLayout() {
   workbench.style.setProperty('--preview-share',panelWidth.value+'fr');
   workbench.style.setProperty('--chat-share',(100-Number(panelWidth.value))+'fr');
+  divider.setAttribute('aria-valuenow',panelWidth.value);
+  divider.setAttribute('aria-valuetext',panelWidth.value+'%');
   panelWidth.nextElementSibling.value=panelWidth.value+'%';
   panelWidth.disabled=placement.value==='below';
   workbench.dataset.placement=placement.value;
@@ -99,6 +102,41 @@ function applyLayout() {
 }
 placement.addEventListener('change',applyLayout);
 applyLayout();
+
+// Use the same range and saved preference for both width controls.
+function resizePreview(percent) {
+  const width=Math.round(Math.max(Number(panelWidth.min),Math.min(Number(panelWidth.max),percent)));
+  if (width===Number(panelWidth.value)) return;
+  panelWidth.value=width;
+  applyLayout();
+}
+let drag;
+divider.addEventListener('pointerdown',event=>{
+  if (event.button!==0 || drag) return;
+  const available=workbench.clientWidth-divider.offsetWidth;
+  if (available<=0) return;
+  drag={id:event.pointerId,x:event.clientX,width:Number(panelWidth.value),available};
+  divider.setPointerCapture(event.pointerId);
+  divider.focus({preventScroll:true});
+});
+divider.addEventListener('pointermove',event=>{
+  if (drag?.id!==event.pointerId || !divider.offsetWidth) return;
+  const direction=placement.value==='left'?1:-1;
+  resizePreview(drag.width+direction*(event.clientX-drag.x)*100/drag.available);
+});
+divider.addEventListener('lostpointercapture',()=>{drag=null;});
+divider.addEventListener('keydown',event=>{
+  const direction=placement.value==='left'?1:-1;
+  const width=Number(panelWidth.value);
+  switch (event.key) {
+    case 'ArrowLeft': resizePreview(width-direction); break;
+    case 'ArrowRight': resizePreview(width+direction); break;
+    case 'Home': resizePreview(Number(panelWidth.min)); break;
+    case 'End': resizePreview(Number(panelWidth.max)); break;
+    default: return;
+  }
+  event.preventDefault();
+});
 
 document.querySelector('#reset-layout').addEventListener('click',()=>{
   placement.value='right';

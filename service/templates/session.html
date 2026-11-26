@@ -7,6 +7,7 @@
 {% if not runs %}<p class="empty-chat">이 공간의 파일에 대해 질문하거나 만들고 싶은 보고서를 설명하세요.</p>{% endif %}
 <p id="work-status" role="status" hidden></p><div id="turns">{% include 'turns.html' %}</div>
 <form method="post" id="compose"><input type="hidden" name="key" value="{{key}}"><label><b>❯</b><textarea aria-label="메시지" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="메시지 입력" maxlength="16000">{% if not runs and request.args.get("reference") %}{{request.args.reference[:2000]}} 파일을 분석해 줘.{% endif %}</textarea></label><footer><small id="compose-keys">Enter 전송 · Shift+Enter 또는 Alt+Enter 줄바꿈</small><button>전송 ↵</button></footer></form></div>
+<div id="preview-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="artifact-panel" aria-label="미리보기 너비" aria-valuemin="35" aria-valuemax="65" aria-valuenow="50" title="끌거나 좌우 방향키로 너비 조절"></div>
 <aside id="artifact-panel" hidden aria-label="작업 미리보기"><header><h2>작업 미리보기</h2><button type="button" id="close-preview">닫기</button></header>
 <details id="layout-settings"><summary>화면 배치</summary>
 <label>미리보기 위치 <select id="placement"><option value="right">오른쪽</option><option value="left">왼쪽</option><option value="below">대화 아래</option></select></label>
