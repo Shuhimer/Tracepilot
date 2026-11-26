@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block body %}
+{% extends 'base.html' %}{% block title %}전체 저장공간 관리{% endblock %}{% block body %}
 <h1>전체 저장공간 관리</h1>
 <form method="get"><label>소유자 또는 저장공간 이름 <input type="search" name="q" value="{{query}}"></label> <button>검색</button></form>
 <section class="scroll"><table><thead><tr><th>소유자</th><th>저장공간</th><th>파일 수</th><th>파일 용량</th></tr></thead>

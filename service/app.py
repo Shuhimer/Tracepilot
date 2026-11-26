@@ -60,11 +60,13 @@ def health():
 
 @app.get("/")
 def home():
+    view = request.args.get("view","home")
+    if view not in ("home","files","chats","reports"): abort(404)
     with db() as c:
         stores = c.execute("SELECT * FROM personal_storage WHERE owner_id=%s ORDER BY name", (g.owner,)).fetchall()
-        sessions = c.execute("SELECT a.id,s.name,a.expires_at FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC", (g.owner,)).fetchall()
+        sessions = c.execute("SELECT a.id,s.name,a.expires_at,(SELECT left(r.prompt,72) FROM analysis_run r WHERE r.session_id=a.id ORDER BY r.created_at,r.id LIMIT 1) AS topic FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC", (g.owner,)).fetchall()
         pubs = c.execute("SELECT id,report->>'title' AS title FROM publication WHERE owner_id=%s OR %s=ANY(readers)", (g.owner,g.owner)).fetchall()
-    return render_template("home.html", stores=stores, sessions=sessions, pubs=pubs)
+    return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs)
 
 
 @app.post("/storage")

@@ -1,7 +1,14 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light dark"><title>분석 작업공간</title>
+<meta name="color-scheme" content="light dark"><title>{% block title %}워크스페이스{% endblock %} · 데이터데스크</title>
 <script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"></head>
-<body><main><nav class="top" aria-label="서비스"><a href="/">분석 작업공간</a>
-<label>화면 테마 <select id="theme"><option value="system">시스템 설정</option><option value="light">라이트</option><option value="dark">다크</option></select></label></nav>
-{% block body %}{% endblock %}</main></body></html>
+<body><a class="skip" href="#content">본문으로 이동</a>
+<header class="app-header"><a class="brand" href="{{url_for('home')}}"><i aria-hidden="true"></i>데이터데스크</a>
+<div class="preferences"><span>{{g.owner}}</span><select id="theme" aria-label="화면 테마"><option value="system">시스템 설정</option><option value="light">라이트</option><option value="dark">다크</option></select></div></header>
+<div class="app-layout"><nav class="app-nav" aria-label="주 메뉴">
+{% set active = view|default({'explore':'files','conversation':'chats','published':'reports','admin_storage':'admin'}.get(request.endpoint,'')) %}
+{% if request.endpoint=='explore' and g.owner!=store.owner_id %}{% set active='admin' %}{% endif %}
+{% for key,label,href in [('home','홈',url_for('home')),('files','내 파일',url_for('home',view='files')),('chats','대화',url_for('home',view='chats')),('reports','보고서',url_for('home',view='reports'))] %}
+<a href="{{href}}"{% if active==key %} aria-current="page"{% endif %}>{{label}}</a>{% endfor %}
+{% if g.is_admin %}<a class="admin-nav" href="{{url_for('admin_storage')}}"{% if active=='admin' %} aria-current="page"{% endif %}>전체 저장공간 관리</a>{% endif %}
+</nav><main id="content">{% block body %}{% endblock %}</main></div></body></html>

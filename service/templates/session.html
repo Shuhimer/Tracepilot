@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block body %}
+{% extends 'base.html' %}{% block title %}{{session.name}} · 분석 대화{% endblock %}{% block body %}
 <link rel="stylesheet" href="/static/chat.css">
 <div class="terminal"><header><a href="/storage/{{session.storage_id}}">{{session.name}}</a><span>분석 대화</span></header>
 <div id="turns">{% include 'turns.html' %}</div>

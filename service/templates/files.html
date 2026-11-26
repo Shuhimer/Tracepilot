@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block body %}
+{% extends 'base.html' %}{% block title %}{{store.name}}{% endblock %}{% block body %}
 <div class="explorer-head"><h1>{{store.name}}</h1>
 {% if store.owner_id==g.owner %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>이 공간에서 새 대화</button></form>{% endif %}</div>
 {% if g.is_admin %}<nav class="toolbar"><a href="{{url_for('admin_storage')}}">전체 저장공간 관리</a><span>소유자 {{store.owner_id}}</span>
