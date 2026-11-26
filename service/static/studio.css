@@ -1,0 +1,50 @@
+:root{
+  --bg:light-dark(#fff,#141517);--panel:light-dark(#fff,#1c1d20);--soft:light-dark(#eeefed,#2b2d30);
+  --ink:light-dark(#242622,#edeeec);--muted:light-dark(#64675f,#b0b3ab);--line:light-dark(#dddfda,#383a3c);
+  --accent:light-dark(#235f4b,#9cd8bd);--button:light-dark(#253e32,#c4e9d0);--on-button:light-dark(#fff,#16281f);
+  --rail:light-dark(#f6f7f4,#191a1c)
+}
+body{font-family:Inter,"Noto Sans KR",system-ui,sans-serif}
+.app-header{height:54px}.brand i{border-radius:8px}
+.app-layout{grid-template-columns:clamp(190px,18vw,266px) minmax(0,1fr);min-height:calc(100vh - 54px)}
+.app-nav{background:var(--rail);padding:16px 12px}
+.app-nav .history{border-top:1px solid var(--line);padding-top:16px;margin-top:18px;max-height:62vh;overflow:auto}
+.history small,.space-switch small{display:block;color:var(--muted);font-size:.76rem}
+.history small{padding:4px 12px}.history a{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:.88rem}
+.space-switch{position:relative;margin:0 0 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.space-switch summary{list-style:none;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere}
+.space-switch>div{max-height:40vh;overflow:auto;padding:0 4px}
+.welcome{text-align:center;margin:clamp(55px,17vh,175px) auto 28px}
+.welcome h2{font-size:clamp(1.65rem,3.5vw,2.9rem);letter-spacing:-.06em;line-height:1.25;margin:0}
+.welcome p{color:var(--muted)}
+#chat-workbench .terminal{font:inherit}
+#chat-workbench:has(#artifact-panel[hidden]) .terminal{max-width:830px;margin:auto}
+#chat-workbench #compose{padding:12px 16px 8px;border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:0 4px 24px #0000000d;bottom:10px;z-index:1}
+#chat-workbench #compose textarea{border:0;background:transparent;outline-offset:0}
+#compose .compose-tools{display:flex;gap:4px;align-items:center}
+.compose-tools button{background:var(--soft);border:0;border-radius:8px;color:var(--ink)}
+#compose footer{padding:6px 0 0}#compose footer>button{border-radius:12px;white-space:nowrap}
+#suggestions{max-height:240px;overflow:auto;border-bottom:1px solid var(--line);padding:6px;font-size:.9rem}
+#suggestions button{width:100%;text-align:left;border:0;background:transparent;overflow-wrap:anywhere}
+#suggestions .active,#suggestions button:hover{background:var(--soft)}
+.turn .user{margin-left:auto;width:fit-content;max-width:86%;border:0;background:var(--soft);border-radius:16px}
+.turn .delta.prose{white-space:normal;line-height:1.75}
+.prose img{max-width:100%;max-height:50vh;object-fit:contain}
+.prose pre,.turn .command,.turn .output{font-family:ui-monospace,monospace;font-size:.85rem;border-radius:8px}
+.prose pre{padding:12px;background:var(--soft)}.prose table{display:block;overflow:auto}
+.upload-box{display:grid;gap:10px;padding:16px;border:1px dashed var(--line);border-radius:12px}
+.upload-choices{display:flex;gap:8px;flex-wrap:wrap}.upload-choices label{position:relative;border:1px solid var(--line);border-radius:8px;padding:6px 14px;cursor:pointer}
+.upload-choices input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.upload-choices label:focus-within{outline:2px solid var(--accent)}
+.upload-box>button{justify-self:start}#chat-upload{width:min(420px,92vw)}#chat-upload>button{margin-top:12px}
+@media(max-width:720px){
+ .app-nav{display:flex;align-items:center;flex-wrap:wrap;padding:6px 10px}
+ .space-switch{margin:0;max-width:100%}.space-switch summary{padding:3px 8px}.space-switch small{display:none}
+ .space-switch[open]>div{position:absolute;top:100%;left:0;min-width:220px;background:var(--panel);border:1px solid var(--line);z-index:5}
+ .app-nav .history{display:none}.app-nav a{font-size:.84rem}
+ #compose-keys{display:none}.welcome{margin:12vh auto 22px}
+}
+
+#compose .compose-tools button{white-space:nowrap}
+#compose footer{flex-wrap:wrap}#compose footer>button{margin-left:auto}
+@media(min-width:1051px){#chat-workbench:has(#artifact-panel:not([hidden])) #compose-keys{display:none}}
+.explorer-search{display:flex;gap:8px}.explorer-search input[type=search]{flex:1;max-width:36rem}.file-results{max-height:35vh;overflow:auto}

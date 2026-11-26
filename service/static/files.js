@@ -107,14 +107,7 @@ menu.addEventListener('click',event=>{
   menu.hidePopover();
   byId(event.target.dataset.action).click();
 });
-const uploadInput=document.querySelector('input[type=file]');
-pane.addEventListener('dragover',event=>{
-  if (event.dataTransfer.types.includes('Files')) {event.preventDefault();event.dataTransfer.dropEffect='copy';}
-});
-pane.addEventListener('drop',event=>{
-  event.preventDefault();
-  if (!event.dataTransfer.files.length) return;
-  uploadInput.files=event.dataTransfer.files;
-  pane.querySelector('.file-status').textContent=uploadInput.files.length+'개 파일 선택됨 · 업로드를 눌러 저장하세요.';
-  uploadInput.form.querySelector('button').focus();
-});
+
+const requestedName=new URLSearchParams(location.search).get('select');
+const requestedRow=rows.find(row=>row.dataset.name===requestedName);
+if(requestedRow) select(requestedRow);

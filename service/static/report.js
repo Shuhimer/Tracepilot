@@ -88,6 +88,7 @@ for (const input of root.querySelectorAll('.row-search:not([data-ready])')) {
   });
 }
 for (const table of root.querySelectorAll('table:not([data-chart])')) {
+  if(table.closest('.prose, .markdown-doc')) continue;
   table.dataset.chart = 'yes';
   const rows = Array.from(table.tBodies[0].rows);
   if (!rows.length || !rows.every(r => r.cells.length >= 2 && r.cells[1].textContent.trim() && Number.isFinite(Number(r.cells[1].textContent)))) continue;

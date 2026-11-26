@@ -1,7 +1,9 @@
-from . import blobs, catalog
+from . import blobs, catalog, answer_preview
 from .review import compare_reports
 from .charts import chart_view
 import mistune
+from itertools import groupby
+from urllib.parse import urlsplit, unquote
 import hashlib
 import hmac
 from pathlib import PurePosixPath
@@ -74,23 +76,41 @@ def health():
     return "ok"
 
 
+def recent_sessions(c):
+    return c.execute("""SELECT a.id,s.name,a.expires_at,latest.status,
+            (SELECT left(r.prompt,72) FROM analysis_run r WHERE r.session_id=a.id ORDER BY r.created_at,r.id LIMIT 1) AS topic
+            FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id
+            LEFT JOIN LATERAL (SELECT status FROM analysis_run WHERE session_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1) latest ON true
+            WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC""",(g.owner,)).fetchall()
+
+
+@app.context_processor
+def page_sidebar():
+    if request.endpoint not in {"explore","admin_storage","published"}: return {}
+    with db() as c:
+        return {"sidebar_spaces":c.execute("SELECT id,name FROM personal_storage WHERE owner_id=%s ORDER BY name",(g.owner,)).fetchall(),
+                "sessions":recent_sessions(c)}
+
+
 @app.get("/")
 def home():
     view = request.args.get("view","home")
     if view not in ("home","files","chats","reports"): abort(404)
     with db() as c:
         stores = c.execute("SELECT * FROM personal_storage WHERE owner_id=%s ORDER BY name", (g.owner,)).fetchall()
-        sessions = c.execute("""SELECT a.id,s.name,a.expires_at,latest.status,
-            (SELECT left(r.prompt,72) FROM analysis_run r WHERE r.session_id=a.id ORDER BY r.created_at,r.id LIMIT 1) AS topic
-            FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id
-            LEFT JOIN LATERAL (SELECT status FROM analysis_run WHERE session_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1) latest ON true
-            WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC""",(g.owner,)).fetchall()
+        sessions = recent_sessions(c)
         questions = c.execute("""SELECT r.id,r.session_id,s.name,r.interaction->>'question' AS question
             FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id JOIN personal_storage s ON s.id=a.storage_id
             WHERE a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded' AND r.interaction->>'question' IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM analysis_run reply WHERE reply.session_id=a.id AND reply.request_key=r.id)
             ORDER BY r.created_at,r.id""",(g.owner,)).fetchall() if view in ("home","chats") else []
         pubs = c.execute("SELECT id,report->>'title' AS title FROM publication WHERE owner_id=%s OR %s=ANY(readers)", (g.owner,g.owner)).fetchall()
+    if view == "home":
+        space = request.args.get("space")
+        current = next((store for store in stores if str(store["id"]) == space or (not space and store["is_personal_default"])), None)
+        if space and not current: abort(404)
+        return render_template("session.html", session=None, current=current, runs=[], key=uuid4(),
+                               sessions=sessions, stores=stores, questions=questions)
     return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs, questions=questions,pending_sessions={q["session_id"] for q in questions})
 
 
@@ -153,6 +173,8 @@ def explore(sid):
     prefix=folder+"/" if folder else ""
     with db() as c:
         store=accessible_storage(c,sid)
+        query=request.args.get("find","").strip()[:1024]
+        matches=matching_files(c,sid,query) if query else []
         rows=c.execute("SELECT path,size_bytes FROM workspace_file WHERE storage_id=%s AND starts_with(path,%s) ORDER BY path",(sid,prefix)).fetchall()
         folders=c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s AND starts_with(path,%s) AND path<>%s",(sid,prefix,folder)).fetchall()
         root_dirs=c.execute("""SELECT DISTINCT split_part(path,'/',1) AS name FROM (
@@ -164,7 +186,7 @@ def explore(sid):
         name=row["path"][len(prefix):]
         if "/" in name: dirs.add(name.split("/")[0])
         else: files.append(dict(row,name=name))
-    return render_template("files.html",store=store,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files)
+    return render_template("files.html",store=store,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
 def file_bytes(c,sid,path):
@@ -223,22 +245,54 @@ def check_destination(c,sid,path,replace=False):
     if clash: abort(409,description="같은 이름의 파일 또는 폴더가 있습니다.")
 
 
+def personal_space(c):
+    return c.execute("""INSERT INTO personal_storage(owner_id,name,is_personal_default)
+                VALUES (%s,'개인 대화 파일',true) ON CONFLICT (owner_id) WHERE is_personal_default
+                DO UPDATE SET owner_id=excluded.owner_id RETURNING id""",(g.owner,)).fetchone()
+
+
+@app.post("/storage/personal/files", defaults={"sid":None})
 @app.post("/storage/<uuid:sid>/files")
 def upload(sid):
     folder=valid_path(request.form.get("folder",""),empty=True)
     sources=request.files.getlist("file")
-    if not sources: abort(400)
+    directories=request.form.getlist("directory")
+    if not sources and not directories: abort(400)
+    def destination(relative):
+        valid_path(relative)
+        return valid_path(folder+"/"+relative if folder else relative)
     with db() as c:
+        if sid is None: sid=personal_space(c)["id"]
         writable(c,sid)
+        for directory in directories:
+            path=destination(directory)
+            if c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND (path=%s OR starts_with(%s,path||'/'))",(sid,path,path)).fetchone():
+                abort(409)
+            c.execute("INSERT INTO workspace_folder VALUES (%s,%s) ON CONFLICT DO NOTHING",(sid,path))
         for source in sources:
-            path=child_path(folder,source.filename)
+            path=destination(source.filename)
             check_destination(c,sid,path,replace=True)
             data=source.read()
             blob=uuid4()
             blobs.put(sid,blob,data)
             c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
                 ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,len(data)))
+    if request.headers.get("Accept")=="application/json":
+        return jsonify(storage=str(sid))
     return redirect(url_for("explore",sid=sid,folder=folder))
+
+
+def matching_files(c,sid,query):
+    rows=c.execute("""SELECT path FROM workspace_file WHERE storage_id=%s
+        AND strpos(lower(path),lower(%s))>0 ORDER BY path LIMIT 40""",(sid,query)).fetchall()
+    return [row["path"] for row in rows]
+
+
+@app.get("/storage/<uuid:sid>/search")
+def search_files(sid):
+    with db() as c:
+        accessible_storage(c,sid)
+        return jsonify(matching_files(c,sid,request.args.get("q","")[:1024]))
 
 
 @app.post("/storage/<uuid:sid>/manage")
@@ -290,11 +344,25 @@ def manage_file(sid):
 @app.post("/sessions")
 def create_session():
     with db() as c:
-        store=accessible_storage(c,request.form["storage"],owner_only=True)
+        if request.form.get("storage"):
+            store=accessible_storage(c,request.form["storage"],owner_only=True)
+        else:
+            store=personal_space(c)
         reference=request.form.get("reference","")
         if reference and not c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND path=%s",(store["id"],reference)).fetchone():
             abort(404)
-        row=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES (%s,%s) RETURNING id",(g.owner,store["id"])).fetchone()
+        if "prompt" in request.form:
+            prompt=request.form["prompt"].strip()
+            if not 0 < len(prompt) <= 16000: abort(400)
+            try: key=UUID(request.form["key"])
+            except ValueError: abort(400)
+            c.execute("INSERT INTO analysis_session(id,owner_id,storage_id) VALUES (%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"]))
+            row=c.execute("SELECT id FROM analysis_session WHERE id=%s AND owner_id=%s AND storage_id=%s AND expires_at>now()",(key,g.owner,store["id"])).fetchone()
+            if not row: abort(409)
+            try: c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,key,key,prompt))
+            except psycopg.errors.RaiseException: abort(409)
+        else:
+            row=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES (%s,%s) RETURNING id",(g.owner,store["id"])).fetchone()
     return redirect(url_for("conversation",sid=row["id"],reference=reference or None))
 
 
@@ -308,6 +376,7 @@ def preview_items(c,run):
             items.append(dict(label=image["path"],kind="image",path=image["path"],url=url_for("chat_image",rid=rid,index=index)))
     if run["status"] in ("running","succeeded"):
         for row in c.execute("SELECT path,kind,revision FROM run_preview WHERE run_id=%s ORDER BY path",(rid,)):
+            if items and any(item["path"]==row["path"] for item in items): continue
             items.append(dict(label=row["path"],kind=row["kind"],path=row["path"],url=url_for("preview_content",rid=rid,path=row["path"],v=row["revision"])))
     return items
 
@@ -342,6 +411,23 @@ class DocumentRenderer(mistune.HTMLRenderer):
 markdown_preview=mistune.create_markdown(renderer=DocumentRenderer(escape=True),plugins=["table","strikethrough"])
 
 
+@app.template_filter("chat_markdown")
+def chat_markdown(value,sid):
+    from markupsafe import Markup
+    class ChatRenderer(mistune.HTMLRenderer):
+        def image(self,text,url,title=None):
+            try: parsed=urlsplit(url)
+            except ValueError: return text
+            path=unquote(parsed.path).removeprefix("./")
+            if parsed.scheme or parsed.netloc or any(part in ("",".","..") for part in path.split("/")):
+                return text
+            return super().image(text,url_for("preview",sid=sid,path=path),title)
+        def link(self,text,url,title=None):
+            if not url.lower().startswith(("https://","http://")): return text
+            return super().link(text,url,title)
+    return Markup(mistune.create_markdown(renderer=ChatRenderer(escape=True),plugins=["table","strikethrough"])(value))
+
+
 @app.route("/internal/<uuid:rid>/preview",methods=["PUT","DELETE"])
 def stage_preview(rid):
     path=valid_path(request.args["path"])
@@ -374,14 +460,20 @@ def conversation(sid):
         if not session:
             abort(404)
         runs = c.execute("SELECT id,request_key,prompt,answer,status,report,interaction FROM analysis_run WHERE session_id=%s ORDER BY created_at,id", (sid,)).fetchall()
+        if request.args.get("fragment")!="1":
+            sessions=recent_sessions(c)
+            stores=c.execute("SELECT id,name FROM personal_storage WHERE owner_id=%s ORDER BY name",(g.owner,)).fetchall()
         answered={r["request_key"] for r in runs}
         for run in runs:
             run["previews"]=preview_items(c,run)
             run["answered"]=run["id"] in answered
             run["events"]=c.execute("SELECT kind,body FROM chat_event WHERE run_id=%s ORDER BY id",(run["id"],)).fetchall()
+            run["events"]=[{"kind":kind,"body":"".join(e["body"] for e in group)} if kind=="text" else
+                           {"kind":kind,"body":"\n".join(e["body"] for e in group)}
+                           for kind,group in groupby(run["events"],key=lambda e:e["kind"])]
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session)
-    return render_template("session.html", session=session, runs=runs, key=uuid4(), catalog=catalog.choices(),default_model=os.environ.get("MODEL_ID","기본 모델"))
+    return render_template("session.html", session=session, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=catalog.choices(),default_model=os.environ.get("MODEL_ID","기본 모델"))
 
 
 @app.post("/sessions/<uuid:sid>/settings")
@@ -563,6 +655,11 @@ def result(rid):
             abort(400)
         if not all(isinstance(body.get(k),str) and body[k] for k in ("answer","transcript")):
             abort(400)
+        if report is None and answer_preview.REQUEST.search(row["prompt"]) and len(body["answer"].encode())<=500000:
+            report=answer_preview.answer_report(body["answer"],row["prompt"],valid_report)
+            if not report and not c.execute("SELECT 1 FROM run_preview WHERE run_id=%s AND kind IN ('markdown','image')",(rid,)).fetchone():
+                c.execute("""INSERT INTO run_preview(run_id,path,kind,body) VALUES (%s,'응답 보고서.md','markdown',%s)
+                    ON CONFLICT DO NOTHING""",(rid,body["answer"].encode()))
         # Stage results; controller commits the checkpoint only after the Job succeeds.
         meta=interaction_metadata(c,rid,row["storage_id"],body.get("interaction"))
         folders=body.get("folders")

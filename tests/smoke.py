@@ -76,6 +76,12 @@ def main():
     assert client.post(f"/storage/{store}/manage",headers=bob,data={"action":"delete","source":"new.txt"}).status_code==404
     assert client.post(f"/storage/{store}/manage",headers=operator,data={"action":"delete","source":"new.txt"}).status_code==302
     assert client.post("/sessions",data={"storage":str(store)},headers=operator).status_code==404
+    added=client.post("/storage/personal/files",headers={**alice,"Accept":"application/json"},
+                      data={"file":(BytesIO(b"monthly"),"archive/month.csv"),"directory":"empty"}).get_json()
+    personal="/storage/"+added["storage"]
+    assert client.get(personal+"/search?q=month",headers=alice).get_json()==["archive/month.csv"]
+    assert client.get(personal+"/search?q=month",headers=bob).status_code==404
+    assert b"archive/month.csv" in client.get(personal+"?find=month",headers=alice).data
     # A one-pixel GIF also checks that history retains the version preceding a rename.
     gif=base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
     assert client.post(f"/storage/{store}/files",data={"file":(BytesIO(gif),"icon.gif")},headers=alice).status_code==302

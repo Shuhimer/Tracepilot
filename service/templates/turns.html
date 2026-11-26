@@ -1,9 +1,10 @@
-{% for r in runs %}<div class="turn" id="run-{{r.id}}" data-state="{{r.status}}" data-request-key="{{r.request_key}}"><pre class="user">❯ {{r.prompt}}</pre>
-{% for e in r.events %}{% if e.kind=='text' %}<span class="delta">{{e.body}}</span>{% elif e.kind=='tool' %}<pre class="command">{{e.body}}</pre>{% else %}<details class="output" data-seq="{{loop.index}}-{{r.id}}"><summary>실행 출력</summary><pre>{{e.body}}</pre></details>{% endif %}{% endfor %}
-{% if r.status=='succeeded' %}{% if not r.events|selectattr('kind','equalto','text')|list %}<pre>{{r.answer}}</pre>{% endif %}{% if r.interaction %}{% if r.interaction.question %}{% if r.answered %}<p>{{r.interaction.question}} · 답변 완료</p>{% else %}
+{% for r in runs %}<div class="turn" id="run-{{r.id}}" data-state="{{r.status}}" data-request-key="{{r.request_key}}"><pre class="user">{{r.prompt}}</pre>
+{% for e in r.events %}{% if e.kind=='text' %}<div class="delta prose">{{e.body|chat_markdown(session.storage_id)}}</div>{% elif e.kind=='tool' %}<pre class="command">{{e.body}}</pre>{% else %}<details class="output" data-seq="{{loop.index}}-{{r.id}}"><summary>실행 출력</summary><pre>{{e.body}}</pre></details>{% endif %}{% endfor %}
+{% if r.status=='succeeded' %}{% if not r.events|selectattr('kind','equalto','text')|list %}<div class="delta prose">{{r.answer|chat_markdown(session.storage_id)}}</div>{% endif %}{% if r.interaction %}{% if r.interaction.question %}{% if r.answered %}<p>{{r.interaction.question}} · 답변 완료</p>{% else %}
 <form id="question-{{r.id}}" class="question" method="post" action="{{url_for('answer_question',sid=session.id,rid=r.id)}}"><fieldset><legend>{{r.interaction.question}}</legend>
 {% for option in r.interaction.options %}<label><input type="radio" name="choice" value="{{option}}"> {{option}}</label>{% endfor %}
 <label>직접 입력 또는 추가 설명<textarea name="note" rows="2" maxlength="8000"></textarea></label>
 <button>답변 보내기</button></fieldset></form>{% endif %}{% endif %}{% endif %}
 {% else %}<small>{{ {'queued':'대기 중','running':'분석 중…','failed':'실행 실패','canceled':'취소됨'}.get(r.status) }}</small>{% endif %}
+{% for item in r.previews if item.kind=='image' %}<img class="chat-image" loading="lazy" alt="{{item.label}}" src="{{item.url}}">{% endfor %}
 {% if r.previews %}<div class="artifact-links">{% for item in r.previews %}<button type="button" data-url="{{item.url}}" data-kind="{{item.kind}}" data-path="{{item.path}}">{{item.label}}</button>{% endfor %}</div>{% endif %}</div>{% endfor %}

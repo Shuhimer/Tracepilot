@@ -1,0 +1,5 @@
+<form class="upload-box" method="post" enctype="multipart/form-data" action="/storage/{{store.id if store else "personal"}}/files">
+<input type="hidden" name="folder" value="{{folder|default('')}}">
+<div class="upload-choices"><label>파일 선택<input type="file" name="file" multiple></label><label>폴더 선택<input type="file" webkitdirectory multiple></label></div>
+<small class="upload-message" role="status">파일과 폴더를 함께 끌어 놓으세요.</small>
+<button type="submit">업로드</button></form>

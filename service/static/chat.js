@@ -72,8 +72,15 @@ function updateWorkStatus() {
 }
 updateWorkStatus();
 
-const draftKey='tracepilot.draft.'+workbench.dataset.owner+location.pathname;
+const draftPrefix='tracepilot.draft.'+workbench.dataset.owner;
+const draftKey=draftPrefix+location.pathname+(location.pathname==='/'?location.search:'');
 try {
+  if (location.pathname.startsWith('/sessions/')) {
+    const firstKey=location.pathname.split('/').pop();
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(draftPrefix+'/') && JSON.parse(sessionStorage.getItem(key))?.key===firstKey) sessionStorage.removeItem(key);
+    }
+  }
   const draft=JSON.parse(sessionStorage.getItem(draftKey));
   const received=[...turns.querySelectorAll('[data-request-key]')].some(turn=>turn.dataset.requestKey===draft?.key);
   if (received) sessionStorage.removeItem(draftKey);
