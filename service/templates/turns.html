@@ -1,4 +1,10 @@
-{% for r in runs %}<div class="turn" data-state="{{r.status}}"><pre class="user">❯ {{r.prompt}}</pre>
+{% for r in runs %}<div class="turn" id="run-{{r.id}}" data-state="{{r.status}}"><pre class="user">❯ {{r.prompt}}</pre>
 {% for e in r.events %}{% if e.kind=='text' %}<span class="delta">{{e.body}}</span>{% elif e.kind=='tool' %}<pre class="command">{{e.body}}</pre>{% else %}<details class="output" data-seq="{{loop.index}}-{{r.id}}"><summary>실행 출력</summary><pre>{{e.body}}</pre></details>{% endif %}{% endfor %}
-{% if r.status=='succeeded' %}{% if not r.events|selectattr('kind','equalto','text')|list %}<pre>{{r.answer}}</pre>{% endif %}{% if r.report %}<details><summary>{{r.report.title}}</summary>{% with report=r.report %}{% include 'table.html' %}{% endwith %}</details><form method="post" action="/publish/{{r.id}}"><input name="readers" aria-label="공유할 사용자" placeholder="공유할 사용자 ID"><button>결과 게시</button></form>{% endif %}
+{% if r.status=='succeeded' %}{% if not r.events|selectattr('kind','equalto','text')|list %}<pre>{{r.answer}}</pre>{% endif %}{% if r.interaction %}{% for image in r.interaction.images %}<figure><a href="{{url_for('chat_image',rid=r.id,index=loop.index0)}}"><img class="chat-image" loading="lazy" alt="{{image.path}}" src="{{url_for('chat_image',rid=r.id,index=loop.index0)}}"></a><figcaption>{{image.path}}</figcaption></figure>{% endfor %}
+{% if r.interaction.question %}{% if r.answered %}<p>{{r.interaction.question}} · 답변 완료</p>{% else %}
+<form class="question" method="post" action="{{url_for('answer_question',sid=session.id,rid=r.id)}}"><fieldset><legend>{{r.interaction.question}}</legend>
+{% for option in r.interaction.options %}<label><input type="radio" name="choice" value="{{option}}"> {{option}}</label>{% endfor %}
+<label>직접 입력 또는 추가 설명<textarea name="note" rows="2" maxlength="8000"></textarea></label>
+<button>답변 보내기</button></fieldset></form>{% endif %}{% endif %}{% endif %}
+{% if r.report %}<details><summary>{{r.report.title}}</summary>{% with report=r.report %}{% include 'table.html' %}{% endwith %}</details><form method="post" action="/publish/{{r.id}}"><input name="readers" aria-label="공유할 사용자" placeholder="공유할 사용자 ID"><button>결과 게시</button></form>{% endif %}
 {% else %}<small>{{ {'queued':'대기 중','running':'분석 중…','failed':'실행 실패','canceled':'취소됨'}.get(r.status) }}</small>{% endif %}</div>{% endfor %}

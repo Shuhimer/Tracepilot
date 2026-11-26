@@ -1,4 +1,23 @@
-{% extends 'base.html' %}{% block body %}<h1>{{store.name}}</h1>
-<nav><a href="{{url_for('explore',sid=store.id)}}">파일</a>{% if folder %} / {{folder}} · <a href="{{url_for('explore',sid=store.id,folder=folder.rpartition('/')[0])}}">상위 폴더</a>{% endif %}</nav>
-<section>{% for dir in dirs %}<p>▸ <a href="{{url_for('explore',sid=store.id,folder=prefix+dir)}}">{{dir}}/</a></p>{% endfor %}{% for f in files %}<p><a href="{{url_for('download',sid=store.id,path=f.path)}}">{{f.name}}</a> · {{f.size_bytes}} B</p>{% endfor %}{% if not dirs and not files %}이 폴더에 파일이 없습니다.{% endif %}</section>
-<form method="post" enctype="multipart/form-data" action="/storage/{{store.id}}/files"><label>폴더 경로 <input name="folder" value="{{folder}}" placeholder="예: 매출/2026"></label> <input type="file" name="file" required> <button>업로드</button></form><section><form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>이 공간에서 새 대화</button></form></section>{% endblock %}
+{% extends 'base.html' %}{% block body %}
+<div class="explorer-head"><h1>{{store.name}}</h1>
+<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>이 공간에서 새 대화</button></form></div>
+<div class="toolbar" aria-label="폴더 탐색">
+<button type="button" id="back" title="뒤로">←</button><button type="button" id="forward" title="앞으로">→</button>
+{% if folder %}<a aria-label="상위 폴더" href="{{url_for('explore',sid=store.id,folder=folder.rpartition('/')[0])}}">↑ 상위</a>{% endif %}
+<nav class="crumbs" aria-label="현재 경로"><a href="{{url_for('explore',sid=store.id)}}">{{store.name}}</a>
+{% for part in folder.split('/') if folder %} › <a href="{{url_for('explore',sid=store.id,folder=folder.split('/')[:loop.index]|join('/'))}}">{{part}}</a>{% endfor %}</nav></div>
+<div class="toolbar"><button type="button" id="mkdir">새 폴더</button><button type="button" id="open" disabled>열기</button><button type="button" id="rename" disabled>이름 바꾸기</button><button type="button" id="delete" disabled>삭제</button>
+<button type="button" id="copy" disabled>복사</button><button type="button" id="cut" disabled>잘라내기</button><button type="button" id="paste" disabled>붙여넣기</button></div>
+<div class="browser-pane"><aside aria-label="폴더 바로가기"><strong>폴더</strong><a href="{{url_for('explore',sid=store.id)}}">{{store.name}}</a>{% for dir in root_dirs %}<a href="{{url_for('explore',sid=store.id,folder=dir.name)}}">↳ {{dir.name}}</a>{% endfor %}</aside>
+<div class="files scroll" data-store="{{store.id}}" data-folder="{{folder}}" role="region" aria-label="파일 목록">
+<table><thead><tr><th>이름</th><th>유형</th><th>크기</th></tr></thead><tbody>
+{% for dir in dirs %}{% set url=url_for('explore',sid=store.id,folder=prefix+dir) %}<tr data-open="{{url}}" data-name="{{dir}}"><td><a href="{{url}}">📁 {{dir}}</a></td><td>폴더</td><td>—</td></tr>{% endfor %}
+{% for f in files %}{% set url=url_for('download',sid=store.id,path=f.path) %}<tr data-name="{{f.name}}" data-open="{{url}}"
+{% if f.name.lower().endswith(('.png','.jpg','.jpeg','.webp','.gif')) %}data-image="{{url_for('preview',sid=store.id,path=f.path)}}"{% endif %}><td><a href="{{url}}">📄 {{f.name}}</a></td><td>{{f.name.rsplit('.',1)[1]|upper if '.' in f.name else '파일'}}</td><td>{{f.size_bytes|filesizeformat(true)}}</td></tr>{% endfor %}
+</tbody></table><div class="file-status" aria-live="polite">{{dirs|length+files|length}}개 항목{% if not files and not dirs %} · 이 폴더가 비어 있습니다.{% endif %}</div></div></div>
+<section><form method="post" enctype="multipart/form-data" action="/storage/{{store.id}}/files">
+<input type="hidden" name="folder" value="{{folder}}"><label>현재 폴더에 파일 추가 <input type="file" name="file" multiple required></label> <button>업로드</button></form></section>
+<div id="context-menu" popover aria-label="파일 작업">{% for action,title in [('open','열기'),('copy','복사'),('cut','잘라내기'),('rename','이름 바꾸기'),('delete','삭제')] %}<button type="button" data-action="{{action}}">{{title}}</button>{% endfor %}</div>
+<dialog id="preview"><h2></h2><img alt=""><p role="status"></p><a>다운로드</a> <button type="button">닫기</button></dialog>
+<dialog id="edit"><form method="post" action="{{url_for('manage_file',sid=store.id)}}"><h2></h2><p></p><input type="hidden" name="folder" value="{{folder}}"><input type="hidden" name="action"><input type="hidden" name="source"><label>이름 <input name="name" required maxlength="255"></label><div class="toolbar"><button type="submit">확인</button><button type="button">취소</button></div></form></dialog>
+<script src="/static/files.js" defer></script>{% endblock %}

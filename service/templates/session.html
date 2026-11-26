@@ -3,4 +3,4 @@
 <div class="terminal"><header><a href="/storage/{{session.storage_id}}">{{session.name}}</a><span>분석 대화</span></header>
 <div id="turns">{% include 'turns.html' %}</div>
 <form method="post" id="compose"><input type="hidden" name="key" value="{{key}}"><label><b>❯</b><textarea aria-label="메시지" name="prompt" required placeholder="메시지 입력" maxlength="16000"></textarea></label><footer><small>Enter 전송 · Shift+Enter 줄바꿈</small><button>전송 ↵</button></footer></form></div>
-<script src="/static/chat.js" defer></script>{% endblock %}
+<script src="/static/chat.js" defer></script><script defer src="/static/report.js"></script>{% endblock %}

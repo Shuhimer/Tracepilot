@@ -27,7 +27,7 @@ def token(run):
 
 @app.before_request
 def authenticate():
-    if request.path == "/health":
+    if request.path == "/health" or request.endpoint == "static":
         return
     if request.path.startswith("/internal/"):
         # Every internal handler independently verifies a run-scoped credential.
@@ -94,13 +94,17 @@ def explore(sid):
     with db() as c:
         store=owned(c,sid)
         rows=c.execute("SELECT path,size_bytes FROM workspace_file WHERE storage_id=%s AND starts_with(path,%s) ORDER BY path",(sid,prefix)).fetchall()
-    dirs=set()
+        folders=c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s AND starts_with(path,%s) AND path<>%s",(sid,prefix,folder)).fetchall()
+        root_dirs=c.execute("""SELECT DISTINCT split_part(path,'/',1) AS name FROM (
+            SELECT path FROM workspace_folder WHERE storage_id=%s UNION ALL
+            SELECT path FROM workspace_file WHERE storage_id=%s AND strpos(path,'/')>0) paths ORDER BY name""",(sid,sid)).fetchall()
+    dirs={r["path"][len(prefix):].split("/")[0] for r in folders}
     files=[]
     for row in rows:
         name=row["path"][len(prefix):]
         if "/" in name: dirs.add(name.split("/")[0])
         else: files.append(dict(row,name=name))
-    return render_template("files.html",store=store,folder=folder,prefix=prefix,dirs=sorted(dirs),files=files)
+    return render_template("files.html",store=store,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files)
 
 
 def file_bytes(c,sid,path):
@@ -119,24 +123,107 @@ def download(sid):
         return send_file(BytesIO(file_bytes(c,sid,path)),as_attachment=True,download_name=PurePosixPath(path).name,mimetype="application/octet-stream")
 
 
+def raster(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"): return "image/png"
+    if data.startswith(b"\xff\xd8\xff"): return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"): return "image/gif"
+    if data.startswith(b"RIFF") and data[8:12]==b"WEBP": return "image/webp"
+    return None
+
+
+def image_response(data):
+    mime = raster(data)
+    if not mime: abort(415)
+    return Response(data,mimetype=mime)
+
+
+@app.get("/storage/<uuid:sid>/image")
+def preview(sid):
+    with db() as c:
+        owned(c,sid)
+        return image_response(file_bytes(c,sid,valid_path(request.args["path"])))
+
+
+def writable(c,sid):
+    owned(c,sid,lock=True)
+    if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
+        abort(409,description="분석이 끝나면 다시 시도하세요.")
+
+
+def child_path(folder,name):
+    if "/" in valid_path(name): abort(400)
+    return valid_path(folder+"/"+name if folder else name)
+
+
+def check_destination(c,sid,path,replace=False):
+    clash=c.execute("""SELECT 1 FROM workspace_folder WHERE storage_id=%s AND (path=%s OR starts_with(path,%s))
+        UNION ALL SELECT 1 FROM workspace_file WHERE storage_id=%s AND
+        (starts_with(path,%s) OR starts_with(%s,path||'/') OR (path=%s AND NOT %s)) LIMIT 1""",
+        (sid,path,path+"/",sid,path+"/",path,path,replace)).fetchone()
+    if clash: abort(409,description="같은 이름의 파일 또는 폴더가 있습니다.")
+
+
 @app.post("/storage/<uuid:sid>/files")
 def upload(sid):
-    source=request.files["file"]
     folder=valid_path(request.form.get("folder",""),empty=True)
-    name=valid_path(source.filename)
-    if "/" in name: abort(400)
-    path=valid_path(folder+"/"+name if folder else name)
+    sources=request.files.getlist("file")
+    if not sources: abort(400)
     with db() as c:
-        owned(c,sid,lock=True)
-        if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
-            abort(409,description="분석이 끝나면 다시 업로드하세요.")
-        if c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND (starts_with(path,%s) OR starts_with(%s,path||'/'))",(sid,path+"/",path)).fetchone():
-            abort(409)
-        data=source.read()
-        blob=uuid4()
-        blobs.put(sid,blob,data)
-        c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
-            ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,len(data)))
+        writable(c,sid)
+        for source in sources:
+            path=child_path(folder,source.filename)
+            check_destination(c,sid,path,replace=True)
+            data=source.read()
+            blob=uuid4()
+            blobs.put(sid,blob,data)
+            c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
+                ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,len(data)))
+    return redirect(url_for("explore",sid=sid,folder=folder))
+
+
+@app.post("/storage/<uuid:sid>/manage")
+def manage_file(sid):
+    folder=valid_path(request.form.get("folder",""),empty=True)
+    action=request.form["action"]
+    with db() as c:
+        writable(c,sid)
+        if action=="mkdir":
+            dest=child_path(folder,request.form["name"])
+            check_destination(c,sid,dest)
+            c.execute("INSERT INTO workspace_folder VALUES (%s,%s)",(sid,dest))
+        elif action in ("copy","move"):
+            path=valid_path(request.form["source"])
+            dest=child_path(folder,path.rsplit("/",1)[-1])
+            if dest==path or dest.startswith(path+"/"): abort(409,description="다른 대상 폴더를 선택하세요.")
+            check_destination(c,sid,dest)
+            count=0
+            for table,columns in (("workspace_file",",blob,legacy_id,size_bytes"),("workspace_folder","")):
+                where=" WHERE storage_id=%s AND (path=%s OR starts_with(path,%s))"
+                if action=="copy":
+                    sql="INSERT INTO "+table+" SELECT storage_id,%s||substr(path,%s)"+columns+" FROM "+table
+                else:
+                    sql="UPDATE "+table+" SET path=%s||substr(path,%s)"
+                count+=c.execute(sql+where,(dest,len(path)+1,sid,path,path+"/")).rowcount
+            if not count: abort(404)
+            if action=="move" and "/" in path:
+                c.execute("INSERT INTO workspace_folder VALUES (%s,%s) ON CONFLICT DO NOTHING",(sid,path.rpartition("/")[0]))
+        elif action in ("rename","delete"):
+            path=child_path(folder,request.form["source"])
+            if action=="rename":
+                dest=child_path(folder,request.form["name"])
+                check_destination(c,sid,dest)
+            count=0
+            for table in ("workspace_file","workspace_folder"):
+                where=" WHERE storage_id=%s AND (path=%s OR starts_with(path,%s))"
+                if action=="delete":
+                    result=c.execute("DELETE FROM "+table+where,(sid,path,path+"/"))
+                else:
+                    result=c.execute("UPDATE "+table+" SET path=%s||substr(path,%s)"+where,(dest,len(path)+1,sid,path,path+"/"))
+                count+=result.rowcount
+            if not count: abort(404)
+        else: abort(400)
+        if folder:
+            c.execute("INSERT INTO workspace_folder VALUES (%s,%s) ON CONFLICT DO NOTHING",(sid,folder))
     return redirect(url_for("explore",sid=sid,folder=folder))
 
 
@@ -154,11 +241,13 @@ def conversation(sid):
         session = c.execute("SELECT a.id,a.storage_id,s.name FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
-        runs = c.execute("SELECT id,prompt,answer,status,report FROM analysis_run WHERE session_id=%s ORDER BY created_at,id", (sid,)).fetchall()
+        runs = c.execute("SELECT id,request_key,prompt,answer,status,report,interaction FROM analysis_run WHERE session_id=%s ORDER BY created_at,id", (sid,)).fetchall()
+        answered={r["request_key"] for r in runs}
         for run in runs:
+            run["answered"]=run["id"] in answered
             run["events"]=c.execute("SELECT kind,body FROM chat_event WHERE run_id=%s ORDER BY id",(run["id"],)).fetchall()
     if request.args.get("fragment")=="1":
-        return render_template("turns.html",runs=runs)
+        return render_template("turns.html",runs=runs,session=session)
     return render_template("session.html", session=session, runs=runs, key=uuid4())
 
 
@@ -175,6 +264,33 @@ def submit(sid):
     except psycopg.errors.RaiseException as exc:
         abort(409 if exc.diag.message_primary == "request key conflict" else 404)
     return redirect(url_for("conversation", sid=sid))
+
+
+@app.post("/sessions/<uuid:sid>/answer/<uuid:rid>")
+def answer_question(sid,rid):
+    with db() as c:
+        row=c.execute("""SELECT r.interaction FROM analysis_run r JOIN analysis_session a ON r.session_id=a.id
+            WHERE a.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.id=%s AND r.status='succeeded'
+            FOR UPDATE OF a""",(sid,g.owner,rid)).fetchone()
+        if not row or not (row["interaction"] or {}).get("question"): abort(404)
+        choice=request.form.get("choice","")
+        note=request.form.get("note","").strip()
+        if (choice and choice not in row["interaction"]["options"]) or len(note)>8000 or not (choice or note): abort(400)
+        prompt=row["interaction"]["question"]+"\n"+"\n".join(filter(None,(choice,note)))
+        try:
+            c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,sid,rid,prompt))
+        except psycopg.errors.RaiseException: abort(409)
+    return redirect(url_for("conversation",sid=sid))
+
+
+@app.get("/runs/<uuid:rid>/images/<int:index>")
+def chat_image(rid,index):
+    with db() as c:
+        row=c.execute("""SELECT r.storage_id,r.interaction FROM analysis_run r JOIN analysis_session a ON r.session_id=a.id
+            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'""",(rid,g.owner)).fetchone()
+        images=(row["interaction"] or {}).get("images",[]) if row else []
+        if index>=len(images): abort(404)
+        return image_response(blobs.read(row["storage_id"],images[index]["blob"]))
 
 
 @app.post("/publish/<uuid:rid>")
@@ -236,6 +352,7 @@ def job_input(rid):
     with db() as c:
         row=active_run(c,rid)
         row["files"]=c.execute("SELECT path FROM workspace_file WHERE storage_id=%s ORDER BY path",(row["storage_id"],)).fetchall()
+        row["folders"]=[r["path"] for r in c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s",(row["storage_id"],))]
         if row["dataset_id"]:
             row["legacy_path"]=c.execute("SELECT csv_text FROM dataset WHERE id=%s",(row["dataset_id"],)).fetchone()["csv_text"]
         return jsonify(row)
@@ -267,6 +384,28 @@ def worker_event(rid):
     return "",204
 
 
+def interaction_metadata(c,rid,sid,value):
+    meta={}
+    if not isinstance(value,dict): return meta
+    question=value.get("question")
+    options=value.get("options")
+    if (isinstance(question,str) and 0<len(question.strip())<=1000 and isinstance(options,list)
+        and 2<=len(options)<=8 and all(isinstance(o,str) and 0<len(o.strip())<=200 for o in options)
+        and len(set(options))==len(options)):
+        meta.update(question=question,options=options)
+    images=value.get("images")
+    if isinstance(images,list):
+        meta["images"]=[]
+        for path in images[:8]:
+            if not isinstance(path,str) or len(path)>1024 or chr(0) in path: continue
+            blob=c.execute("""SELECT blob FROM (SELECT blob,0 AS priority FROM workspace_change WHERE run_id=%s AND path=%s
+                UNION ALL SELECT blob,1 FROM workspace_file WHERE storage_id=%s AND path=%s) refs ORDER BY priority LIMIT 1""",
+                (rid,path,sid,path)).fetchone()
+            if blob and blob["blob"] and raster(blobs.read(sid,blob["blob"])):
+                meta["images"].append({"path":path,"blob":str(blob["blob"])})
+    return meta
+
+
 @app.post("/internal/<uuid:rid>/result")
 def result(rid):
     with db() as c:
@@ -278,7 +417,12 @@ def result(rid):
         if not all(isinstance(body.get(k),str) and body[k] for k in ("answer","transcript")):
             abort(400)
         # Stage results; controller commits the checkpoint only after the Job succeeds.
-        c.execute("UPDATE analysis_run SET answer=%s,report=%s,pending_transcript=%s WHERE id=%s AND status='running' AND pending_transcript IS NULL", (body["answer"],Jsonb(report) if report else None,body["transcript"],rid))
+        meta=interaction_metadata(c,rid,row["storage_id"],body.get("interaction"))
+        folders=body.get("folders")
+        if folders is not None:
+            if not isinstance(folders,list) or not all(isinstance(f,str) for f in folders): abort(400)
+            folders=sorted({valid_path(f) for f in folders})
+        c.execute("UPDATE analysis_run SET answer=%s,report=%s,interaction=%s,pending_folders=%s,pending_transcript=%s WHERE id=%s AND status='running' AND pending_transcript IS NULL", (body["answer"],Jsonb(report) if report else None,Jsonb(meta),Jsonb(folders) if folders is not None else None,body["transcript"],rid))
     return "",204
 
 

@@ -1,3 +1,3 @@
 <h2>{{report.title}}</h2><div class="scroll"><table><thead><tr>{% for col in report.columns %}<th>{{col}}</th>{% endfor %}</tr></thead><tbody>{% for row in report.rows %}<tr>{% for value in row %}<td>{{value if value is not none else ''}}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
 <label>결과 검색 <input class="row-search" type="search"></label>
-<script defer src="/static/report.js"></script>
+

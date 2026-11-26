@@ -1,4 +1,5 @@
-for (const input of document.querySelectorAll('.row-search:not([data-ready])')) {
+function prepareReports(root) {
+for (const input of root.querySelectorAll('.row-search:not([data-ready])')) {
   input.dataset.ready = 'yes';
   const table = input.parentElement.previousElementSibling.querySelector('table');
   const body = table.tBodies[0];
@@ -19,7 +20,7 @@ for (const input of document.querySelectorAll('.row-search:not([data-ready])')) 
     };
   });
 }
-for (const table of document.querySelectorAll('table:not([data-chart])')) {
+for (const table of root.querySelectorAll('table:not([data-chart])')) {
   table.dataset.chart = 'yes';
   const rows = Array.from(table.tBodies[0].rows);
   if (!rows.length || !rows.every(r => r.cells.length >= 2 && r.cells[1].textContent.trim() && Number.isFinite(Number(r.cells[1].textContent)))) continue;
@@ -38,3 +39,5 @@ for (const table of document.querySelectorAll('table:not([data-chart])')) {
   }
   table.parentElement.before(chart);
 }
+}
+prepareReports(document);

@@ -1,3 +1,7 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>분석 작업공간</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#f5f7f6;color:#162d26;font:16px/1.6 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:28px}nav{border-bottom:1px solid #cbd9d2;padding-bottom:14px}a{color:#116148}section,article{background:white;padding:20px;border-radius:10px;margin:16px 0}input,button,textarea{font:inherit;padding:7px;max-width:100%}button{background:#185d49;color:white;border:0;border-radius:5px;cursor:pointer}textarea{width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}table{border-collapse:collapse}td,th{padding:6px 12px;border-bottom:1px solid #ddd;text-align:left}.scroll{overflow:auto}</style>
-<main><nav><a href="/">분석 작업공간</a></nav>{% block body %}{% endblock %}</main></html>
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>분석 작업공간</title>
+<script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"></head>
+<body><main><nav class="top" aria-label="서비스"><a href="/">분석 작업공간</a>
+<label>화면 테마 <select id="theme"><option value="system">시스템 설정</option><option value="light">라이트</option><option value="dark">다크</option></select></label></nav>
+{% block body %}{% endblock %}</main></body></html>

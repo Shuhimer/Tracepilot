@@ -31,6 +31,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=mount) as work, tempfile.TemporaryDirectory() as tmp:
         root=Path(work)
         original={}
+        for folder in task.get("folders", []):
+            (root/folder).mkdir(parents=True,exist_ok=True)
         for entry in task["files"]:
             name=entry["path"]
             path=root/name
@@ -58,6 +60,11 @@ def main():
         instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. 파일을 확인한 뒤 요청에 맞게 분석한다. 결과 표가 있으면 report.json에 "
                        '{"title":"제목","columns":["열 이름"],"rows":[["값"]]} 형식으로 작성한다. '
                        "최대 50열, 5000행. 한국어로 분석 결과를 답한다.")
+        instruction += (' 웹에 사진이나 차트를 표시하거나 사용자에게 선택을 요청할 때는 환경변수 WORKSPACE_RESPONSE가 '
+                        '가리키는 파일에 JSON을 쓴다. 예: {"images":["매출.png"],"question":"집계 단위는?",'
+                        '"options":["월별","분기별"]}. 이미지는 현재 공간의 PNG/JPEG/GIF/WebP 상대경로이며 최대 8개다. '
+                        '필요한 필드만 쓴다. 질문에는 2~8개의 서로 다른 선택지를 주고 사용자 답변을 기다린다.')
+        response_path = home/"response.json"
         answer=[]
         pending=[]
         last=time.monotonic()
@@ -72,7 +79,7 @@ def main():
 
         with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills","--session",str(history),
                               "--model","service/"+os.environ["MODEL_ID"],"--append-system-prompt",instruction,
-                              "--",task["prompt"]],cwd=root,env={**os.environ,"HOME":tmp,"PI_CODING_AGENT_DIR":str(agent)},
+                              "--",task["prompt"]],cwd=root,env={**os.environ,"HOME":tmp,"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
                               stdout=subprocess.PIPE,text=True) as proc:
             for line in proc.stdout:
                 event=json.loads(line)
@@ -111,7 +118,14 @@ def main():
         if history.stat().st_size > 5_000_000 or (report_path.exists() and report_path.stat().st_size > 500_000):
             raise ValueError("result too large")
         report = json.loads(report_path.read_text()) if report_path.is_file() and not report_path.is_symlink() and original.get("report.json")!=hashlib.sha256(report_path.read_bytes()).digest() else None
-        call("/result", {"answer":"\n".join(answer).strip() or "분석 완료","transcript":history.read_text(),"report":report})
+        interaction = {}
+        if response_path.is_file() and not response_path.is_symlink() and response_path.stat().st_size <= 16384:
+            try:
+                interaction = json.loads(response_path.read_text())
+            except (UnicodeError, ValueError):
+                pass
+        folders = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_dir() and not p.is_symlink()]
+        call("/result", {"answer":"\n".join(answer).strip() or "분석 완료","transcript":history.read_text(),"report":report,"interaction":interaction,"folders":folders})
 
 
 if __name__ == "__main__":

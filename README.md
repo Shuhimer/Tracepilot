@@ -56,3 +56,9 @@ deploy/service.yaml의 analysis-web:release를 배포한 web 이미지로 교체
 platform.yaml을 적용한 테스트 클러스터에서 KUBE_CONTEXT, STORAGE_CLASS, RUNTIME_CLASS를 지정한 후 저장소 루트에서 `sh scripts/check-cluster.sh`를 실행한다. 컨트롤러 권한 확인에는 서비스 계정 impersonation 권한이 필요하다. 서버 측 dry-run은 매니페스트 수용 여부를 검사한다. 실제 RWOP 마운트, 네트워크 격리 및 모델 응답은 샌드박스 Job을 실행해 확인해야 한다.
 
 로컬 전용 테스트 DB에서 `python -m service.migrate`를 두 번 실행한 뒤 `PYTHONPATH=. python tests/recovery.py`로 컨트롤러의 장애 처리를 점검한다. 생성 거부는 해당 실행만 실패 처리한다. 실행 중이던 Job의 UID를 기록하며, 그 Job이 사라졌다면 이전 대화 체크포인트를 유지한다. 완료 Job의 TTL 설정 요청은 DB에 기록되어 컨트롤러 재시작 후에도 재시도된다.
+
+## 화면과 파일 탐색
+
+화면 테마는 시스템 설정을 따르며 상단에서 라이트 또는 다크를 선택할 수 있다. 선택은 현재 브라우저에 저장된다. 탐색기는 한 번 클릭해 선택하고 더블클릭 또는 Enter로 연다. 우클릭 메뉴, F2 이름 변경, Delete 삭제 확인, 같은 공간 안의 복사·잘라내기·붙여넣기를 지원한다. 파일을 목록에 끌어 놓은 후 업로드하면 현재 폴더에 저장된다. 여러 파일을 한 번에 올릴 때는 요청 전체에 8 MiB 제한이 적용된다.
+
+채팅에서 에이전트는 실행별 WORKSPACE_RESPONSE 경로에 선택 질문과 이미지 경로를 JSON으로 기록할 수 있다. 사용자는 선택지와 직접 입력을 함께 제출할 수 있고 답변은 같은 대화의 다음 요청이 된다. 대화 이미지는 PNG, JPEG, GIF, WebP를 지원하며 실행 당시 객체를 참조한다. 객체 정리 시 보존 중인 대화의 이미지 참조도 고려해야 한다.

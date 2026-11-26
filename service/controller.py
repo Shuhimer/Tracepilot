@@ -44,7 +44,7 @@ def schedule(core,batch,run):
 def reconcile(core, batch, rid):
     name = "run-" + str(rid)
     with db() as c:
-        run = c.execute("""SELECT id, storage_id, session_id, job_uid, pending_transcript
+        run = c.execute("""SELECT id, storage_id, session_id, job_uid, pending_transcript, pending_folders
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
@@ -85,9 +85,12 @@ def reconcile(core, batch, rid):
             c.execute("""INSERT INTO workspace_file(storage_id,path,blob,size_bytes)
                 SELECT %s,path,blob,size_bytes FROM workspace_change WHERE run_id=%s AND blob IS NOT NULL
                 ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(run["storage_id"],rid))
+            if run["pending_folders"] is not None:
+                c.execute("DELETE FROM workspace_folder WHERE storage_id=%s",(run["storage_id"],))
+                c.execute("INSERT INTO workspace_folder SELECT %s,unnest(%s::text[])",(run["storage_id"],run["pending_folders"]))
             c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s",
                       (run["pending_transcript"], run["session_id"]))
-        c.execute("UPDATE analysis_run SET status=%s,pending_transcript=NULL WHERE id=%s",
+        c.execute("UPDATE analysis_run SET status=%s,pending_transcript=NULL,pending_folders=NULL WHERE id=%s",
                   ("succeeded" if success else "failed", rid))
 
 

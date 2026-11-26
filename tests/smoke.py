@@ -26,7 +26,7 @@ def model():
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
     if observed[-1][-1]["role"]=="user" and "FIRST_REQUEST" in json.dumps(observed[-1][-1]):
-        command = """python -c 'import csv,json; rows=list(csv.reader(open("sales.csv"))); json.dump(dict(title="Sales",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
+        command = """python -c 'import csv,json,os; json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),open(os.environ["WORKSPACE_RESPONSE"],"w")); rows=list(csv.reader(open("sales.csv"))); json.dump(dict(title="Sales",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
         call = {"index":0,"id":"call_data","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     return Response(event({"role":"assistant","content":"fixture answer"})+event({},"stop")+"data: [DONE]\n\n",mimetype="text/event-stream")
@@ -60,12 +60,35 @@ def main():
     assert client.post(f"/storage/{store}/files",data={"file":(BytesIO(b"month,sales\nJan,10\n"),"sales.csv")},headers=alice).status_code==302
     assert client.get(f"/storage/{store}",headers=bob).status_code==404
     assert b"sales.csv" in client.get(f"/storage/{store}",headers=alice).data
+    # A one-pixel GIF also checks that history retains the version preceding a rename.
+    gif=base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+    assert client.post(f"/storage/{store}/files",data={"file":(BytesIO(gif),"icon.gif")},headers=alice).status_code==302
+    def manage(action,**fields):
+        return client.post(f"/storage/{store}/manage",data={"action":action,**fields},headers=alice)
+    assert manage("mkdir",name="archive").status_code==302
+    assert manage("copy",source="sales.csv",folder="archive").status_code==302
+    assert manage("copy",source="sales.csv",folder="archive").status_code==409
+    assert manage("rename",source="sales.csv",folder="archive",name="old.csv").status_code==302
+    assert manage("move",source="archive/old.csv").status_code==302
+    assert manage("delete",source="old.csv").status_code==302
     path=client.post("/sessions",data={"storage":str(store)},headers=alice).location
     assert client.get(path,headers=bob).status_code==404
     with tempfile.TemporaryDirectory() as workspace:
         os.environ["WORKSPACE_ROOT"]=workspace
         for prompt in ["FIRST_REQUEST","FOLLOWUP_REQUEST"]:
-            assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":prompt},headers=alice).status_code==302
+            if prompt=="FIRST_REQUEST":
+                assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":prompt},headers=alice).status_code==302
+            else:
+                image=f"/runs/{report_id}/images/0"
+                assert manage("rename",source="icon.gif",name="renamed.gif").status_code==302
+                assert client.get(image,headers=alice).data==gif
+                assert client.get(image,headers=bob).status_code==404
+                reply=f"{path}/answer/{report_id}"
+                data={"choice":"Month","note":prompt}
+                assert client.post(reply,data=data,headers=bob).status_code==404
+                assert client.post(reply,data={"choice":"Other"},headers=alice).status_code==400
+                for _ in range(2):
+                    assert client.post(reply,data=data,headers=alice).status_code==302
             with db() as c:
                 rid=c.execute("SELECT id FROM claim_analysis()").fetchone()["id"]
             if prompt=="FIRST_REQUEST": report_id=rid
@@ -77,6 +100,9 @@ def main():
         assert client.get(f"/storage/{store}/download?path=report.json",headers=alice).status_code==200
         assert b'class="command"' in client.get(path,headers=alice).data
         assert "FIRST_REQUEST" in json.dumps(observed[-1])
+        assert "FOLLOWUP_REQUEST" in json.dumps(observed[-1][-1])
+        with db() as c:
+            assert c.execute("SELECT count(*) n FROM analysis_run WHERE session_id=%s",(path.split("/")[-1],)).fetchone()["n"]==2
     pub=client.post("/publish/"+str(report_id),headers=alice).location
     assert b"Sales" in client.get(pub,headers=alice).data
     assert client.get(pub,headers=bob).status_code==404
