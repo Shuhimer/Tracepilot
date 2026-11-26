@@ -1,5 +1,6 @@
 from . import blobs, catalog
 from .review import compare_reports
+from .charts import chart_view
 import mistune
 import hashlib
 import hmac
@@ -49,10 +50,23 @@ def authenticate():
 
 @app.after_request
 def headers(response):
-    response.headers["Cache-Control"] = "no-store"
+    if request.endpoint != "plotly_asset" or response.status_code not in (200,304):
+        response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'"
     return response
+
+
+app.jinja_env.globals["chart_view"]=chart_view
+
+
+@app.get("/assets/plotly-6.5.0.js")
+def plotly_asset():
+    from pathlib import Path
+    import plotly
+    from flask import send_from_directory
+    return send_from_directory(Path(plotly.__file__).parent/"package_data","plotly.min.js",
+                               mimetype="application/javascript",max_age=31536000)
 
 
 @app.get("/health")

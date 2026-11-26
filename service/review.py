@@ -17,6 +17,8 @@ def compare_reports(previous, current):
 
     if previous["title"] != current["title"]:
         add("제목", previous["title"], current["title"])
+    if previous.get("chart") != current.get("chart"):
+        add("차트 설정",json.dumps(previous.get("chart"),ensure_ascii=False),json.dumps(current.get("chart"),ensure_ascii=False))
     for key,label in (("sources","입력 파일 버전"),("method","집계 기준"),("model","모델")):
         old = (previous.get("basis") or {}).get(key)
         new = (current.get("basis") or {}).get(key)

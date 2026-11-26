@@ -1,4 +1,54 @@
+let plotLibrary;
+function loadPlotLibrary(url) {
+  if (!plotLibrary) {
+    plotLibrary = new Promise((resolve,reject) => {
+      const script = document.createElement('script');
+      script.onload = () => resolve(window.Plotly);
+      script.onerror = () => {plotLibrary=null;reject(new Error());};
+      script.src=url;
+      document.head.append(script);
+    });
+  }
+  return plotLibrary;
+}
+async function drawReportPlot(node) {
+  node.dataset.ready='yes';
+  try {
+    const library=await loadPlotLibrary(node.dataset.library);
+    if (!node.isConnected) return;
+    const spec=JSON.parse(node.dataset.spec);
+    const layout={margin:{t:12,r:20,b:54,l:68},height:300,autosize:true,showlegend:false,
+      paper_bgcolor:'transparent',plot_bgcolor:'transparent',xaxis:spec.xaxis,yaxis:spec.yaxis};
+    const options={displayModeBar:false,displaylogo:false};
+    function palette() {
+      const style=getComputedStyle(document.body);
+      const border='rgba(128,128,144,.25)';
+      return {'font.color':style.color,'xaxis.gridcolor':border,'yaxis.gridcolor':border};
+    }
+    layout.font={color:getComputedStyle(document.body).color};
+    layout.xaxis.gridcolor=layout.yaxis.gridcolor='rgba(128,128,144,.25)';
+    layout.colorway=['#737cdb','#3c9b94','#cd865b','#9b70ae','#a69955','#658bb0'];
+    await library.newPlot(node,[spec.trace],layout,options);
+    if (!node.isConnected) {library.purge(node);return;}
+    const resize=new ResizeObserver(()=>{if(node.clientWidth) library.Plots.resize(node);});
+    resize.observe(node);
+    const recolor=()=>library.relayout(node,palette());
+    const theme=new MutationObserver(recolor);
+    theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+    const system=matchMedia('(prefers-color-scheme: dark)');
+    system.addEventListener('change',recolor);
+    const detach=new MutationObserver(()=>{
+      if(node.isConnected) return;
+      resize.disconnect();theme.disconnect();detach.disconnect();
+      system.removeEventListener('change',recolor);library.purge(node);
+    });
+    detach.observe(document.body,{childList:true,subtree:true});
+  } catch {
+    node.textContent='차트를 불러올 수 없습니다. 아래 표에서 데이터를 확인하세요.';
+  }
+}
 function prepareReports(root) {
+for (const node of root.querySelectorAll('.plot:not([data-ready])')) drawReportPlot(node);
 for (const input of root.querySelectorAll('.row-search:not([data-ready])')) {
   input.dataset.ready = 'yes';
   const table = input.parentElement.previousElementSibling.querySelector('table');

@@ -77,3 +77,7 @@ platform.yaml을 적용한 테스트 클러스터에서 KUBE_CONTEXT, STORAGE_CL
 모델은 OpenAI Chat Completions 호환 URL을 사용한다. 패키지는 worker 이미지를 빌드할 때 `--build-arg 'PI_NPM_PACKAGES=["@example/pi-charts@1.0.0"]'`로 설치한다. 배포 후 사용자가 선택한 패키지만 실행에 로드한다. 카탈로그 경로가 worker 이미지에 포함된 .tgz이면 사용자가 선택한 대화의 실행 디렉터리에 npm으로 설치한다. 이 방식은 오프라인이므로 의존성을 함께 번들한다. npm 설치 스크립트는 실행되지 않는다. MCP는 워커에 설치된 stdio 서버를 사용한다. 공용 카탈로그에는 모든 서비스 사용자가 이용할 수 있는 도구를 등록한다.
 
 작업 미리보기는 도구 실행이 끝날 때 변경된 report.json, UTF-8 Markdown과 이미지를 감지한다. 초안은 실행당 최대 16개, Markdown은 파일당 128 KB, 보고서는 500 KB, 이미지는 2 MiB까지 표시한다. 완료된 이미지 결과에는 기존 파일 크기 제한을 적용한다.
+
+## 차트 템플릿
+
+Prism(data-viz-service)의 대표 차트와 컬럼 매핑을 참고한다. report.json에 선택 속성 `"chart":{"type":"line","x":"월","y":"매출"}`을 넣으면 초안·검토·게시 화면이 같은 템플릿으로 기존 rows를 그린다. 막대(bar), 선(line), 산점도(scatter), 히스토그램(histogram), 상자그림(box), 원형(pie), 도넛(donut)을 지원한다. histogram은 y만, box는 y와 선택적인 그룹 x를 사용한다. 수치 열은 JSON 숫자로 제공한다. 막대 입력은 범주별로 미리 집계하고 선은 원하는 순서로 정렬한다. 잘못된 매핑은 표와 함께 이유를 표시한다. chart가 없는 기존 보고서는 기존 자동 표시 방식을 사용한다.

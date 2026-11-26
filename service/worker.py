@@ -111,6 +111,9 @@ def main():
         instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. 파일을 확인한 뒤 요청에 맞게 분석한다. 결과 표가 있으면 report.json에 "
                        '{"title":"제목","columns":["열 이름"],"rows":[["값"]]} 형식으로 작성한다. '
                        "최대 50열, 5000행. 한국어로 분석 결과를 답한다.")
+        instruction += (' 차트는 기존 표의 열 이름만 참조한다: chart={"type":"bar","x":"지역","y":"매출"}. '
+                        'bar(범주별 한 행), line(행 순서), scatter(숫자 X/Y), pie/donut(비음수), '
+                        'histogram(Y만), box(Y와 선택 X). Y는 JSON 숫자. 차트 코드나 데이터 복제는 필요 없다.')
         instruction += (' 보고서 JSON에 실제 분석에 사용한 입력 파일 상대경로 배열 sources와 '
                         '집계 방식·필터를 설명하는 문자열 method를 포함한다.')
         instruction += (' 웹에 사진이나 차트를 표시하거나 사용자에게 선택을 요청할 때는 환경변수 WORKSPACE_RESPONSE가 '
