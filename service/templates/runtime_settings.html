@@ -1,10 +1,7 @@
 {% set selected=session.tool_settings if session else {} %}
-<details class="runtime-settings"><summary>모델 및 도구 설정 · <span id="model-summary">{{catalog.models.get(selected.model,default_model)}}</span></summary>
-{% if session %}<form method="post" action="{{url_for('session_settings',sid=session.id)}}">{% else %}<div class="first-settings">{% endif %}
-<label>모델 <select {% if not session %}form="compose"{% endif %} name="model"><option value="">공용 기본 · {{default_model}}</option>
-{% for id,label in catalog.models.items() %}<option value="{{id}}" {% if selected.model==id %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+<details class="runtime-settings"><summary>도구 설정</summary><div class="first-settings">
 {% for key,title in [('packages','확장 패키지'),('servers','MCP 연결'),('agents','A2A 에이전트')] %}<fieldset><legend>{{title}}</legend>
-{% if key in ('servers','agents') %}<label><input type="checkbox" name="inherit_{{key}}" {% if not session %}form="compose"{% endif %} {% if key not in selected %}checked{% endif %}> 공용 기본 사용</label>{% endif %}
-{% for id,label in catalog[key].items() %}<label><input {% if not session %}form="compose"{% endif %} type="checkbox" name="{{key}}" value="{{id}}" data-default="{{1 if id in defaults.get(key,[]) else 0}}" {% if id in selected.get(key,defaults.get(key,[])) %}checked{% endif %}> {{label}}</label>
+{% if key in ('servers','agents') %}<label><input type="checkbox" name="inherit_{{key}}" form="compose" {% if key not in selected %}checked{% endif %}> 공용 기본 사용</label>{% endif %}
+{% for id,label in catalog[key].items() %}<label><input form="compose" type="checkbox" name="{{key}}" value="{{id}}" data-default="{{1 if id in defaults.get(key,[]) else 0}}" {% if id in selected.get(key,defaults.get(key,[])) %}checked{% endif %}> {{label}}</label>
 {% else %}<small>등록된 항목이 없습니다.</small>{% endfor %}</fieldset>{% endfor %}
-{% if session %}<button>다음 요청부터 적용</button></form>{% else %}</div>{% endif %}</details>
+{% if session %}<button type="submit" form="compose" formaction="{{url_for('session_settings',sid=session.id)}}" formnovalidate>설정 저장</button>{% endif %}</div></details>

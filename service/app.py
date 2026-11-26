@@ -387,7 +387,9 @@ def selected_tools(c):
     labels,_=catalog.available(c,g.owner)
     model=request.form.get("model","")
     if model and model not in labels["models"]: abort(400)
-    settings={"model":model}
+    effort=request.form.get("reasoning_effort","")
+    if effort not in ("","low","medium","high"): abort(400)
+    settings={"model":model,"reasoning_effort":effort}
     for group in ("packages","servers","agents"):
         available=labels[group]
         selected=set(request.form.getlist(group))
@@ -549,7 +551,14 @@ def submit(sid):
         abort(400)
     try:
         with db() as c:
-            c.execute("SELECT submit_analysis(%s,%s,%s,%s)", (g.owner,sid,UUID(request.form["key"]),prompt))
+            key=UUID(request.form["key"])
+            if "reasoning_effort" in request.form:
+                settings=selected_tools(c)
+                if not c.execute("SELECT id FROM analysis_session WHERE id=%s AND owner_id=%s AND expires_at>now() FOR UPDATE",(sid,g.owner)).fetchone(): abort(404)
+                repeated=c.execute("SELECT 1 FROM analysis_run WHERE session_id=%s AND request_key=%s",(sid,key)).fetchone()
+                if not repeated:
+                    c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s",(Jsonb(settings),sid))
+            c.execute("SELECT submit_analysis(%s,%s,%s,%s)", (g.owner,sid,key,prompt))
     except ValueError:
         abort(400)
     except psycopg.errors.RaiseException as exc:
@@ -790,6 +799,8 @@ def completions(rid):
             abort(429)
     body = request.get_json()
     body["model"] = selected[0]
+    if settings.get("reasoning_effort"):
+        body["reasoning_effort"]=settings["reasoning_effort"]
     endpoint=settings.get("connections",{}).get(settings.get("model"),{})
     headers={"Authorization":"Bearer "+selected[2]} if selected[2] else {}
     try: upstream=connections.post(endpoint,selected[1],headers=headers,json=body,stream=True,timeout=(10,180))

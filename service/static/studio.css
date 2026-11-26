@@ -51,4 +51,8 @@ body{font-family:Inter,"Noto Sans KR",system-ui,sans-serif}
 .connection-list details{border-top:1px solid var(--line);padding:10px 0}
 .connection-list summary{cursor:pointer}.connection-list form{display:grid;gap:8px;justify-items:start;padding:10px}
 .connection-list label:has(input:not([type=checkbox])){display:grid;width:min(100%,36rem)}
-#composer-model{font-size:.85rem;border:0;background:var(--soft);border-radius:8px;padding:5px 10px;max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+
+.prompt-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:0 0 8px}
+#compose .prompt-options label{align-items:center;gap:5px;font-size:.82rem;color:var(--muted)}
+.prompt-options select{color:var(--ink);background:var(--soft);border:0;border-radius:7px;padding:4px 6px;max-width:min(34ch,65vw);text-overflow:ellipsis}
