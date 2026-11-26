@@ -110,7 +110,7 @@ def main():
             if session_header.get("type")!="session": raise ValueError("invalid session header")
             session_header["cwd"]=str(root)
             history.write_text(json.dumps(session_header)+sep+entries)
-        instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. @파일 또는 @“경로” 표기에서 @와 바깥 따옴표는 참조 표시이며 실제 파일명을 확인해 사용한다. 파일을 확인한 뒤 요청에 맞게 분석한다. 결과 표가 있으면 report.json에 "
+        instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. 파일 참조에서 앞의 @와 경로를 감싸는 따옴표는 표시용이다. 공백을 포함한 경로 전체를 하나의 파일명으로 사용한다. 파일을 확인한 뒤 요청에 맞게 분석한다. 결과 표가 있으면 report.json에 "
                        '{"title":"제목","columns":["열 이름"],"rows":[["값"]]} 형식으로 작성한다. '
                        "최대 50열, 5000행. 보고서나 차트 요청은 도구로 report.json을 실제 저장하고, 서술형 보고서는 report.md를 저장한다. 채팅에는 결론만 간단히 한국어로 답한다.")
         instruction += (' 차트는 기존 표의 열 이름만 참조한다: chart={"type":"bar","x":"지역","y":"매출"}. '

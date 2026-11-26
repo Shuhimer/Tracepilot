@@ -26,8 +26,9 @@ def model():
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
     if observed[-1][-1]["role"]=="user" and "FIRST_REQUEST" in json.dumps(observed[-1][-1]):
-        mention="@월별 자료/매출 집계.csv"
-        assert mention in json.dumps(observed[-1][-1],ensure_ascii=False)
+        mention='@"월별 자료/매출 집계.csv"'
+        content=observed[-1][-1]["content"]
+        assert mention in (content if isinstance(content,str) else "".join(part.get("text","") for part in content))
         command = """python -c 'import csv,json,os; json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),open(os.environ["WORKSPACE_RESPONSE"],"w")); open("summary.md","w").write("# Summary"); rows=list(csv.reader(open("월별 자료/매출 집계.csv"))); json.dump(dict(title="Sales",sources=["월별 자료/매출 집계.csv"],method="월별 합계",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
         call = {"index":0,"id":"call_data","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
@@ -115,7 +116,7 @@ def main():
         for prompt in ["FIRST_REQUEST","FOLLOWUP_REQUEST"]:
             if prompt=="FIRST_REQUEST":
                 assert client.post(f"/storage/{store}/files",headers=alice,data={"file":(BytesIO(b"month,sales\nJan,10\n"),"월별 자료/매출 집계.csv")}).status_code==302
-                assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":"@월별 자료/매출 집계.csv "+prompt},headers=alice).status_code==302
+                assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":'@"월별 자료/매출 집계.csv" '+prompt},headers=alice).status_code==302
             else:
                 anchor=("question-"+str(report_id)).encode()
                 assert anchor in client.get("/",headers=alice).data

@@ -23,9 +23,9 @@
   async function suggest(){
     const ticket=++sequence;
     const before=input.value.slice(0,input.selectionStart);
-    const match=before.match(/(?:^|\s)(@)([^@“”\n]*)$/) || before.match(/(?:^|\s)(\/)([^\s/]*)$/);
+    const match=before.match(/(?:^|\s)(@"?)([^@"“”\n]*)$/) || before.match(/(?:^|\s)(\/)([^\s/]*)$/);
     if (!match) {hide();return;}
-    start=input.selectionStart-match[2].length-1;
+    start=input.selectionStart-match[2].length-match[1].length;
     let info='';
     if(match[1]==='/'){
       choices=commands.filter(item=>item[0].includes(match[2].toLowerCase()) || item[1].includes(match[2]));
@@ -39,7 +39,10 @@
           if (!r.ok) throw Error();
           const paths=await r.json();
           if(ticket!==sequence) return;
-          choices=paths.map(path=>[path,'',path+' ']);
+          choices=paths.map(path=>{
+            const quoted=match[1]==='@"' || /[\s"]/.test(path);
+            return [path,'',(quoted ? JSON.stringify(path) : path)+' '];
+          });
         } catch {if(ticket!==sequence)return;info='파일 목록을 불러오지 못했습니다.';}
       }
     }
