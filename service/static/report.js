@@ -30,6 +30,14 @@ async function drawReportPlot(node) {
     layout.colorway=['#737cdb','#3c9b94','#cd865b','#9b70ae','#a69955','#658bb0'];
     await library.newPlot(node,[spec.trace],layout,options);
     if (!node.isConnected) {library.purge(node);return;}
+    if (node.closest('#artifact-content') && ['scatter','bar','pie'].includes(spec.trace.type)) {
+      node.on('plotly_click',event=>{
+        const point=event.points?.[0];
+        if (!point) return;
+        const detail=spec.trace.type==='pie'?[point.label,point.value]:[point.x,point.y];
+        node.dispatchEvent(new CustomEvent('report-point',{bubbles:true,detail:detail.join(' · ')}));
+      });
+    }
     const resize=new ResizeObserver(()=>{if(node.clientWidth) library.Plots.resize(node);});
     resize.observe(node);
     const recolor=()=>library.relayout(node,palette());
@@ -53,10 +61,17 @@ for (const input of root.querySelectorAll('.row-search:not([data-ready])')) {
   input.dataset.ready = 'yes';
   const table = input.parentElement.previousElementSibling.querySelector('table');
   const body = table.tBodies[0];
+  const count=input.parentElement.nextElementSibling;
   input.oninput = () => {
     const query = input.value.toLocaleLowerCase();
-    for (const row of body.rows) row.hidden = !row.textContent.toLocaleLowerCase().includes(query);
+    for (const row of body.rows) {
+      const matches = Array.from(row.cells).some(cell =>
+        !cell.classList.contains('row-action') && cell.textContent.toLocaleLowerCase().includes(query));
+      row.hidden = Boolean(query) && !matches;
+    }
+    count.textContent=query ? [...body.rows].filter(row=>!row.hidden).length+'행 일치' : '';
   };
+  input.oninput();
   Array.from(table.tHead.rows[0].cells).forEach((cell, index) => {
     const button = document.createElement('button');
     button.textContent = cell.textContent;
@@ -65,6 +80,8 @@ for (const input of root.querySelectorAll('.row-search:not([data-ready])')) {
     button.onclick = () => {
       const rows = Array.from(body.rows);
       rows.sort((a,b) => direction * a.cells[index].textContent.localeCompare(b.cells[index].textContent, 'ko', {numeric:true}));
+      for (const header of cell.parentElement.cells) header.removeAttribute('aria-sort');
+      cell.setAttribute('aria-sort',direction===1?'ascending':'descending');
       body.append(...rows);
       direction *= -1;
     };

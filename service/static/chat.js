@@ -51,6 +51,7 @@ async function poll(){
           if (match) match.open=true;
         }
         turn.replaceWith(latest);
+        updateWorkStatus();
         prepareReports(latest);
         refreshPreviews();
       }
@@ -58,3 +59,30 @@ async function poll(){
   } finally {setTimeout(poll,1200);}
 }
 setTimeout(poll,500);
+
+function updateWorkStatus() {
+  const active=turns.querySelector('.turn[data-state=running], .turn[data-state=queued]');
+  const status=document.querySelector('#work-status');
+  status.hidden=!active;
+  if (!active) return;
+  const tool=[...active.querySelectorAll('.command')].at(-1);
+  const label=active.dataset.state==='queued'?'요청 대기 중':'분석 중';
+  const text=label+(tool?' · '+tool.textContent.trim().split('\n')[0].slice(0,80):'')+' · 다른 화면에서도 작업이 계속됩니다.';
+  if (status.textContent!==text) status.textContent=text;
+}
+updateWorkStatus();
+
+const draftKey='tracepilot.draft.'+workbench.dataset.owner+location.pathname;
+try {
+  const draft=JSON.parse(sessionStorage.getItem(draftKey));
+  const received=[...turns.querySelectorAll('[data-request-key]')].some(turn=>turn.dataset.requestKey===draft?.key);
+  if (received) sessionStorage.removeItem(draftKey);
+  else if (typeof draft?.text==='string') message.value=draft.text;
+} catch {}
+message.addEventListener('input',()=>{
+  try {
+    if (message.value) sessionStorage.setItem(draftKey,JSON.stringify({key:form.elements.key.value,text:message.value}));
+    else sessionStorage.removeItem(draftKey);
+  } catch {}
+});
+message.dispatchEvent(new Event('input'));

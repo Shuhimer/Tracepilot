@@ -21,7 +21,18 @@ function closePreview() {
   panel.hidden=true;
   generation++;
   loaded='';
-  document.querySelector('.artifact-links button[aria-pressed=true]')?.focus();
+  const trigger=document.querySelector('.artifact-links button[aria-pressed=true]');
+  trigger?.setAttribute('aria-pressed','false');
+  trigger?.focus();
+}
+function previewFailed(ticket) {
+  if (ticket!==generation) return;
+  loaded='';
+  const retry=document.createElement('button');
+  retry.type='button';
+  retry.textContent='다시 시도';
+  retry.onclick=()=>refreshPreviews();
+  content.replaceChildren('미리보기를 불러올 수 없습니다. ',retry);
 }
 async function refreshPreviews(preferred) {
   const items=[...document.querySelectorAll('.artifact-links button')];
@@ -35,12 +46,13 @@ async function refreshPreviews(preferred) {
   for (const b of items) b.setAttribute('aria-pressed',String(b===item && !dismissed));
   if (dismissed) return;
   panel.hidden=false;
+  picker.hidden=items.length===1 && item.dataset.kind==='report';
   picker.replaceChildren(...items.map(b=>new Option(b.textContent,artifactKey(b),false,b===item)));
   if (item.dataset.url===loaded) return;
   const ticket=++generation;
   loaded=item.dataset.url;
   if (item.dataset.kind==='image') {
-    const img=new Image();img.alt=item.textContent;img.src=loaded;
+    const img=new Image();img.alt=item.textContent;img.onerror=()=>previewFailed(ticket);img.src=loaded;
     content.replaceChildren(img);
   } else {
     content.textContent='불러오는 중…';
@@ -50,9 +62,12 @@ async function refreshPreviews(preferred) {
       const html=await r.text();
       if (ticket!==generation) return;
       content.innerHTML=html;
-      if(item.dataset.kind==='report') prepareReports(content);
+      if(item.dataset.kind==='report') {
+        prepareReports(content);
+        enableReportFeedback();
+      }
     } catch {
-      if(ticket===generation){content.textContent='미리보기를 불러올 수 없습니다.';loaded='';}
+      previewFailed(ticket);
     }
   }
 }
@@ -63,3 +78,80 @@ document.querySelector('#turns').addEventListener('click',e=>{
 picker.onchange=()=>refreshPreviews([...document.querySelectorAll('.artifact-links button')].find(b=>artifactKey(b)===picker.value));
 document.querySelector('#close-preview').onclick=closePreview;
 document.addEventListener('DOMContentLoaded',()=>refreshPreviews());
+
+const workbench=document.querySelector('#chat-workbench');
+const placement=document.querySelector('#placement');
+const panelWidth=document.querySelector('#panel-width');
+const layoutKey='tracepilot.layout.'+workbench.dataset.owner;
+try {
+  const saved=JSON.parse(localStorage.getItem(layoutKey));
+  if (['right','left','below'].includes(saved?.placement)) placement.value=saved.placement;
+  if (Number.isInteger(saved?.width) && saved.width>=35 && saved.width<=65) panelWidth.value=saved.width;
+} catch {}
+panelWidth.addEventListener('input',applyLayout);
+function applyLayout() {
+  workbench.style.setProperty('--preview-share',panelWidth.value+'fr');
+  workbench.style.setProperty('--chat-share',(100-Number(panelWidth.value))+'fr');
+  panelWidth.nextElementSibling.value=panelWidth.value+'%';
+  panelWidth.disabled=placement.value==='below';
+  workbench.dataset.placement=placement.value;
+  try {localStorage.setItem(layoutKey,JSON.stringify({placement:placement.value,width:Number(panelWidth.value)}));} catch {}
+}
+placement.addEventListener('change',applyLayout);
+applyLayout();
+
+document.querySelector('#reset-layout').addEventListener('click',()=>{
+  placement.value='right';
+  panelWidth.value='50';
+  applyLayout();
+});
+
+panel.addEventListener('keydown',event=>{
+  if (event.key!=='Escape' || event.defaultPrevented) return;
+  const settings=document.querySelector('#layout-settings');
+  if (settings.open && settings.contains(event.target)) {
+    settings.open=false;
+    settings.querySelector('summary').focus();
+  } else closePreview();
+});
+
+function addReportContext(detail) {
+  const input=document.querySelector('#compose textarea');
+  const title=content.querySelector('h2')?.textContent || picker.selectedOptions[0]?.textContent;
+  const note='['+title+' · '+detail+'] ';
+  const separator=input.value?'\n':'';
+  if (input.value.length+separator.length+note.length>input.maxLength) {
+    content.querySelector('.feedback-status').textContent='메시지 입력 한도에 도달했습니다. 내용을 줄이고 다시 시도하세요.';
+    return;
+  }
+  input.value+=separator+note;
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  mobileView('chat');
+  input.focus();
+  input.setSelectionRange(input.value.length,input.value.length);
+}
+function enableReportFeedback() {
+  const table=content.querySelector('table');
+  if (!table) return;
+  const status=document.createElement('p');
+  status.className='feedback-status';
+  status.setAttribute('role','status');
+  table.parentElement.before(status);
+  const columns=[...table.tHead.rows[0].cells].map(cell=>cell.textContent);
+  const header=document.createElement('th');
+  header.textContent='대화';
+  table.tHead.rows[0].append(header);
+  for (const row of table.tBodies[0].rows) {
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent='행 인용';
+    const detail=[...row.cells].map((cell,i)=>columns[i]+' '+cell.textContent).join(', ');
+    button.setAttribute('aria-label',row.cells[0].textContent+' 행 인용');
+    button.onclick=()=>addReportContext(detail);
+    const action=row.insertCell();
+    action.className='row-action';
+    action.append(button);
+  }
+}
+
+content.addEventListener('report-point',event=>addReportContext('차트 · '+event.detail));

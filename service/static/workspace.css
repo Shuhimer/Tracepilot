@@ -60,4 +60,7 @@ dialog{margin:auto;max-width:min(90vw,900px)}dialog::backdrop{background:#0009}d
 
 meter::-webkit-meter-optimum-value{background:var(--accent)}
 meter::-moz-meter-bar{background:var(--accent)}
-.report-chart{margin:12px 0 20px;min-width:0}.report-chart figcaption{color:var(--muted);font-size:.85rem}.report-chart .plot{width:100%;min-width:0}
+.report-chart{margin:12px 0 20px;min-width:0}.report-chart figcaption{color:var(--muted);font-size:.85rem}.report-chart .plot{width:100%;min-width:0;overflow:clip}
+
+th[aria-sort=ascending] button::after{content:" ↑"}
+th[aria-sort=descending] button::after{content:" ↓"}

@@ -1,4 +1,4 @@
-<details class="runtime-settings"><summary>모델 및 도구 설정</summary>
+<details class="runtime-settings"><summary>모델 및 도구 설정 · {{catalog.models.get(session.tool_settings.model,default_model)}}</summary>
 <form method="post" action="{{url_for('session_settings',sid=session.id)}}">
 <label>모델 <select name="model"><option value="">{{default_model}}</option>
 {% for id,label in catalog.models.items() %}<option value="{{id}}" {% if session.tool_settings.model==id %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>

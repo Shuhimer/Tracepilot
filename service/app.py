@@ -100,8 +100,8 @@ def storage():
     if not 0 < len(name) <= 100:
         abort(400)
     with db() as c:
-        c.execute("INSERT INTO personal_storage(owner_id,name) VALUES (%s,%s)", (g.owner,name))
-    return redirect("/")
+        store=c.execute("INSERT INTO personal_storage(owner_id,name) VALUES (%s,%s) RETURNING id", (g.owner,name)).fetchone()
+    return redirect(url_for("explore",sid=store["id"]))
 
 
 def valid_path(value, empty=False):
@@ -291,8 +291,11 @@ def manage_file(sid):
 def create_session():
     with db() as c:
         store=accessible_storage(c,request.form["storage"],owner_only=True)
+        reference=request.form.get("reference","")
+        if reference and not c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND path=%s",(store["id"],reference)).fetchone():
+            abort(404)
         row=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES (%s,%s) RETURNING id",(g.owner,store["id"])).fetchone()
-    return redirect(url_for("conversation",sid=row["id"]))
+    return redirect(url_for("conversation",sid=row["id"],reference=reference or None))
 
 
 def preview_items(c,run):

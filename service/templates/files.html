@@ -9,13 +9,13 @@
 {% if folder %}<a aria-label="상위 폴더" href="{{url_for('explore',sid=store.id,folder=folder.rpartition('/')[0])}}">↑ 상위</a>{% endif %}
 <nav class="crumbs" aria-label="현재 경로"><a href="{{url_for('explore',sid=store.id)}}">{{store.name}}</a>
 {% for part in folder.split('/') if folder %} › <a href="{{url_for('explore',sid=store.id,folder=folder.split('/')[:loop.index]|join('/'))}}">{{part}}</a>{% endfor %}</nav></div>
-<div class="toolbar"><button type="button" id="mkdir">새 폴더</button><button type="button" id="open" disabled>열기</button><button type="button" id="rename" disabled>이름 바꾸기</button><button type="button" id="delete" disabled>삭제</button>
+<div class="toolbar">{% if store.owner_id==g.owner %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><input type="hidden" name="reference"><button id="discuss-file" disabled>선택 파일로 대화</button></form>{% endif %}<button type="button" id="mkdir">새 폴더</button><button type="button" id="open" disabled>열기</button><button type="button" id="rename" disabled>이름 바꾸기</button><button type="button" id="delete" disabled>삭제</button>
 <button type="button" id="copy" disabled>복사</button><button type="button" id="cut" disabled>잘라내기</button><button type="button" id="paste" disabled>붙여넣기</button></div>
 <div class="browser-pane"><aside aria-label="폴더 바로가기"><strong>폴더</strong><a href="{{url_for('explore',sid=store.id)}}">{{store.name}}</a>{% for dir in root_dirs %}<a href="{{url_for('explore',sid=store.id,folder=dir.name)}}">↳ {{dir.name}}</a>{% endfor %}</aside>
 <div class="files scroll" data-store="{{store.id}}" data-folder="{{folder}}" role="region" aria-label="파일 목록">
 <table><thead><tr><th>이름</th><th>유형</th><th>크기</th></tr></thead><tbody>
 {% for dir in dirs %}{% set url=url_for('explore',sid=store.id,folder=prefix+dir) %}<tr data-open="{{url}}" data-name="{{dir}}"><td><a href="{{url}}">📁 {{dir}}</a></td><td>폴더</td><td>—</td></tr>{% endfor %}
-{% for f in files %}{% set url=url_for('download',sid=store.id,path=f.path) %}<tr data-name="{{f.name}}" data-open="{{url}}"
+{% for f in files %}{% set url=url_for('download',sid=store.id,path=f.path) %}<tr data-path="{{f.path}}" data-name="{{f.name}}" data-open="{{url}}"
 {% if f.name.lower().endswith(('.png','.jpg','.jpeg','.webp','.gif')) %}data-image="{{url_for('preview',sid=store.id,path=f.path)}}"{% endif %}><td><a href="{{url}}">📄 {{f.name}}</a></td><td>{{f.name.rsplit('.',1)[1]|upper if '.' in f.name else '파일'}}</td><td>{{f.size_bytes|filesizeformat(true)}}</td></tr>{% endfor %}
 </tbody></table><div class="file-status" aria-live="polite">{{dirs|length+files|length}}개 항목{% if not files and not dirs %} · 이 폴더가 비어 있습니다.{% endif %}</div></div></div>
 <section><form method="post" enctype="multipart/form-data" action="/storage/{{store.id}}/files">
