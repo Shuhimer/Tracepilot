@@ -94,12 +94,26 @@ message.addEventListener('input',()=>{
 });
 message.dispatchEvent(new Event('input'));
 
-const runtime=document.querySelector('.runtime-settings');
-for(const group of ['servers','agents']){
-  const inherit=runtime.querySelector('[name=inherit_'+group+']');
-  const items=runtime.querySelectorAll('[name='+group+']');
-  for(const item of items) item.onchange=()=>{inherit.checked=false;};
-  inherit.onchange=()=>{
-    if(inherit.checked) for(const item of items) item.checked=item.dataset.default==='1';
+const toolDialog=document.querySelector('#tool-dialog');
+const toggles=[...toolDialog.querySelectorAll('input[type=checkbox]')];
+let previousSelection=[];
+document.querySelector('#open-tools').onclick=()=>{
+  previousSelection=toggles.map(input=>input.checked);
+  toolDialog.showModal();
+};
+function cancelTools(){
+  toggles.forEach((input,index)=>{input.checked=previousSelection[index];});
+}
+toolDialog.addEventListener('cancel',cancelTools);
+document.querySelector('#cancel-tools').onclick=()=>{cancelTools();toolDialog.close();};
+const applyTools=document.querySelector('#apply-tools');
+if(applyTools) applyTools.onclick=()=>toolDialog.close();
+const titleDialog=document.querySelector('#title-dialog');
+if(titleDialog){
+  document.querySelector('#edit-title').onclick=()=>{
+    titleDialog.querySelector('form').reset();
+    titleDialog.showModal();
+    titleDialog.querySelector('input').select();
   };
+  document.querySelector('#cancel-title').onclick=()=>titleDialog.close();
 }

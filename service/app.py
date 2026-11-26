@@ -77,8 +77,7 @@ def health():
 
 
 def recent_sessions(c):
-    return c.execute("""SELECT a.id,s.name,a.expires_at,latest.status,
-            (SELECT left(r.prompt,72) FROM analysis_run r WHERE r.session_id=a.id ORDER BY r.created_at,r.id LIMIT 1) AS topic
+    return c.execute("""SELECT a.id,s.name,a.expires_at,latest.status,a.title AS topic
             FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id
             LEFT JOIN LATERAL (SELECT status FROM analysis_run WHERE session_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1) latest ON true
             WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC""",(g.owner,)).fetchall()
@@ -394,8 +393,9 @@ def selected_tools(c):
         available=labels[group]
         selected=set(request.form.getlist(group))
         if selected-available.keys(): abort(400)
-        if group=="packages" or not request.form.get("inherit_"+group):
-            settings[group]=sorted(selected)
+        if group!="packages" and not selected and not request.form.get("tool_selection"):
+            selected=set(available)
+        settings[group]=sorted(selected)
     return settings
 
 
@@ -420,7 +420,7 @@ def create_session():
             try: c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,key,key,prompt))
             except psycopg.errors.RaiseException: abort(409)
         else:
-            row=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES (%s,%s) RETURNING id",(g.owner,store["id"])).fetchone()
+            row=c.execute("INSERT INTO analysis_session(owner_id,storage_id,tool_settings) VALUES (%s,%s,%s) RETURNING id",(g.owner,store["id"],Jsonb(selected_tools(c)))).fetchone()
     return redirect(url_for("conversation",sid=row["id"],reference=reference or None))
 
 
@@ -514,7 +514,7 @@ def stage_preview(rid):
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.id,a.storage_id,a.tool_settings,s.name FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,s.name FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         runs = c.execute("SELECT id,request_key,prompt,answer,status,report,interaction FROM analysis_run WHERE session_id=%s ORDER BY created_at,id", (sid,)).fetchall()
@@ -533,6 +533,16 @@ def conversation(sid):
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session)
     return render_template("session.html", session=session, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
+
+
+@app.post("/sessions/<uuid:sid>/title")
+def rename_conversation(sid):
+    title=request.form.get("title","").strip()
+    if not 0<len(title)<=100: abort(400)
+    with db() as c:
+        if not c.execute("UPDATE analysis_session SET title=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
+                         (title,sid,g.owner)).fetchone(): abort(404)
+    return redirect(url_for("conversation",sid=sid))
 
 
 @app.post("/sessions/<uuid:sid>/settings")

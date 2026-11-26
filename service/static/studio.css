@@ -60,3 +60,9 @@ body{font-family:Inter,"Noto Sans KR",system-ui,sans-serif}
 .prompt-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:0 0 8px}
 #compose .prompt-options label{align-items:center;gap:5px;font-size:.82rem;color:var(--muted)}
 .prompt-options select{color:var(--ink);background:var(--soft);border:0;border-radius:7px;padding:4px 6px;max-width:min(34ch,65vw);text-overflow:ellipsis}
+#tool-dialog,#title-dialog{width:min(26rem,92vw);max-height:80vh;overflow:auto}
+#tool-dialog h2{margin:0 0 12px}#tool-dialog fieldset{margin:12px 0;border:1px solid var(--line);border-radius:8px}
+#tool-dialog label,#title-dialog label{display:block;padding:4px;overflow-wrap:anywhere}
+#title-dialog input{width:100%}#tool-dialog footer,#title-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.chat-heading h1{overflow-wrap:anywhere}.chat-heading>div{min-width:0;flex-wrap:wrap}
+.prompt-options #open-tools,#edit-title{font-size:.82rem}

@@ -22,9 +22,6 @@
 .app-layout main:has(#chat-workbench){max-width:1600px}
 .chat-heading,.chat-heading>div,#artifact-panel>header{display:flex;align-items:center;gap:16px;justify-content:space-between}
 .chat-heading{margin-bottom:18px}.chat-heading h1{font-size:1.3rem}
-.runtime-settings{position:relative}.runtime-settings summary{cursor:pointer;color:var(--accent)}
-.runtime-settings :is(form,.first-settings){position:absolute;right:0;z-index:3;min-width:250px;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
-.runtime-settings fieldset{margin:10px 0;border:1px solid var(--line)}.runtime-settings label{display:block}
 #chat-workbench:has(#artifact-panel:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
 #chat-workbench .terminal{min-width:0}.artifact-links{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.artifact-links button{overflow-wrap:anywhere}
 .artifact-links [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
@@ -82,8 +79,7 @@
   #mobile-views button{min-height:44px;flex:1}
 }
 
-.chat-heading{flex-wrap:wrap}.runtime-settings{max-width:100%;margin-left:auto}.runtime-settings summary{overflow-wrap:anywhere}.runtime-settings :is(form,.first-settings){width:min(20rem,calc(100vw - 32px));min-width:0}
+.chat-heading{flex-wrap:wrap}
 
 .empty-chat,#work-status{padding:12px 14px;border-inline-start:3px solid var(--accent);background:var(--soft);color:var(--ink)}
 
-.runtime-settings :is(form,.first-settings){max-height:min(65vh,36rem);overflow:auto}
