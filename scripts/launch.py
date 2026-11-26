@@ -64,7 +64,7 @@ def validate(config):
 
 def ingress(config):
     host = urlsplit(config["env"]["PUBLIC_ORIGIN"]).hostname
-    public = ["/", "/storage", "/sessions", "/runs", "/admin", "/publish", "/p", "/static", "/assets", "/health"]
+    public = ["/", "/storage", "/sessions", "/settings", "/runs", "/admin", "/publish", "/p", "/static", "/assets", "/health"]
     paths = [{"path": path, "pathType": "Exact" if path == "/" else "Prefix",
               "backend": {"service": {"name": "web", "port": {"number": 8080}}}} for path in public]
     return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",

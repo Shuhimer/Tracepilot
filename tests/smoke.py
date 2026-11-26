@@ -61,6 +61,17 @@ def main():
     assert client.get(f"/storage/{store}",headers=bob).status_code==404
     assert b"sales.csv" in client.get(f"/storage/{store}",headers=alice).data
     operator=headers("operator")
+    page="/settings/connections/"
+    config={"kind":"models","label":"Personal analysis","model_id":"analysis","url":"https://model.example/chat","token":"test-only"}
+    assert client.post(page+"shared",headers=alice,data=config).status_code==403
+    assert client.post(page+"personal",headers=alice,data=config).status_code==302
+    with db() as c:
+        entry=c.execute("SELECT id,config FROM runtime_connection WHERE owner_id='alice' AND label='Personal analysis'").fetchone()
+    assert entry["config"]["token"]!="test-only"
+    assert b"test-only" not in client.get(page+"personal",headers=alice).data
+    assert entry["id"].encode() not in client.get("/",headers=bob).data
+    assert client.post(page+"personal",headers=bob,data={"id":entry["id"],"action":"delete"}).status_code==404
+    assert client.post(page+"personal",headers=alice,data={"id":entry["id"],"action":"delete"}).status_code==302
     directory="/admin/storage"
     assert client.get(directory,headers=bob).status_code==403
     assert client.post("/storage",data={"name":"engineering"},headers=bob).status_code==302

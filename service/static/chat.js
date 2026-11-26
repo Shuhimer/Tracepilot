@@ -93,3 +93,26 @@ message.addEventListener('input',()=>{
   } catch {}
 });
 message.dispatchEvent(new Event('input'));
+
+const runtime=document.querySelector('.runtime-settings');
+const modelSelect=runtime.querySelector('select[name=model]');
+const modelChip=document.querySelector('#composer-model');
+modelChip.onclick=()=>{runtime.open=true;modelSelect.focus();};
+function showModel(){
+  const text=modelSelect.selectedOptions[0].textContent;
+  modelChip.textContent=text;
+  modelChip.setAttribute('aria-label','사용할 모델: '+text);
+  document.querySelector('#model-summary').textContent=text;
+}
+showModel();
+modelSelect.onchange=()=>{
+  if(modelSelect.form===form) showModel();
+};
+for(const group of ['servers','agents']){
+  const inherit=runtime.querySelector('[name=inherit_'+group+']');
+  const items=runtime.querySelectorAll('[name='+group+']');
+  for(const item of items) item.onchange=()=>{inherit.checked=false;};
+  inherit.onchange=()=>{
+    if(inherit.checked) for(const item of items) item.checked=item.dataset.default==='1';
+  };
+}

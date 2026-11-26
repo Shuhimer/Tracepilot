@@ -1,4 +1,4 @@
-from . import blobs, catalog, answer_preview
+from . import blobs, catalog, answer_preview, connections
 from .review import compare_reports
 from .charts import chart_view
 import mistune
@@ -105,12 +105,13 @@ def home():
             AND NOT EXISTS (SELECT 1 FROM analysis_run reply WHERE reply.session_id=a.id AND reply.request_key=r.id)
             ORDER BY r.created_at,r.id""",(g.owner,)).fetchall() if view in ("home","chats") else []
         pubs = c.execute("SELECT id,report->>'title' AS title FROM publication WHERE owner_id=%s OR %s=ANY(readers)", (g.owner,g.owner)).fetchall()
+        if view=="home": labels,defaults=catalog.available(c,g.owner)
     if view == "home":
         space = request.args.get("space")
         current = next((store for store in stores if str(store["id"]) == space or (not space and store["is_personal_default"])), None)
         if space and not current: abort(404)
         return render_template("session.html", session=None, current=current, runs=[], key=uuid4(),
-                               sessions=sessions, stores=stores, questions=questions,catalog=catalog.choices(),default_model=os.environ.get("MODEL_ID","기본 모델"))
+                               sessions=sessions, stores=stores, questions=questions,catalog=labels,defaults=defaults,default_model=defaults["model"])
     return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs, questions=questions,pending_sessions={q["session_id"] for q in questions})
 
 
@@ -341,14 +342,58 @@ def manage_file(sid):
     return redirect(url_for("explore",sid=sid,folder=folder))
 
 
-def selected_tools():
+@app.route("/settings/connections/<scope>",methods=["GET","POST"])
+def manage_connections(scope):
+    if scope not in ("personal","shared"): abort(404)
+    if scope=="shared" and not g.is_admin: abort(403)
+    owner=g.owner if scope=="personal" else None
+    with db() as c:
+        if request.method=="POST":
+            # Serialize simultaneous default changes, including the first default.
+            c.execute("SELECT pg_advisory_xact_lock(51983419)")
+            key=request.form.get("id")
+            old=None
+            if key:
+                old=c.execute("SELECT * FROM runtime_connection WHERE id=%s AND owner_id IS NOT DISTINCT FROM %s FOR UPDATE",(key,owner)).fetchone()
+                if not old: abort(404)
+            if request.form.get("action")=="delete":
+                if not old: abort(400)
+                if old["kind"]=="models":
+                    c.execute("UPDATE analysis_session SET tool_settings=tool_settings-'model' WHERE tool_settings->>'model'=%s",(key,))
+                else:
+                    group=old["kind"]
+                    c.execute("""UPDATE analysis_session SET tool_settings=jsonb_set(tool_settings,ARRAY[%s],(tool_settings->%s)-%s)
+                        WHERE (tool_settings->%s) ? %s""",(group,group,key,group,key))
+                c.execute("DELETE FROM runtime_connection WHERE id=%s",(key,))
+            else:
+                kind=old["kind"] if old else request.form.get("kind")
+                label=request.form.get("label","").strip()
+                if kind not in ("models","agents","servers") or not 0<len(label)<=100: abort(400)
+                config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
+                default=owner is None and bool(request.form.get("is_default"))
+                if default and kind=="models":
+                    c.execute("UPDATE runtime_connection SET is_default=false WHERE kind='models' AND is_default")
+                if old:
+                    c.execute("UPDATE runtime_connection SET label=%s,config=%s,is_default=%s WHERE id=%s",(label,Jsonb(config),default,key))
+                else:
+                    c.execute("INSERT INTO runtime_connection(owner_id,kind,label,config,is_default) VALUES (%s,%s,%s,%s,%s)",(owner,kind,label,Jsonb(config),default))
+            return redirect(url_for("manage_connections",scope=scope))
+        rows=c.execute("SELECT * FROM runtime_connection WHERE owner_id IS NOT DISTINCT FROM %s ORDER BY kind,label",(owner,)).fetchall()
+    return render_template("connections.html",scope=scope,entries=rows)
+
+
+def selected_tools(c):
+    c.execute("SELECT pg_advisory_xact_lock_shared(51983419)")
+    labels,_=catalog.available(c,g.owner)
     model=request.form.get("model","")
-    if model and model not in catalog.models: abort(400)
+    if model and model not in labels["models"]: abort(400)
     settings={"model":model}
-    for group,available in (("packages",catalog.packages),("servers",catalog.servers),("agents",catalog.agents)):
+    for group in ("packages","servers","agents"):
+        available=labels[group]
         selected=set(request.form.getlist(group))
         if selected-available.keys(): abort(400)
-        settings[group]=sorted(selected)
+        if group=="packages" or not request.form.get("inherit_"+group):
+            settings[group]=sorted(selected)
     return settings
 
 
@@ -367,7 +412,7 @@ def create_session():
             if not 0 < len(prompt) <= 16000: abort(400)
             try: key=UUID(request.form["key"])
             except ValueError: abort(400)
-            c.execute("INSERT INTO analysis_session(id,owner_id,storage_id,tool_settings) VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"],Jsonb(selected_tools())))
+            c.execute("INSERT INTO analysis_session(id,owner_id,storage_id,tool_settings) VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"],Jsonb(selected_tools(c))))
             row=c.execute("SELECT id FROM analysis_session WHERE id=%s AND owner_id=%s AND storage_id=%s AND expires_at>now()",(key,g.owner,store["id"])).fetchone()
             if not row: abort(409)
             try: c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,key,key,prompt))
@@ -472,6 +517,7 @@ def conversation(sid):
             abort(404)
         runs = c.execute("SELECT id,request_key,prompt,answer,status,report,interaction FROM analysis_run WHERE session_id=%s ORDER BY created_at,id", (sid,)).fetchall()
         if request.args.get("fragment")!="1":
+            labels,defaults=catalog.available(c,g.owner)
             sessions=recent_sessions(c)
             stores=c.execute("SELECT id,name FROM personal_storage WHERE owner_id=%s ORDER BY name",(g.owner,)).fetchall()
         answered={r["request_key"] for r in runs}
@@ -484,13 +530,13 @@ def conversation(sid):
                            for kind,group in groupby(run["events"],key=lambda e:e["kind"])]
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session)
-    return render_template("session.html", session=session, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=catalog.choices(),default_model=os.environ.get("MODEL_ID","기본 모델"))
+    return render_template("session.html", session=session, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
 
 
 @app.post("/sessions/<uuid:sid>/settings")
 def session_settings(sid):
-    settings=selected_tools()
     with db() as c:
+        settings=selected_tools(c)
         if not c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
                          (Jsonb(settings),sid,g.owner)).fetchone(): abort(404)
     return redirect(url_for("conversation",sid=sid))
@@ -694,24 +740,25 @@ def ask_agent(rid):
     message=body.get("message")
     with db() as c:
         settings=active_run(c,rid)["tool_settings"]
-        if not isinstance(target,str) or target not in settings.get("agents",[]) or target not in catalog.agents: abort(403)
+        if not isinstance(target,str) or target not in settings.get("agents",[]) : abort(403)
         if not isinstance(message,str) or not 0<len(message.strip())<=16000: abort(400)
         if not c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id",(rid,)).fetchone(): abort(429)
-    peer=catalog.agents[target]
-    headers={"Authorization":"Bearer "+os.environ[peer["key_env"]]} if peer.get("key_env") else {}
+    peer=catalog.entry(settings,catalog.agents,target)
+    key=connections.credential(peer)
+    headers={"Authorization":"Bearer "+key} if key else {}
     rpc_id=str(uuid4())
     rpc={"jsonrpc":"2.0","id":rpc_id,"method":"message/send","params":{
         "message":{"kind":"message","role":"user","messageId":str(uuid4()),"parts":[{"kind":"text","text":message}]},
         "configuration":{"blocking":True}}}
     try:
-        with requests.post(peer["url"],json=rpc,headers=headers,timeout=(5,50),allow_redirects=False,stream=True) as upstream:
+        with connections.post(peer,peer["url"],json=rpc,headers=headers,timeout=(5,50),stream=True) as upstream:
             if upstream.status_code!=200: abort(502)
             data=bytearray()
             for chunk in upstream.iter_content(16384):
                 data.extend(chunk)
                 if len(data)>512000: abort(502)
             response=json.loads(data)
-    except (requests.RequestException, ValueError): abort(502)
+    except (requests.RequestException, ValueError,OSError): abort(502)
     if not isinstance(response,dict) or response.get("id")!=rpc_id or not isinstance(response.get("result"),dict): abort(502)
     result=response["result"]
     status=result.get("status",{})
@@ -736,13 +783,17 @@ def completions(rid):
     import requests
     from flask import Response, stream_with_context
     with db() as c:
-        selected=catalog.model(active_run(c,rid)["tool_settings"])
+        settings=active_run(c,rid)["tool_settings"]
+        selected=catalog.model(settings)
         budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id", (rid,)).fetchone()
         if not budget:
             abort(429)
     body = request.get_json()
     body["model"] = selected[0]
-    upstream = requests.post(selected[1], headers={"Authorization":"Bearer "+selected[2]}, json=body, stream=True, timeout=(10,180),allow_redirects=False)
+    endpoint=settings.get("connections",{}).get(settings.get("model"),{})
+    headers={"Authorization":"Bearer "+selected[2]} if selected[2] else {}
+    try: upstream=connections.post(endpoint,selected[1],headers=headers,json=body,stream=True,timeout=(10,180))
+    except (requests.RequestException,OSError): abort(502)
     if not upstream.ok:
         upstream.close()
         abort(502)

@@ -1,6 +1,7 @@
 """Operator-configured models and worker resources. Only labels reach the browser."""
 import json
 import os
+from .connections import credential
 from urllib.parse import urlsplit
 
 models = json.loads(os.getenv("MODELS_JSON", "{}"))
@@ -27,17 +28,40 @@ def choices():
             for group,entries in (("models",models),("packages",packages),("servers",servers),("agents",agents))}
 
 
+def available(c,owner):
+    labels=choices()
+    defaults={"model":os.environ.get("MODEL_ID","기본 모델"),"servers":[],"agents":[]}
+    rows=c.execute("""SELECT id,kind,label,is_default,owner_id FROM runtime_connection
+        WHERE owner_id IS NULL OR owner_id=%s ORDER BY label,id""",(owner,)).fetchall()
+    for row in rows:
+        group=row["kind"]
+        labels[group][row["id"]]=row["label"]+(" · 개인" if row["owner_id"] else " · 공용")
+        if row["is_default"]:
+            if group=="models": defaults["model"]=row["label"]
+            else: defaults[group].append(row["id"])
+    return labels,defaults
+
+
+def entry(settings,group,key):
+    saved=settings.get("connections",{})
+    return saved[key] if key in saved else group[key]
+
+
 def model(settings):
-    key = settings.get("model")
+    key=settings.get("model")
     if key:
-        entry = models[key]
-        return entry["id"],entry["url"],os.environ[entry["key_env"]]
+        item=entry(settings,models,key)
+        return item["id"],item["url"],credential(item)
     return os.environ["MODEL_ID"],os.environ["MODEL_URL"],os.environ["MODEL_KEY"]
 
 
 def worker_settings(settings):
-    chosen = settings.get("packages",[])
+    mcp={}
+    for key in settings.get("servers",[]):
+        item=entry(settings,servers,key)
+        config=dict(item["config"])
+        if item.get("token"): config["env"]={"MCP_TOKEN":credential(item)}
+        mcp[key]=config
     return {"model":model(settings)[0],
-            "agents":{key:agents[key].get("label",key) for key in settings.get("agents",[])},
-            "packages":[packages[key]["path"] for key in chosen],
-            "servers":{key:servers[key]["config"] for key in settings.get("servers",[])}}
+            "agents":{key:entry(settings,agents,key).get("label",key) for key in settings.get("agents",[])},
+            "packages":[packages[key]["path"] for key in settings.get("packages",[])],"servers":mcp}
