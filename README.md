@@ -2,9 +2,13 @@
 
 개인 공간의 폴더를 탐색해 파일을 업로드·다운로드하고 공간 단위로 분석 대화를 시작한다. 새 요청마다 30일 보관 기간이 갱신되며 같은 세션을 열어 후속 질문을 보낼 수 있다. 결과는 사용자 ID를 지정해 고정 URL로 공유하고 버전을 복원하거나 게시를 취소할 수 있다.
 
-## 배포
+## GitHub 다운로드 후 시작
 
-PostgreSQL 전용 DB, TLS Ingress, NetworkPolicy를 적용하는 CNI, ReadWriteOncePod 지원 CSI StorageClass 및 샌드박스 RuntimeClass가 필요하다. 다음 이미지를 빌드해 클러스터에서 접근 가능한 레지스트리에 올린다.
+기존 Kubernetes 클러스터와 MinIO를 사용하는 설치는 [처음 설치 및 검증](docs/install-minio.md)을 따른다. 설정 파일 하나로 이미지 빌드·푸시, Kubernetes 배포, 파일 업로드·다운로드 검증을 실행한다.
+
+## 수동 배포
+
+PostgreSQL 전용 DB, TLS Ingress, NetworkPolicy를 적용하는 CNI, 샌드박스 RuntimeClass가 필요하다. ReadWriteOncePod 지원 CSI StorageClass는 PVC 방식에서만 필요하다. 다음 이미지를 빌드해 클러스터에서 접근 가능한 레지스트리에 올린다.
 
     docker build --target web -t REGISTRY/analysis-web:VERSION .
     docker build --target worker -t REGISTRY/analysis-worker:VERSION .
@@ -21,7 +25,7 @@ deploy/platform.yaml을 적용한다. analysis 네임스페이스의 Secret anal
 | WORKER_SECRET | 무작위 32바이트 이상 서명 비밀 |
 | INTERNAL_URL | http://web.analysis.svc.cluster.local:8080 |
 | WORKER_IMAGE | 배포한 worker 이미지 이름 |
-| STORAGE_CLASS, RUNTIME_CLASS | 클러스터에서 검증한 클래스 이름 |
+| RUNTIME_CLASS, STORAGE_CLASS | 샌드박스 런타임 이름. STORAGE_CLASS는 PVC 방식에서만 지정 |
 | MAX_JOBS | 전체 동시 실행 상한. 기본 8 |
 
 비밀번호 해시는 로컬에서 입력을 숨겨 생성할 수 있다.
@@ -54,7 +58,7 @@ deploy/service.yaml의 analysis-web:release를 배포한 web 이미지로 교체
 
 ## 재배포 및 장애 검증
 
-platform.yaml을 적용한 테스트 클러스터에서 KUBE_CONTEXT, STORAGE_CLASS, RUNTIME_CLASS를 지정한 후 저장소 루트에서 `sh scripts/check-cluster.sh`를 실행한다. 컨트롤러 권한 확인에는 서비스 계정 impersonation 권한이 필요하다. 서버 측 dry-run은 매니페스트 수용 여부를 검사한다. 실제 RWOP 마운트, 네트워크 격리 및 모델 응답은 샌드박스 Job을 실행해 확인해야 한다.
+platform.yaml을 적용한 테스트 클러스터에서 KUBE_CONTEXT, RUNTIME_CLASS 및 저장 방식에 따라 S3_BUCKET 또는 STORAGE_CLASS를 지정한 후 저장소 루트에서 `sh scripts/check-cluster.sh`를 실행한다. 컨트롤러 권한 확인에는 서비스 계정 impersonation 권한이 필요하다. 서버 측 dry-run은 매니페스트 수용 여부를 검사한다. 실제 RWOP 마운트, 네트워크 격리 및 모델 응답은 샌드박스 Job을 실행해 확인해야 한다.
 
 로컬 전용 테스트 DB에서 `python -m service.migrate`를 두 번 실행한 뒤 `PYTHONPATH=. python tests/recovery.py`로 컨트롤러의 장애 처리를 점검한다. 생성 거부는 해당 실행만 실패 처리한다. 실행 중이던 Job의 UID를 기록하며, 그 Job이 사라졌다면 이전 대화 체크포인트를 유지한다. 완료 Job의 TTL 설정 요청은 DB에 기록되어 컨트롤러 재시작 후에도 재시도된다.
 

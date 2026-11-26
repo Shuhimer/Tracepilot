@@ -1,0 +1,79 @@
+# GitHub 소스로 TracePilot 설치
+
+GitHub의 **Code → Download ZIP**으로 받은 파일을 풀거나 저장소를 clone한다. 아래 명령은 저장소 루트에서 실행한다. 기본 설치 대상은 기존 Kubernetes 클러스터, PostgreSQL 데이터베이스 하나, MinIO 버킷 하나다. PostgreSQL은 저장공간·파일 소유권 정보, 대화 기록과 작업 대기열, 게시 보고서를 관리하고 MinIO는 업로드 파일과 생성 파일을 저장한다. 웹 로그인 계정은 Kubernetes Secret으로 공급한다. 작업마다 격리된 Job이 임시 공간에 파일을 받아 처리한다. MinIO 방식에는 개인별 PVC나 Redis가 필요하지 않다.
+
+## 설치 전에 준비할 값
+
+| 항목 | 준비할 내용 |
+|---|---|
+| 설치 컴퓨터 | Python 3.9 이상(scrypt 지원), Docker와 로그인된 이미지 레지스트리, 대상 클러스터에 연결되는 kubectl. 이미지를 별도로 공급하면 Docker 단계 생략 가능 |
+| PostgreSQL | 전용 데이터베이스와 접속 URL. 웹·컨트롤러에서 접근 가능해야 하며 배포 계정의 DB 사용자는 테이블·함수·인덱스를 만들고 수정할 수 있어야 한다. 웹 시작 시 마이그레이션을 적용한다. |
+| MinIO | 미리 만든 비공개 버킷, S3 API endpoint, 리전, 서비스용 access key와 secret key. 웹에서 버킷의 spaces/* 객체에 GetObject와 PutObject 권한이 필요하다. |
+| 모델 | 웹에서 접근 가능한 OpenAI Chat Completions 호환 전체 URL, API key, 모델 ID |
+| Kubernetes | 명시적인 kubeconfig context, 노드에 설치된 샌드박스 RuntimeClass, NetworkPolicy를 집행하는 CNI. 기본 DNS 정책은 kube-system의 k8s-app=kube-dns를 사용한다. 다른 DNS 구성이면 deploy/platform.yaml의 DNS 규칙을 맞춘다. |
+| 외부 접속 | 서비스 전용 DNS 호스트와 HTTPS IngressClass, 해당 호스트 인증서가 들어 있는 analysis 네임스페이스의 TLS Secret. 필요하면 플랫폼 담당자가 analysis 네임스페이스를 먼저 만든다. 기존 와일드카드 라우팅이 내부 API를 노출하지 않는지 확인한다. |
+| 이미지 | 노드 아키텍처에 맞는 web·worker 이미지 주소와 버전 태그. 클러스터 노드가 analysis와 analysis-runs 모두에서 pull 가능하게 레지스트리 권한을 준비한다. |
+
+## 설정 파일 한 번 작성
+
+    python3 scripts/launch.py init
+
+첫 관리자 ID와 비밀번호를 입력한다. 도구가 비밀번호 해시와 워커 서명 키를 생성해 tracepilot.local.json에 기록한다. 파일은 새로 생성할 때 소유자 읽기·쓰기 권한으로 열며 기존 파일을 덮어쓰지 않는다. 운영 비밀로 보관한다. 저장소 밖에 둘 때는 모든 명령에 같은 `--config /path/to/config.json`을 추가한다.
+
+생성된 파일에서 아래 값을 채운다. 전체 구조는 [설정 예시](../deploy/minio.example.json)에 있다.
+
+| 설정 키 | 입력 예시 |
+|---|---|
+| context, ingress_class, tls_secret | prod-cluster, nginx, tracepilot-tls |
+| web_image, env.WORKER_IMAGE | registry.company.net/analysis/web:v1, registry.company.net/analysis/worker:v1 |
+| env.DATABASE_URL | postgresql://tracepilot:PASSWORD@postgres.db.svc:5432/tracepilot (비밀번호의 특수 문자는 URL 인코딩) |
+| env.S3_ENDPOINT, env.S3_BUCKET | https://minio.company.net, tracepilot |
+| env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY, env.AWS_DEFAULT_REGION | MinIO 서비스 계정 값과 버킷 리전 |
+| env.MODEL_URL, env.MODEL_ID, env.MODEL_KEY | https://model.company.net/v1/chat/completions, 제공 모델의 ID와 키 |
+| env.PUBLIC_ORIGIN, env.RUNTIME_CLASS | https://analysis.company.net, 설치된 샌드박스 RuntimeClass 이름 |
+| env.INTERNAL_URL, env.MAX_JOBS | 기본 클러스터 DNS 주소와 동시 실행 상한 8. 클러스터 도메인·용량에 맞게 수정 |
+
+env 안의 값은 문자열이다. 사용자 추가와 선택 모델·패키지·MCP 설정은 [README](../README.md)를 참고한다. 선택 패키지를 포함하는 커스텀 워커 이미지는 README의 Docker build 인자를 적용해 별도로 빌드한다.
+
+## 빌드하고 배포하기
+
+    python3 scripts/launch.py check
+    python3 scripts/launch.py build
+    python3 scripts/launch.py deploy
+
+check는 오프라인 설정 검사다. build는 두 이미지를 빌드하고 지정 레지스트리에 push한다. 준비된 이미지가 있으면 deploy로 바로 진행한다. deploy는 context에서 런타임과 IngressClass를 확인하고 네임스페이스·RBAC·쿼터·NetworkPolicy, 앱 Secret, 웹·컨트롤러·Service, TLS Ingress를 적용한다. 외부에는 UI 경로만 라우팅하며 워커가 호출하는 /internal/은 내부 Service를 사용한다. deploy 계정에는 해당 리소스의 조회·생성·갱신 권한이 필요하다. 설정 수정 후 같은 파일로 deploy를 다시 실행하면 변경된 Secret을 사용하는 Pod도 갱신된다. 업그레이드에는 새 이미지 태그를 사용하고 DB 마이그레이션 전에 백업한다.
+
+## 설치 검수
+
+    python3 scripts/launch.py status
+    python3 scripts/launch.py verify
+
+status는 두 Deployment의 rollout과 Ingress 상태를 확인한다. verify는 공개 HTTPS 주소에 실제 사용자로 접속해 검증용 저장공간을 만들고, 동봉한 sales.csv를 업로드한 뒤 다운로드해 바이트를 비교한다. 매번 새 공간을 생성하며 출력된 URL에서 분석 검수를 이어갈 수 있다.
+
+1. 해당 URL에서 sales.csv를 선택하고 **선택 파일로 대화**를 누른다.
+2. “월별 매출을 합산해 표와 선 차트가 있는 보고서를 만들어 줘”를 전송한다. 대기 → 분석 → 결과가 표시되면 모델 연결, 컨트롤러, 샌드박스 Job, 결과 반영까지 동작한 것이다.
+3. 새로고침 후 같은 대화에서 후속 질문을 보내고 보고서를 게시해 다시 연다. 운영 전 실제 모델을 사용한 이 단계에는 모델 사용료가 발생할 수 있다.
+
+## 분석 에이전트 실행 하네스
+
+| 단계 | 동작과 확인 위치 |
+|---|---|
+| 요청 접수 | 웹이 사용자와 저장공간 소유권을 확인하고 요청을 PostgreSQL에 기록한다. 컨트롤러가 동시 실행 상한 안에서 실행을 할당한다. |
+| 샌드박스 준비 | 컨트롤러가 실행 ID별 Kubernetes Job을 생성한다. 워커는 실행 전용 토큰으로 내부 웹 API에서 입력 파일과 이전 대화 체크포인트를 받는다. 모델 키와 MinIO 키는 웹에 둔다. |
+| 모델·도구 실행 | 워커가 임시 작업 디렉터리에 파일을 복원하고 Pi를 JSON 출력 모드로 실행한다. 모델 요청은 내부 웹 프록시로 전달되며 선택 모델·허용된 패키지·MCP가 요청별 설정으로 적용된다. |
+| 웹 표시 | 텍스트와 도구 이벤트는 대화에 표시된다. 작업 중 변경된 Markdown·이미지·report.json은 미리보기로 전달된다. 선택 질문과 이미지는 WORKSPACE_RESPONSE JSON 규약을 사용한다. |
+| 완료와 재개 | 워커가 파일 변경과 결과를 스테이징하고 컨트롤러가 Job 성공을 확인한 뒤 대화 체크포인트를 반영한다. 다음 요청은 새 Job에서 이어진다. 실패·만료·정리 동작은 [통합·복구 테스트](../README.md#통합-테스트)를 참고한다. |
+
+구현 진입점은 [웹 API](../service/app.py), [Job 컨트롤러](../service/controller.py), [Pi 워커와 산출물 규약](../service/worker.py)이다.
+
+## 문제가 발생하면
+
+| 증상 | 확인할 곳 |
+|---|---|
+| web rollout 실패 | kubectl -n analysis logs deployment/web -c migrate 로 DB 접속·DDL 권한 확인 |
+| ImagePullBackOff | Pod 이벤트에서 이미지 태그, 레지스트리 권한, 노드 아키텍처 확인 |
+| HTTPS 접속·POST 실패 | DNS·인증서·Ingress host, 브라우저 origin과 PUBLIC_ORIGIN 일치 여부 확인 |
+| 파일 업로드 실패 | web 로그, MinIO API endpoint와 버킷 리전·쓰기 권한 확인. Ingress 본문 크기 제한도 서비스의 8 MiB 요청 한도에 맞춘다. |
+| 요청이 대기 중이거나 분석 실패 | controller 로그와 analysis-runs의 Job·Pod 이벤트에서 런타임, 용량, 이미지 및 DNS 확인. 모델 응답 오류는 웹에서 모델 URL 및 키 확인 |
+
+진단용 kubectl 명령에도 설정 파일의 context를 `--context`로 지정한다. PostgreSQL과 버킷을 함께 백업해야 파일 목록과 실제 파일을 함께 복원할 수 있다.

@@ -1,0 +1,181 @@
+"""Prepare and deploy TracePilot from a GitHub checkout or source archive."""
+import argparse
+import base64
+import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.error import HTTPError
+from uuid import UUID, uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+DEPLOY = ROOT / "deploy"
+TEMPLATE = DEPLOY / "minio.example.json"
+
+
+def initial_config(path):
+    user = input("첫 관리자 ID: ").strip()
+    password = getpass.getpass("관리자 비밀번호: ")
+    if not user or not password or password != getpass.getpass("비밀번호 확인: "):
+        raise ValueError("관리자 ID 및 비밀번호 확인이 필요합니다.")
+    salt = secrets.token_hex(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt.encode(), n=32768, r=8, p=1, maxmem=64 << 20)
+    config = json.loads(TEMPLATE.read_text())
+    config["env"].update(USERS_JSON=json.dumps({user: f"scrypt:32768:8:1${salt}${digest.hex()}"}),
+                         ADMIN_USERS_JSON=json.dumps([user]), WORKER_SECRET=secrets.token_hex(32))
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+        json.dump(config, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    print(f"{path} 생성 완료. 빈 설정값을 입력하세요.")
+
+
+def validate(config):
+    required = json.loads(TEMPLATE.read_text())
+    env = config["env"]
+    for key in required:
+        if key != "env" and not str(config.get(key, "")).strip():
+            raise ValueError(f"{key} 값을 입력하세요.")
+    for key in required["env"]:
+        if not isinstance(env.get(key), str) or not env[key].strip():
+            raise ValueError(f"env.{key} 값을 입력하세요.")
+    origin = urlsplit(env["PUBLIC_ORIGIN"])
+    if origin.scheme != "https" or not origin.hostname or origin.username or origin.password or origin.path or origin.query or origin.fragment:
+        raise ValueError("PUBLIC_ORIGIN에는 경로 없는 HTTPS origin을 입력하세요.")
+    for key, schemes in (("DATABASE_URL", ("postgres", "postgresql")), ("MODEL_URL", ("http", "https")),
+                         ("S3_ENDPOINT", ("http", "https")), ("INTERNAL_URL", ("http", "https"))):
+        url = urlsplit(env[key])
+        if url.scheme not in schemes or not url.hostname:
+            raise ValueError(f"{key}의 URL을 확인하세요.")
+    users = json.loads(env["USERS_JSON"])
+    admins = json.loads(env["ADMIN_USERS_JSON"])
+    if not isinstance(users, dict) or not users or not isinstance(admins, list) or not set(admins)<=users.keys():
+        raise ValueError("사용자 및 관리자 목록을 확인하세요.")
+    if int(env["MAX_JOBS"]) < 1 or len(env["WORKER_SECRET"].encode()) < 32:
+        raise ValueError("MAX_JOBS는 양수, WORKER_SECRET은 32바이트 이상이어야 합니다.")
+    if not all(isinstance(v, str) for v in env.values()):
+        raise ValueError("env 값은 모두 문자열이어야 합니다.")
+
+
+def ingress(config):
+    host = urlsplit(config["env"]["PUBLIC_ORIGIN"]).hostname
+    public = ["/", "/storage", "/sessions", "/runs", "/admin", "/publish", "/p", "/static", "/assets", "/health"]
+    paths = [{"path": path, "pathType": "Exact" if path == "/" else "Prefix",
+              "backend": {"service": {"name": "web", "port": {"number": 8080}}}} for path in public]
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",
+            "metadata": {"name": "tracepilot", "namespace": "analysis"},
+            "spec": {"ingressClassName": config["ingress_class"],
+                     "tls": [{"hosts": [host], "secretName": config["tls_secret"]}],
+                     "rules": [{"host": host, "http": {"paths": paths}}]}}
+
+
+def verify(config):
+    """Exercise the public HTTPS endpoint, database and object store as a user."""
+    origin = config["env"]["PUBLIC_ORIGIN"]
+    user = input("검증용 사용자 ID: ").strip()
+    password = getpass.getpass("비밀번호: ")
+    auth = base64.b64encode(f"{user}:{password}".encode()).decode()
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    opener = build_opener(NoRedirect())
+    def request(path, body=None, content_type=None):
+        headers = {"Authorization": "Basic " + auth, "Origin": origin}
+        if content_type:
+            headers["Content-Type"] = content_type
+        req = Request(origin + path, data=body, headers=headers)
+        try:
+            return opener.open(req, timeout=30)
+        except HTTPError as error:
+            if error.code == 302 and body is not None:
+                return error
+            raise
+
+    with request("/health") as response:
+        if response.read() != b"ok":
+            raise ValueError("공개 health 응답을 확인하세요.")
+    name = "설치 검증 " + uuid4().hex[:8]
+    with request("/storage", urlencode({"name": name}).encode(), "application/x-www-form-urlencoded") as response:
+        location = response.headers.get("Location", "")
+        if response.status != 302 or not location.startswith("/storage/"):
+            raise ValueError("저장공간 생성 응답을 확인하세요.")
+        store = "/storage/" + str(UUID(location.removeprefix("/storage/")))
+    sample = (ROOT / "examples/sales/sales.csv").read_bytes()
+    boundary = uuid4().hex
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="sales.csv"\r\n'
+            f'Content-Type: text/csv\r\n\r\n').encode() + sample + f"\r\n--{boundary}--\r\n".encode()
+    with request(store + "/files", body, "multipart/form-data; boundary=" + boundary) as response:
+        if response.status != 302:
+            raise ValueError("업로드 응답을 확인하세요.")
+    with request(store + "/download?path=sales.csv") as response:
+        if response.read() != sample:
+            raise ValueError("다운로드 데이터가 원본과 다릅니다.")
+    print("로그인·저장공간 생성·파일 왕복 검증 완료.", origin + store)
+
+
+def launch(action, config):
+    env = config["env"]
+    if action == "check":
+        print("설정 형식 확인 완료")
+        return
+    if action == "verify":
+        verify(config)
+        return
+    if action == "build":
+        for target, image in (("web", config["web_image"]), ("worker", env["WORKER_IMAGE"])):
+            subprocess.run(["docker", "build", "--target", target, "-t", image, str(ROOT)], check=True)
+            subprocess.run(["docker", "push", image], check=True)
+        return
+    kubectl = ["kubectl", "--context", config["context"]]
+    def k(*args, **kwargs):
+        return subprocess.run([*kubectl, *args], check=True, **kwargs)
+    if action == "deploy":
+        k("get", "runtimeclass", env["RUNTIME_CLASS"], "-o", "name")
+        k("get", "ingressclass", config["ingress_class"], "-o", "name")
+        k("apply", "-f", str(DEPLOY / "platform.yaml"))
+        k("-n", "analysis", "get", "secret", config["tls_secret"], "-o", "name")
+        data = {key: base64.b64encode(value.encode()).decode() for key, value in env.items()}
+        secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "analysis-config", "namespace": "analysis"},
+                  "type": "Opaque", "data": data}
+        # A validation error may contain Secret data. Keep kubectl diagnostics private here.
+        result = subprocess.run([*kubectl, "apply", "--server-side", "--field-manager=tracepilot", "-f", "-"],
+                                input=json.dumps(secret), text=True, capture_output=True)
+        if result.returncode:
+            raise ValueError("analysis-config Secret 적용 실패. 배포 계정 권한과 필드 소유권을 확인하세요.")
+        manifests = (DEPLOY / "service.yaml").read_text()
+        manifests = manifests.replace("image: analysis-web:release", "image: " + json.dumps(config["web_image"]))
+        revision = hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()
+        manifests = manifests.replace("    metadata: {labels:", '    metadata: {annotations: {tracepilot-config: "' + revision + '"}, labels:')
+        k("apply", "-f", "-", input=manifests, text=True)
+        k("apply", "-f", "-", input=json.dumps(ingress(config)), text=True)
+    for name in ("web", "controller"):
+        k("-n", "analysis", "rollout", "status", "deployment/" + name, "--timeout=300s")
+    k("-n", "analysis", "get", "ingress", "tracepilot")
+    print("배포 상태 확인 완료. 접속 주소", env["PUBLIC_ORIGIN"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["init", "check", "build", "deploy", "status", "verify"])
+    parser.add_argument("--config", type=Path, default=Path("tracepilot.local.json"))
+    args = parser.parse_args()
+    if args.action == "init":
+        initial_config(args.config)
+    else:
+        config = json.loads(args.config.read_text())
+        validate(config)
+        launch(args.action, config)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

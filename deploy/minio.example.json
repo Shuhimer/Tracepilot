@@ -1,0 +1,25 @@
+{
+  "context": "",
+  "web_image": "",
+  "ingress_class": "",
+  "tls_secret": "",
+  "env": {
+    "DATABASE_URL": "",
+    "PUBLIC_ORIGIN": "",
+    "MODEL_URL": "",
+    "MODEL_KEY": "",
+    "MODEL_ID": "",
+    "S3_ENDPOINT": "",
+    "S3_BUCKET": "",
+    "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_ACCESS_KEY_ID": "",
+    "AWS_SECRET_ACCESS_KEY": "",
+    "RUNTIME_CLASS": "",
+    "WORKER_IMAGE": "",
+    "INTERNAL_URL": "http://web.analysis.svc.cluster.local:8080",
+    "MAX_JOBS": "8",
+    "WORKER_SECRET": "",
+    "USERS_JSON": "",
+    "ADMIN_USERS_JSON": "[]"
+  }
+}
