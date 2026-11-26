@@ -1,6 +1,9 @@
 {% extends 'base.html' %}{% block body %}
 <div class="explorer-head"><h1>{{store.name}}</h1>
-<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>이 공간에서 새 대화</button></form></div>
+{% if store.owner_id==g.owner %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>이 공간에서 새 대화</button></form>{% endif %}</div>
+{% if g.is_admin %}<nav class="toolbar"><a href="{{url_for('admin_storage')}}">전체 저장공간 관리</a><span>소유자 {{store.owner_id}}</span>
+<details><summary>저장공간 이름 변경</summary><form method="post" action="{{url_for('rename_storage',sid=store.id)}}">
+<label>저장공간 이름 <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>저장</button></form></details></nav>{% endif %}
 <div class="toolbar" aria-label="폴더 탐색">
 <button type="button" id="back" title="뒤로">←</button><button type="button" id="forward" title="앞으로">→</button>
 {% if folder %}<a aria-label="상위 폴더" href="{{url_for('explore',sid=store.id,folder=folder.rpartition('/')[0])}}">↑ 상위</a>{% endif %}

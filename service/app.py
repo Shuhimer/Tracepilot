@@ -15,6 +15,10 @@ from werkzeug.security import check_password_hash
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 users = json.loads(os.environ["USERS_JSON"])
+admin_ids = json.loads(os.getenv("ADMIN_USERS_JSON", "[]"))
+if not isinstance(admin_ids, list) or not all(isinstance(uid, str) and uid in users for uid in admin_ids):
+    raise ValueError("ADMIN_USERS_JSON must be an array of configured user IDs")
+administrators = frozenset(admin_ids)
 
 
 def db():
@@ -36,6 +40,7 @@ def authenticate():
     if not auth or auth.type.lower() != "basic" or auth.username not in users or not check_password_hash(users[auth.username], auth.password or ""):
         return "로그인이 필요합니다", 401, {"WWW-Authenticate": 'Basic realm="Workspace", charset="UTF-8"'}
     g.owner = auth.username
+    g.is_admin = auth.username in administrators
     if request.method == "POST" and request.headers.get("Origin") != os.environ["PUBLIC_ORIGIN"]:
         abort(403)
 
@@ -80,11 +85,39 @@ def valid_path(value, empty=False):
     return value
 
 
-def owned(c,sid,lock=False):
-    sql="SELECT * FROM personal_storage WHERE id=%s AND owner_id=%s"
-    row=c.execute(sql+(" FOR UPDATE" if lock else ""), (sid,g.owner)).fetchone()
+def accessible_storage(c,sid,lock=False,owner_only=False):
+    sql = "SELECT * FROM personal_storage WHERE id=%s"
+    params = [sid]
+    if owner_only or not g.is_admin:
+        sql += " AND owner_id=%s"
+        params.append(g.owner)
+    row = c.execute(sql + (" FOR UPDATE" if lock else ""), params).fetchone()
     if not row: abort(404)
     return row
+
+
+@app.get("/admin/storage")
+def admin_storage():
+    if not g.is_admin: abort(403)
+    query=request.args.get("q","").strip()
+    with db() as c:
+        stores=c.execute("""SELECT s.id,s.name,s.owner_id,count(f.path) AS files,
+            coalesce(sum(f.size_bytes),0) AS bytes FROM personal_storage s
+            LEFT JOIN workspace_file f ON f.storage_id=s.id
+            WHERE strpos(lower(s.name),lower(%s))>0 OR strpos(lower(s.owner_id),lower(%s))>0
+            GROUP BY s.id ORDER BY s.owner_id,s.name,s.id""",(query,query)).fetchall()
+    return render_template("admin_storage.html",stores=stores,query=query)
+
+
+@app.post("/admin/storage/<uuid:sid>/rename")
+def rename_storage(sid):
+    if not g.is_admin: abort(403)
+    name=request.form["name"].strip()
+    if not 0 < len(name) <= 100: abort(400)
+    with db() as c:
+        accessible_storage(c,sid,lock=True)
+        c.execute("UPDATE personal_storage SET name=%s WHERE id=%s",(name,sid))
+    return redirect(url_for("explore",sid=sid))
 
 
 @app.get("/storage/<uuid:sid>")
@@ -92,7 +125,7 @@ def explore(sid):
     folder=valid_path(request.args.get("folder",""),empty=True)
     prefix=folder+"/" if folder else ""
     with db() as c:
-        store=owned(c,sid)
+        store=accessible_storage(c,sid)
         rows=c.execute("SELECT path,size_bytes FROM workspace_file WHERE storage_id=%s AND starts_with(path,%s) ORDER BY path",(sid,prefix)).fetchall()
         folders=c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s AND starts_with(path,%s) AND path<>%s",(sid,prefix,folder)).fetchall()
         root_dirs=c.execute("""SELECT DISTINCT split_part(path,'/',1) AS name FROM (
@@ -119,7 +152,7 @@ def download(sid):
     from io import BytesIO
     path=valid_path(request.args["path"])
     with db() as c:
-        owned(c,sid)
+        accessible_storage(c,sid)
         return send_file(BytesIO(file_bytes(c,sid,path)),as_attachment=True,download_name=PurePosixPath(path).name,mimetype="application/octet-stream")
 
 
@@ -140,12 +173,12 @@ def image_response(data):
 @app.get("/storage/<uuid:sid>/image")
 def preview(sid):
     with db() as c:
-        owned(c,sid)
+        accessible_storage(c,sid)
         return image_response(file_bytes(c,sid,valid_path(request.args["path"])))
 
 
 def writable(c,sid):
-    owned(c,sid,lock=True)
+    accessible_storage(c,sid,lock=True)
     if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
         abort(409,description="분석이 끝나면 다시 시도하세요.")
 
@@ -230,7 +263,7 @@ def manage_file(sid):
 @app.post("/sessions")
 def create_session():
     with db() as c:
-        store=owned(c,request.form["storage"])
+        store=accessible_storage(c,request.form["storage"],owner_only=True)
         row=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES (%s,%s) RETURNING id",(g.owner,store["id"])).fetchone()
     return redirect(url_for("conversation",sid=row["id"]))
 

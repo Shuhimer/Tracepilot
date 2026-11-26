@@ -15,6 +15,7 @@ deploy/platform.yaml을 적용한다. analysis 네임스페이스의 Secret anal
 |---|---|
 | DATABASE_URL | PostgreSQL 접속 URL |
 | USERS_JSON | 사용자 ID에서 Werkzeug scrypt 비밀번호 해시로의 JSON 매핑 |
+| ADMIN_USERS_JSON | 전체 저장공간 관리자 ID의 JSON 배열. 예: `["operator"]`. USERS_JSON에 등록된 ID만 지정하며 기본값은 빈 배열이다. Secret 변경 후 web과 controller를 재시작한다. |
 | PUBLIC_ORIGIN | 서비스 HTTPS origin. 끝에 슬래시 제외 |
 | MODEL_URL, MODEL_KEY, MODEL_ID | 서버 관리 OpenAI Chat Completions 호환 엔드포인트의 전체 URL, API 키, 모델 이름 |
 | WORKER_SECRET | 무작위 32바이트 이상 서명 비밀 |

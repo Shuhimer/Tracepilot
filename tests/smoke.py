@@ -11,8 +11,8 @@ from flask import Flask, Response, request
 from werkzeug.security import generate_password_hash
 from werkzeug.serving import make_server
 
-os.environ.update(USERS_JSON=json.dumps({u:generate_password_hash("pw") for u in ["alice","bob"]}),
-                  WORKER_SECRET=uuid.uuid4().hex, PUBLIC_ORIGIN="https://test", MODEL_ID="test-model",MODEL_KEY="test")
+os.environ.update(USERS_JSON=json.dumps({u:generate_password_hash("pw") for u in ["alice","bob","operator"]}),
+                  ADMIN_USERS_JSON='["operator"]', WORKER_SECRET=uuid.uuid4().hex, PUBLIC_ORIGIN="https://test", MODEL_ID="test-model",MODEL_KEY="test")
 from service.app import app, db, token
 from service import controller
 
@@ -60,6 +60,22 @@ def main():
     assert client.post(f"/storage/{store}/files",data={"file":(BytesIO(b"month,sales\nJan,10\n"),"sales.csv")},headers=alice).status_code==302
     assert client.get(f"/storage/{store}",headers=bob).status_code==404
     assert b"sales.csv" in client.get(f"/storage/{store}",headers=alice).data
+    operator=headers("operator")
+    directory="/admin/storage"
+    assert client.get(directory,headers=bob).status_code==403
+    assert client.post("/storage",data={"name":"engineering"},headers=bob).status_code==302
+    listing=client.get(directory,headers=operator).data
+    assert b"sales" in listing and b"engineering" in listing
+    assert b"engineering" not in client.get(directory+"?q=alice",headers=operator).data
+    assert client.post(f"{directory}/{store}/rename",data={"name":"renamed"},headers=bob).status_code==403
+    assert client.post(f"{directory}/{store}/rename",data={"name":"renamed"},headers=operator).status_code==302
+    assert b"renamed" in client.get("/",headers=alice).data
+    assert b"sales.csv" in client.get(f"/storage/{store}",headers=operator).data
+    assert client.post(f"/storage/{store}/files",headers=operator,data={"file":(BytesIO(b"demo"),"new.txt")}).status_code==302
+    assert client.get(f"/storage/{store}/download?path=new.txt",headers=operator).data==b"demo"
+    assert client.post(f"/storage/{store}/manage",headers=bob,data={"action":"delete","source":"new.txt"}).status_code==404
+    assert client.post(f"/storage/{store}/manage",headers=operator,data={"action":"delete","source":"new.txt"}).status_code==302
+    assert client.post("/sessions",data={"storage":str(store)},headers=operator).status_code==404
     # A one-pixel GIF also checks that history retains the version preceding a rename.
     gif=base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
     assert client.post(f"/storage/{store}/files",data={"file":(BytesIO(gif),"icon.gif")},headers=alice).status_code==302
