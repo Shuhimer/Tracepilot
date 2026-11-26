@@ -81,8 +81,10 @@ def main():
             data=call("/file?"+urllib.parse.urlencode({"path":name}))
             path.write_bytes(data)
             original[name]=hashlib.sha256(data).digest()
+        input_versions=original.copy()
         if task.get("legacy_path") is not None and "input.csv" not in original:
             (root/"input.csv").write_text(task["legacy_path"])
+            input_versions["input.csv"]=hashlib.sha256((root/"input.csv").read_bytes()).digest()
         report_path=root/"report.json"
         home = Path(tmp)
         agent = home/".pi/agent"
@@ -109,6 +111,8 @@ def main():
         instruction = ("현재 디렉터리는 사용자의 개인 저장공간이다. 파일을 확인한 뒤 요청에 맞게 분석한다. 결과 표가 있으면 report.json에 "
                        '{"title":"제목","columns":["열 이름"],"rows":[["값"]]} 형식으로 작성한다. '
                        "최대 50열, 5000행. 한국어로 분석 결과를 답한다.")
+        instruction += (' 보고서 JSON에 실제 분석에 사용한 입력 파일 상대경로 배열 sources와 '
+                        '집계 방식·필터를 설명하는 문자열 method를 포함한다.')
         instruction += (' 웹에 사진이나 차트를 표시하거나 사용자에게 선택을 요청할 때는 환경변수 WORKSPACE_RESPONSE가 '
                         '가리키는 파일에 JSON을 쓴다. 예: {"images":["매출.png"],"question":"집계 단위는?",'
                         '"options":["월별","분기별"]}. 이미지는 현재 공간의 PNG/JPEG/GIF/WebP 상대경로이며 최대 8개다. '
@@ -158,6 +162,7 @@ def main():
         sync_previews(root,original,previews)
         current=set()
         generated_images=[]
+        changed_files=[]
         for path in root.rglob("*"):
             if path.is_symlink() or not path.is_file(): continue
             name=path.relative_to(root).as_posix()
@@ -165,14 +170,23 @@ def main():
             if path.stat().st_size>8*1024*1024: raise ValueError("workspace file too large")
             data=path.read_bytes()
             if original.get(name)!=hashlib.sha256(data).digest():
+                changed_files.append({"path":name,"action":"수정" if name in original else "생성"})
                 transfer(name,"PUT",data)
                 if path.suffix.lower() in (".png",".jpg",".jpeg",".gif",".webp"):
                     generated_images.append(name)
         for name in original.keys()-current:
+            changed_files.append({"path":name,"action":"삭제"})
             transfer(name,"DELETE")
         if history.stat().st_size > 5_000_000 or (report_path.exists() and report_path.stat().st_size > 500_000):
             raise ValueError("result too large")
         report = json.loads(report_path.read_text()) if report_path.is_file() and not report_path.is_symlink() and original.get("report.json")!=hashlib.sha256(report_path.read_bytes()).digest() else None
+        if isinstance(report,dict):
+            names=report.pop("sources",[])
+            sources=[{"path":n,"sha256":input_versions[n].hex()} for n in sorted(input_versions)
+                     if isinstance(names,list) and n in names]
+            method=report.pop("method","")
+            report["basis"]={"sources":sources,"model":model_id,"files":sorted(changed_files,key=lambda f:f["path"]),
+                             "method":method[:4000] if isinstance(method,str) else ""}
         interaction = {}
         if response_path.is_file() and not response_path.is_symlink() and response_path.stat().st_size <= 16384:
             try:

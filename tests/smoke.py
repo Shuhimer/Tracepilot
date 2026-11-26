@@ -26,7 +26,7 @@ def model():
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
     if observed[-1][-1]["role"]=="user" and "FIRST_REQUEST" in json.dumps(observed[-1][-1]):
-        command = """python -c 'import csv,json,os; json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),open(os.environ["WORKSPACE_RESPONSE"],"w")); open("summary.md","w").write("# Summary"); rows=list(csv.reader(open("sales.csv"))); json.dump(dict(title="Sales",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
+        command = """python -c 'import csv,json,os; json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),open(os.environ["WORKSPACE_RESPONSE"],"w")); open("summary.md","w").write("# Summary"); rows=list(csv.reader(open("sales.csv"))); json.dump(dict(title="Sales",sources=["sales.csv"],method="월별 합계",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
         call = {"index":0,"id":"call_data","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     return Response(event({"role":"assistant","content":"fixture answer"})+event({},"stop")+"data: [DONE]\n\n",mimetype="text/event-stream")
@@ -97,6 +97,10 @@ def main():
             if prompt=="FIRST_REQUEST":
                 assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":prompt},headers=alice).status_code==302
             else:
+                anchor=("question-"+str(report_id)).encode()
+                assert anchor in client.get("/",headers=alice).data
+                assert anchor not in client.get("/",headers=bob).data
+                assert anchor in client.get(path,headers=alice).data
                 image=f"/runs/{report_id}/images/0"
                 assert manage("rename",source="icon.gif",name="renamed.gif").status_code==302
                 assert client.get(image,headers=alice).data==gif
@@ -107,6 +111,7 @@ def main():
                 assert client.post(reply,data={"choice":"Other"},headers=alice).status_code==400
                 for _ in range(2):
                     assert client.post(reply,data=data,headers=alice).status_code==302
+                assert anchor not in client.get("/",headers=alice).data
             with db() as c:
                 rid=c.execute("SELECT id FROM claim_analysis()").fetchone()["id"]
             if prompt=="FIRST_REQUEST": report_id=rid
@@ -127,8 +132,15 @@ def main():
         assert "FOLLOWUP_REQUEST" in json.dumps(observed[-1][-1])
         with db() as c:
             assert c.execute("SELECT count(*) n FROM analysis_run WHERE session_id=%s",(path.split("/")[-1],)).fetchone()["n"]==2
+    review=f"/runs/{report_id}/preview?path=report.json"
+    import hashlib
+    digest=hashlib.sha256(b"month,sales\nJan,10\n").hexdigest().encode()
+    first=client.get(review,headers=alice).data
+    assert digest in first and "첫 게시".encode() in first
+    assert client.get(review,headers=bob).status_code==404
     pub=client.post("/publish/"+str(report_id),headers=alice).location
     assert b"Sales" in client.get(pub,headers=alice).data
+    assert "현재 게시본과 동일".encode() in client.get(review,headers=alice).data
     assert client.get(pub,headers=bob).status_code==404
     shared=client.post("/publish/"+str(report_id),data={"readers":"bob"},headers=alice).location
     assert shared==pub and client.get(pub,headers=bob).status_code==200
@@ -137,7 +149,7 @@ def main():
         c.execute("UPDATE analysis_session SET expires_at=now() WHERE id=%s",(path.split("/")[-1],))
     controller.tick(None,CompletedJobs())
     assert client.get(path,headers=alice).status_code==404
-    assert client.get(pub,headers=alice).status_code==200
+    assert digest in client.get(pub,headers=alice).data
     print("Two-turn worker, owner isolation, publication and expiry passed.")
 
 

@@ -1,0 +1,10 @@
+{% include 'table.html' %}
+<details open><summary>게시 전 변경 사항</summary>
+{% if comparison is none %}<p>이 대화의 첫 게시입니다.</p>
+{% elif comparison.total %}<p>현재 게시본과 {{comparison.total}}개 차이 · {{'첫 열 값으로 행 비교' if comparison.keyed else '행 순서로 비교'}}</p>
+<dl>{% for label,before,after,delta in comparison.changes %}<dt>{{label}}</dt><dd>{{before if before is not none else '—'}} → {{after if after is not none else '—'}}{% if delta %} ({{delta}}){% endif %}</dd>{% endfor %}</dl>
+{% if comparison.total>100 %}<small>처음 100개 차이를 표시합니다.</small>{% endif %}
+{% else %}<p>현재 게시본과 동일합니다.</p>{% endif %}</details>
+{% include 'basis.html' %}
+<p><small>지정한 사용자에게 표와 산출 근거가 함께 공유됩니다.</small></p>
+<form method="post" action="{{url_for('publish',rid=rid)}}"><label>공유할 사용자 ID <input name="readers" value="{{readers|join(' ')}}"></label> <button>결과 게시</button></form>

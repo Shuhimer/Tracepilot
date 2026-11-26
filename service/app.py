@@ -1,4 +1,5 @@
 from . import blobs, catalog
+from .review import compare_reports
 import mistune
 import hashlib
 import hmac
@@ -65,9 +66,18 @@ def home():
     if view not in ("home","files","chats","reports"): abort(404)
     with db() as c:
         stores = c.execute("SELECT * FROM personal_storage WHERE owner_id=%s ORDER BY name", (g.owner,)).fetchall()
-        sessions = c.execute("SELECT a.id,s.name,a.expires_at,(SELECT left(r.prompt,72) FROM analysis_run r WHERE r.session_id=a.id ORDER BY r.created_at,r.id LIMIT 1) AS topic FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC", (g.owner,)).fetchall()
+        sessions = c.execute("""SELECT a.id,s.name,a.expires_at,latest.status,
+            (SELECT left(r.prompt,72) FROM analysis_run r WHERE r.session_id=a.id ORDER BY r.created_at,r.id LIMIT 1) AS topic
+            FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id
+            LEFT JOIN LATERAL (SELECT status FROM analysis_run WHERE session_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1) latest ON true
+            WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC""",(g.owner,)).fetchall()
+        questions = c.execute("""SELECT r.id,r.session_id,s.name,r.interaction->>'question' AS question
+            FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id JOIN personal_storage s ON s.id=a.storage_id
+            WHERE a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded' AND r.interaction->>'question' IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM analysis_run reply WHERE reply.session_id=a.id AND reply.request_key=r.id)
+            ORDER BY r.created_at,r.id""",(g.owner,)).fetchall() if view in ("home","chats") else []
         pubs = c.execute("SELECT id,report->>'title' AS title FROM publication WHERE owner_id=%s OR %s=ANY(readers)", (g.owner,g.owner)).fetchall()
-    return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs)
+    return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs, questions=questions,pending_sessions={q["session_id"] for q in questions})
 
 
 @app.post("/storage")
@@ -289,11 +299,13 @@ def preview_items(c,run):
 def preview_content(rid):
     path=valid_path(request.args["path"])
     with db() as c:
-        run=c.execute("""SELECT r.status,r.report FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
+        run=c.execute("""SELECT r.session_id,r.status,r.report FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
             WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status IN ('running','succeeded')""",(rid,g.owner)).fetchone()
         if not run: abort(404)
         if path=="report.json" and run["status"]=="succeeded" and run["report"]:
-            return render_template("table.html",report=run["report"])
+            pub=c.execute("SELECT report,readers FROM publication WHERE source_session=%s AND owner_id=%s",(run["session_id"],g.owner)).fetchone()
+            return render_template("review.html",rid=rid,report=run["report"],readers=pub["readers"] if pub else [],
+                                   comparison=compare_reports(pub["report"] if pub else None,run["report"]))
         row=c.execute("SELECT kind,body FROM run_preview WHERE run_id=%s AND path=%s",(rid,path)).fetchone()
         if not row: abort(404)
         data=bytes(row["body"])
