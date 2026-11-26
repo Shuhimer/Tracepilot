@@ -19,3 +19,24 @@
 .question{margin:14px 0}.question fieldset{border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .question label{display:block;margin:6px 0}.question legend{font-weight:bold}
 .terminal:has(.question) #compose{position:static}
+.app-layout main:has(#chat-workbench){max-width:1600px}
+.chat-heading,.chat-heading>div,#artifact-panel>header{display:flex;align-items:center;gap:16px;justify-content:space-between}
+.chat-heading{margin-bottom:18px}.chat-heading h1{font-size:1.3rem}
+.runtime-settings{position:relative}.runtime-settings summary{cursor:pointer;color:var(--accent)}
+.runtime-settings form{position:absolute;right:0;z-index:3;min-width:250px;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.runtime-settings fieldset{margin:10px 0;border:1px solid var(--line)}.runtime-settings label{display:block}
+#chat-workbench:has(#artifact-panel:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+#chat-workbench .terminal{min-width:0}.artifact-links{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.artifact-links button{overflow-wrap:anywhere}
+.artifact-links [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+#artifact-panel{position:sticky;top:12px;align-self:start;min-width:0;max-height:calc(100vh - 24px);overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:16px}
+#artifact-panel h2{font-size:1.1rem;margin:0}#artifact-picker{width:100%;margin:16px 0}#artifact-content{overflow-wrap:anywhere}#artifact-content img{max-width:100%;height:auto}
+.markdown-doc{padding:0;margin:0;border:0}.markdown-doc pre{background:var(--bg);padding:10px;font-family:monospace}.markdown-doc table{display:block;overflow:auto}
+@media(max-width:850px){#chat-workbench:has(#artifact-panel:not([hidden])){display:flex;flex-direction:column}#artifact-panel{position:static;width:100%;max-height:70vh}.chat-heading{align-items:center}.chat-heading>div{align-items:flex-start;flex-direction:column;gap:0}.chat-heading h1{margin:0}}
+
+#mobile-views{display:none}
+@media(max-width:850px){
+  #mobile-views:not([hidden]){display:flex;gap:6px;margin:10px 0}
+  #mobile-views [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+  #chat-workbench:not([data-view=preview]) #artifact-panel{display:none}
+  #chat-workbench[data-view=preview]:has(#artifact-panel:not([hidden])) .terminal{display:none}
+}

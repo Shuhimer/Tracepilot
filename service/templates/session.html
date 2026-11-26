@@ -1,6 +1,11 @@
 {% extends 'base.html' %}{% block title %}{{session.name}} · 분석 대화{% endblock %}{% block body %}
 <link rel="stylesheet" href="/static/chat.css">
-<div class="terminal"><header><a href="/storage/{{session.storage_id}}">{{session.name}}</a><span>분석 대화</span></header>
+<header class="chat-heading"><div><a href="/storage/{{session.storage_id}}">{{session.name}}</a><h1>분석 대화</h1></div>
+{% include 'runtime_settings.html' %}</header>
+<div id="mobile-views" hidden><button type="button" data-view="chat" aria-pressed="true">대화</button><button type="button" data-view="preview" aria-pressed="false">미리보기</button></div>
+<div id="chat-workbench"><div class="terminal">
 <div id="turns">{% include 'turns.html' %}</div>
 <form method="post" id="compose"><input type="hidden" name="key" value="{{key}}"><label><b>❯</b><textarea aria-label="메시지" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="메시지 입력" maxlength="16000"></textarea></label><footer><small id="compose-keys">Enter 전송 · Shift+Enter 또는 Alt+Enter 줄바꿈</small><button>전송 ↵</button></footer></form></div>
-<script src="/static/chat.js" defer></script><script defer src="/static/report.js"></script>{% endblock %}
+<aside id="artifact-panel" hidden aria-label="작업 미리보기"><header><h2>작업 미리보기</h2><button type="button" id="close-preview">닫기</button></header>
+<select id="artifact-picker" aria-label="미리볼 결과"></select><div id="artifact-content" aria-live="polite"></div></aside></div>
+<script src="/static/preview.js" defer></script><script src="/static/chat.js" defer></script><script defer src="/static/report.js"></script>{% endblock %}

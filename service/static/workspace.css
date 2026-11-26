@@ -1,14 +1,14 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f3f6f6,#15191b);
-  --panel: light-dark(#fff,#1e2426);
-  --ink: light-dark(#182a2c,#e6edec);
-  --muted: light-dark(#4c6264,#aec1c1);
-  --line: light-dark(#bbcaca,#49595b);
-  --accent: light-dark(#125e56,#92dacc);
-  --soft: light-dark(#dfeeea,#273e39);
-  --button: light-dark(#155f54,#93d8c7);
-  --on-button: light-dark(#fff,#112e29);
+  --bg: light-dark(#f3f6f6,#101114);
+  --panel: light-dark(#fff,#1a1c21);
+  --ink: light-dark(#182a2c,#eeeeF3);
+  --muted: light-dark(#4c6264,#a8a9b6);
+  --line: light-dark(#bbcaca,#41424c);
+  --accent: light-dark(#125e56,#b8b3ff);
+  --soft: light-dark(#dfeeea,#282834);
+  --button: light-dark(#155f54,#403b62);
+  --on-button: light-dark(#fff,#f4f1ff);
 }
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
@@ -57,3 +57,6 @@ dialog{margin:auto;max-width:min(90vw,900px)}dialog::backdrop{background:#0009}d
 .item:hover{color:var(--accent);text-decoration:underline}.item small{display:block;font-size:.8rem}
 .skip{position:absolute;left:8px;top:-80px;background:var(--panel);padding:6px;z-index:2}.skip:focus{top:4px}
 @media(max-width:720px){.app-layout{display:block}.app-nav{display:flex;gap:4px;overflow:auto;border-right:0;border-bottom:1px solid var(--line);padding:6px 10px}.app-nav a{flex:none;margin:0;padding:6px 10px}.app-nav .admin-nav{margin:0;border:0}.dashboard.overview{grid-template-columns:1fr}.preferences{gap:6px}.app-header{height:54px}}
+
+meter::-webkit-meter-optimum-value{background:var(--accent)}
+meter::-moz-meter-bar{background:var(--accent)}

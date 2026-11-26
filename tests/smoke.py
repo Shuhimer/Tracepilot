@@ -26,7 +26,7 @@ def model():
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
     if observed[-1][-1]["role"]=="user" and "FIRST_REQUEST" in json.dumps(observed[-1][-1]):
-        command = """python -c 'import csv,json,os; json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),open(os.environ["WORKSPACE_RESPONSE"],"w")); rows=list(csv.reader(open("sales.csv"))); json.dump(dict(title="Sales",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
+        command = """python -c 'import csv,json,os; json.dump(dict(question="Period?",options=["Month","Year"],images=["icon.gif"]),open(os.environ["WORKSPACE_RESPONSE"],"w")); open("summary.md","w").write("# Summary"); rows=list(csv.reader(open("sales.csv"))); json.dump(dict(title="Sales",columns=rows[0],rows=rows[1:]),open("report.json","w"))'"""
         call = {"index":0,"id":"call_data","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     return Response(event({"role":"assistant","content":"fixture answer"})+event({},"stop")+"data: [DONE]\n\n",mimetype="text/event-stream")
@@ -89,6 +89,8 @@ def main():
     assert manage("delete",source="old.csv").status_code==302
     path=client.post("/sessions",data={"storage":str(store)},headers=alice).location
     assert client.get(path,headers=bob).status_code==404
+    assert client.post(path+"/settings",headers=bob,data={"model":""}).status_code==404
+    assert client.post(path+"/settings",headers=alice,data={"model":"unregistered"}).status_code==400
     with tempfile.TemporaryDirectory() as workspace:
         os.environ["WORKSPACE_ROOT"]=workspace
         for prompt in ["FIRST_REQUEST","FOLLOWUP_REQUEST"]:
@@ -111,7 +113,13 @@ def main():
             os.environ.update(RUN_URL=host+"/internal/"+str(rid),RUN_TOKEN=token(rid))
             import subprocess,sys
             subprocess.run([sys.executable,"-m","service.worker"],check=True)
+            if prompt=="FIRST_REQUEST":
+                preview=f"/runs/{rid}/preview?path=summary.md"
+                assert b"<h1>Summary</h1>" in client.get(preview,headers=alice).data
+                assert client.get(preview,headers=bob).status_code==404
             controller.tick(None,CompletedJobs())
+            if prompt=="FIRST_REQUEST":
+                assert b"<h1>Summary</h1>" in client.get(preview,headers=alice).data
             assert b"fixture answer" in client.get(path,headers=alice).data
         assert client.get(f"/storage/{store}/download?path=report.json",headers=alice).status_code==200
         assert b'class="command"' in client.get(path,headers=alice).data

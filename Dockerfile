@@ -10,6 +10,8 @@ CMD ["gunicorn","--bind","0.0.0.0:8080","--workers","2","--threads","8","--timeo
 
 FROM node:22-bookworm-slim AS worker
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pandas bash ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.6.1 && ln -s /usr/bin/python3 /usr/local/bin/python
+ARG PI_NPM_PACKAGES=[]
+RUN python3 -c 'import json,os,subprocess; packages=json.loads(os.environ["PI_NPM_PACKAGES"]); assert isinstance(packages,list) and all(isinstance(p,str) and not p.startswith("-") for p in packages); packages and subprocess.run(["npm","install","--ignore-scripts","--prefix","/opt/tracepilot","--",*packages],check=True)'
 WORKDIR /app
 COPY service/worker.py service/worker.py
 COPY licenses/pi.txt /usr/share/licenses/pi/LICENSE

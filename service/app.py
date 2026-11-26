@@ -1,4 +1,5 @@
-from . import blobs
+from . import blobs, catalog
+import mistune
 import hashlib
 import hmac
 from pathlib import PurePosixPath
@@ -270,20 +271,101 @@ def create_session():
     return redirect(url_for("conversation",sid=row["id"]))
 
 
+def preview_items(c,run):
+    items=[]
+    rid=run["id"]
+    if run["status"]=="succeeded":
+        if run["report"]:
+            items.append(dict(label=run["report"]["title"],kind="report",path="report.json",url=url_for("preview_content",rid=rid,path="report.json")))
+        for index,image in enumerate((run["interaction"] or {}).get("images",[])):
+            items.append(dict(label=image["path"],kind="image",path=image["path"],url=url_for("chat_image",rid=rid,index=index)))
+    if run["status"] in ("running","succeeded"):
+        for row in c.execute("SELECT path,kind,revision FROM run_preview WHERE run_id=%s ORDER BY path",(rid,)):
+            items.append(dict(label=row["path"],kind=row["kind"],path=row["path"],url=url_for("preview_content",rid=rid,path=row["path"],v=row["revision"])))
+    return items
+
+
+@app.get("/runs/<uuid:rid>/preview")
+def preview_content(rid):
+    path=valid_path(request.args["path"])
+    with db() as c:
+        run=c.execute("""SELECT r.status,r.report FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
+            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status IN ('running','succeeded')""",(rid,g.owner)).fetchone()
+        if not run: abort(404)
+        if path=="report.json" and run["status"]=="succeeded" and run["report"]:
+            return render_template("table.html",report=run["report"])
+        row=c.execute("SELECT kind,body FROM run_preview WHERE run_id=%s AND path=%s",(rid,path)).fetchone()
+        if not row: abort(404)
+        data=bytes(row["body"])
+        if row["kind"]=="image": return image_response(data)
+        if row["kind"]=="report": return render_template("table.html",report=json.loads(data))
+        return render_template("markdown.html",content=markdown_preview(data.decode("utf-8")))
+
+
+class DocumentRenderer(mistune.HTMLRenderer):
+    def image(self,text,url,title=None):
+        return text
+
+    def link(self,text,url,title=None):
+        return text
+
+
+markdown_preview=mistune.create_markdown(renderer=DocumentRenderer(escape=True),plugins=["table","strikethrough"])
+
+
+@app.route("/internal/<uuid:rid>/preview",methods=["PUT","DELETE"])
+def stage_preview(rid):
+    path=valid_path(request.args["path"])
+    with db() as c:
+        active_run(c,rid)
+        data=request.get_data()
+        kind=None
+        if request.method=="PUT":
+            if path=="report.json" and len(data)<=500000:
+                try:
+                    if valid_report(json.loads(data)): kind="report"
+                except (UnicodeError,ValueError): pass
+            elif path.lower().endswith((".md",".markdown")) and len(data)<=128000:
+                try:
+                    if data.decode("utf-8").strip(): kind="markdown"
+                except UnicodeError: pass
+            elif len(data)<=2*1024*1024 and raster(data): kind="image"
+        if kind:
+            c.execute("""INSERT INTO run_preview(run_id,path,kind,body) VALUES (%s,%s,%s,%s)
+                ON CONFLICT(run_id,path) DO UPDATE SET body=excluded.body,kind=excluded.kind,revision=gen_random_uuid()""",(rid,path,kind,data))
+        else:
+            c.execute("DELETE FROM run_preview WHERE run_id=%s AND path=%s",(rid,path))
+    return "",204
+
+
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.id,a.storage_id,s.name FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.storage_id,a.tool_settings,s.name FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         runs = c.execute("SELECT id,request_key,prompt,answer,status,report,interaction FROM analysis_run WHERE session_id=%s ORDER BY created_at,id", (sid,)).fetchall()
         answered={r["request_key"] for r in runs}
         for run in runs:
+            run["previews"]=preview_items(c,run)
             run["answered"]=run["id"] in answered
             run["events"]=c.execute("SELECT kind,body FROM chat_event WHERE run_id=%s ORDER BY id",(run["id"],)).fetchall()
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session)
-    return render_template("session.html", session=session, runs=runs, key=uuid4())
+    return render_template("session.html", session=session, runs=runs, key=uuid4(), catalog=catalog.choices(),default_model=os.environ.get("MODEL_ID","기본 모델"))
+
+
+@app.post("/sessions/<uuid:sid>/settings")
+def session_settings(sid):
+    model=request.form.get("model","")
+    packages=request.form.getlist("packages")
+    servers=request.form.getlist("servers")
+    if (model and model not in catalog.models) or set(packages)-catalog.packages.keys() or set(servers)-catalog.servers.keys(): abort(400)
+    settings={"model":model,"packages":sorted(set(packages)),"servers":sorted(set(servers))}
+    with db() as c:
+        if not c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
+                         (Jsonb(settings),sid,g.owner)).fetchone(): abort(404)
+    return redirect(url_for("conversation",sid=sid))
 
 
 @app.post("/sessions/<uuid:sid>")
@@ -374,7 +456,7 @@ def unpublish(pid):
 def active_run(c, rid):
     if not hmac.compare_digest(request.headers.get("Authorization",""), "Bearer " + token(rid)):
         abort(403)
-    row = c.execute("""SELECT r.prompt,a.transcript,a.storage_id,a.dataset_id,a.id AS sid
+    row = c.execute("""SELECT r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid
         FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
         WHERE r.id=%s AND status='running' AND a.expires_at>now()""", (rid,)).fetchone()
     if not row:
@@ -386,6 +468,7 @@ def active_run(c, rid):
 def job_input(rid):
     with db() as c:
         row=active_run(c,rid)
+        row["runtime"]=catalog.worker_settings(row.pop("tool_settings"))
         row["files"]=c.execute("SELECT path FROM workspace_file WHERE storage_id=%s ORDER BY path",(row["storage_id"],)).fetchall()
         row["folders"]=[r["path"] for r in c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s",(row["storage_id"],))]
         if row["dataset_id"]:
@@ -474,13 +557,13 @@ def completions(rid):
     import requests
     from flask import Response, stream_with_context
     with db() as c:
-        active_run(c,rid)
+        selected=catalog.model(active_run(c,rid)["tool_settings"])
         budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id", (rid,)).fetchone()
         if not budget:
             abort(429)
     body = request.get_json()
-    body["model"] = os.environ["MODEL_ID"]
-    upstream = requests.post(os.environ["MODEL_URL"], headers={"Authorization":"Bearer "+os.environ["MODEL_KEY"]}, json=body, stream=True, timeout=(10,180),allow_redirects=False)
+    body["model"] = selected[0]
+    upstream = requests.post(selected[1], headers={"Authorization":"Bearer "+selected[2]}, json=body, stream=True, timeout=(10,180),allow_redirects=False)
     if not upstream.ok:
         upstream.close()
         abort(502)

@@ -52,6 +52,7 @@ async function poll(){
         }
         turn.replaceWith(latest);
         prepareReports(latest);
+        refreshPreviews();
       }
     }
   } finally {setTimeout(poll,1200);}

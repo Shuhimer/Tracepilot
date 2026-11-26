@@ -1,0 +1,8 @@
+<details class="runtime-settings"><summary>모델 및 도구 설정</summary>
+<form method="post" action="{{url_for('session_settings',sid=session.id)}}">
+<label>모델 <select name="model"><option value="">{{default_model}}</option>
+{% for id,label in catalog.models.items() %}<option value="{{id}}" {% if session.tool_settings.model==id %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+{% for key,title in [('packages','확장 패키지'),('servers','MCP 연결')] %}<fieldset><legend>{{title}}</legend>
+{% for id,label in catalog[key].items() %}<label><input type="checkbox" name="{{key}}" value="{{id}}" {% if id in session.tool_settings.get(key,[]) %}checked{% endif %}> {{label}}</label>
+{% else %}<small>등록된 항목이 없습니다.</small>{% endfor %}</fieldset>{% endfor %}
+<button>다음 요청부터 적용</button></form></details>

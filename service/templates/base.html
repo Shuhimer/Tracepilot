@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light dark"><title>{% block title %}워크스페이스{% endblock %} · 데이터데스크</title>
+<meta name="color-scheme" content="light dark"><title>{% block title %}워크스페이스{% endblock %} · TracePilot</title>
 <script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"></head>
 <body><a class="skip" href="#content">본문으로 이동</a>
-<header class="app-header"><a class="brand" href="{{url_for('home')}}"><i aria-hidden="true"></i>데이터데스크</a>
+<header class="app-header"><a class="brand" href="{{url_for('home')}}"><i aria-hidden="true"></i>TracePilot</a>
 <div class="preferences"><span>{{g.owner}}</span><select id="theme" aria-label="화면 테마"><option value="system">시스템 설정</option><option value="light">라이트</option><option value="dark">다크</option></select></div></header>
 <div class="app-layout"><nav class="app-nav" aria-label="주 메뉴">
 {% set active = view|default({'explore':'files','conversation':'chats','published':'reports','admin_storage':'admin'}.get(request.endpoint,'')) %}

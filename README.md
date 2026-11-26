@@ -1,4 +1,4 @@
-# 데이터데스크
+# TracePilot
 
 개인 공간의 폴더를 탐색해 파일을 업로드·다운로드하고 공간 단위로 분석 대화를 시작한다. 새 요청마다 30일 보관 기간이 갱신되며 같은 세션을 열어 후속 질문을 보낼 수 있다. 결과는 사용자 ID를 지정해 고정 URL로 공유하고 버전을 복원하거나 게시를 취소할 수 있다.
 
@@ -63,3 +63,17 @@ platform.yaml을 적용한 테스트 클러스터에서 KUBE_CONTEXT, STORAGE_CL
 화면 테마는 시스템 설정을 따르며 상단에서 라이트 또는 다크를 선택할 수 있다. 선택은 현재 브라우저에 저장된다. 탐색기는 한 번 클릭해 선택하고 더블클릭 또는 Enter로 연다. 우클릭 메뉴, F2 이름 변경, Delete 삭제 확인, 같은 공간 안의 복사·잘라내기·붙여넣기를 지원한다. 파일을 목록에 끌어 놓은 후 업로드하면 현재 폴더에 저장된다. 여러 파일을 한 번에 올릴 때는 요청 전체에 8 MiB 제한이 적용된다.
 
 채팅에서 에이전트는 실행별 WORKSPACE_RESPONSE 경로에 선택 질문과 이미지 경로를 JSON으로 기록할 수 있다. 사용자는 선택지와 직접 입력을 함께 제출할 수 있고 답변은 같은 대화의 다음 요청이 된다. 대화 이미지는 PNG, JPEG, GIF, WebP를 지원하며 실행 당시 객체를 참조한다. 객체 정리 시 보존 중인 대화의 이미지 참조도 고려해야 한다.
+
+## 대화의 모델, 확장 패키지와 MCP
+
+채팅 상단 **모델 및 도구 설정**에서 등록된 모델·패키지·MCP 연결을 선택한다. 선택값은 대화에 저장하며 각 요청은 제출 시점의 설정을 사용한다. 기존 MODEL_ID, MODEL_URL, MODEL_KEY는 기본 모델이다. 아래 값은 analysis-config에 넣을 선택 설정 예시다.
+
+| 변수 | 예시 |
+|---|---|
+| MODELS_JSON | `{"fast":{"label":"빠른 모델","id":"provider-model-id","url":"https://model.example/v1/chat/completions","key_env":"FAST_MODEL_KEY"}}` |
+| PI_PACKAGES_JSON | `{"charts":{"label":"차트 도구","path":"/opt/tracepilot/node_modules/@example/pi-charts"}}` |
+| MCP_SERVERS_JSON | `{"reference":{"label":"로컬 자료 검색","config":{"command":"/opt/tools/reference","args":[],"exposure":"direct"}}}` |
+
+모델은 OpenAI Chat Completions 호환 URL을 사용한다. 패키지는 worker 이미지를 빌드할 때 `--build-arg 'PI_NPM_PACKAGES=["@example/pi-charts@1.0.0"]'`로 설치한다. 배포 후 사용자가 선택한 패키지만 실행에 로드한다. 카탈로그 경로가 worker 이미지에 포함된 .tgz이면 사용자가 선택한 대화의 실행 디렉터리에 npm으로 설치한다. 이 방식은 오프라인이므로 의존성을 함께 번들한다. npm 설치 스크립트는 실행되지 않는다. MCP는 워커에 설치된 stdio 서버를 사용한다. 공용 카탈로그에는 모든 서비스 사용자가 이용할 수 있는 도구를 등록한다.
+
+작업 미리보기는 도구 실행이 끝날 때 변경된 report.json, UTF-8 Markdown과 이미지를 감지한다. 초안은 실행당 최대 16개, Markdown은 파일당 128 KB, 보고서는 500 KB, 이미지는 2 MiB까지 표시한다. 완료된 이미지 결과에는 기존 파일 크기 제한을 적용한다.

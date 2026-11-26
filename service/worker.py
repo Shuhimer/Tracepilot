@@ -25,6 +25,46 @@ def transfer(name,method,data=None):
     with urllib.request.urlopen(req,timeout=60) as response: response.read()
 
 
+def sync_previews(root, original, sent):
+    """Snapshot changed, renderable artifacts at tool boundaries."""
+    current = {}
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        suffix = path.suffix.lower()
+        if name != "report.json" and suffix not in (".md",".markdown",".png",".jpg",".jpeg",".webp",".gif"):
+            continue
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root): continue
+        limit = 500000 if name=="report.json" else 128000 if suffix in (".md",".markdown") else 2*1024*1024
+        if path.stat().st_size > limit: continue
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).digest()
+        if original.get(name)==digest: continue
+        current[name] = digest
+        if sent.get(name)!=digest:
+            req=urllib.request.Request(base+"/preview?"+urllib.parse.urlencode({"path":name}),data=data,method="PUT",headers=auth)
+            with urllib.request.urlopen(req,timeout=60): pass
+        if len(current)>=16: break
+    for name in sent.keys()-current.keys():
+        req=urllib.request.Request(base+"/preview?"+urllib.parse.urlencode({"path":name}),method="DELETE",headers=auth)
+        with urllib.request.urlopen(req,timeout=60): pass
+    return current
+
+
+def package_path(source, target):
+    path=Path(source)
+    if not path.is_absolute() or not path.exists():
+        raise ValueError("Configured package is unavailable")
+    if path.suffix!=".tgz":
+        return path
+    # A selected catalog archive is installed in the run's private directory.
+    subprocess.run(["npm","install","--offline","--ignore-scripts","--no-audit","--no-fund",
+                    "--prefix",str(target),"--",str(path)],check=True,timeout=90,
+                   env={**os.environ,"npm_config_cache":str(target/"cache")})
+    dependencies=json.loads((target/"package.json").read_text())["dependencies"]
+    name,=dependencies
+    return target/"node_modules"/name
+
+
 def main():
     task = json.loads(call("/input"))
     mount=Path(os.environ.get("WORKSPACE_ROOT","/workspace"))
@@ -47,8 +87,17 @@ def main():
         home = Path(tmp)
         agent = home/".pi/agent"
         agent.mkdir(parents=True)
+        runtime=task.get("runtime",{})
+        model_id=runtime.get("model") or os.environ["MODEL_ID"]
+        extensions=[]
+        for index,package in enumerate(runtime.get("packages",[])):
+            path=package_path(package,home/f"package-{index}")
+            extensions.extend(["-e",str(path)])
+        if runtime.get("servers"):
+            (agent/"mcp.json").write_text(json.dumps({"mcpServers":runtime["servers"]}))
+            extensions.extend(["-e","builtin:mcp"])
         models = {"providers":{"service":{"baseUrl":base+"/v1","api":"openai-completions",
-                  "apiKey":"$RUN_TOKEN","models":[{"id":os.environ["MODEL_ID"]}]}}}
+                  "apiKey":"$RUN_TOKEN","models":[{"id":model_id}]}}}
         (agent/"models.json").write_text(json.dumps(models))
         history = home/"history.jsonl"
         if task["transcript"]:
@@ -65,6 +114,7 @@ def main():
                         '"options":["월별","분기별"]}. 이미지는 현재 공간의 PNG/JPEG/GIF/WebP 상대경로이며 최대 8개다. '
                         '필요한 필드만 쓴다. 질문에는 2~8개의 서로 다른 선택지를 주고 사용자 답변을 기다린다.')
         response_path = home/"response.json"
+        previews={}
         answer=[]
         pending=[]
         last=time.monotonic()
@@ -77,8 +127,8 @@ def main():
                 emit("text","".join(pending))
                 pending.clear()
 
-        with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills","--session",str(history),
-                              "--model","service/"+os.environ["MODEL_ID"],"--append-system-prompt",instruction,
+        with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills",*extensions,"--session",str(history),
+                              "--model","service/"+model_id,"--append-system-prompt",instruction,
                               "--",task["prompt"]],cwd=root,env={**os.environ,"HOME":tmp,"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
                               stdout=subprocess.PIPE,text=True) as proc:
             for line in proc.stdout:
@@ -101,10 +151,13 @@ def main():
                     args=event.get("args",{})
                     emit("tool",event["toolName"]+" "+str(args.get("command") or args.get("path") or ""))
                 elif kind=="tool_execution_end":
+                    previews=sync_previews(root,original,previews)
                     emit("output","".join(x["text"] for x in event.get("result",{}).get("content",[]) if x["type"]=="text"))
             flush()
             if proc.wait(): raise RuntimeError("analysis failed")
+        sync_previews(root,original,previews)
         current=set()
+        generated_images=[]
         for path in root.rglob("*"):
             if path.is_symlink() or not path.is_file(): continue
             name=path.relative_to(root).as_posix()
@@ -113,6 +166,8 @@ def main():
             data=path.read_bytes()
             if original.get(name)!=hashlib.sha256(data).digest():
                 transfer(name,"PUT",data)
+                if path.suffix.lower() in (".png",".jpg",".jpeg",".gif",".webp"):
+                    generated_images.append(name)
         for name in original.keys()-current:
             transfer(name,"DELETE")
         if history.stat().st_size > 5_000_000 or (report_path.exists() and report_path.stat().st_size > 500_000):
@@ -124,6 +179,10 @@ def main():
                 interaction = json.loads(response_path.read_text())
             except (UnicodeError, ValueError):
                 pass
+        if not isinstance(interaction,dict): interaction={}
+        images=interaction.get("images")
+        declared=[item for item in images if isinstance(item,str)] if isinstance(images,list) else []
+        interaction["images"]=list(dict.fromkeys(declared+sorted(generated_images)))[:8]
         folders = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_dir() and not p.is_symlink()]
         call("/result", {"answer":"\n".join(answer).strip() or "분석 완료","transcript":history.read_text(),"report":report,"interaction":interaction,"folders":folders})
 
