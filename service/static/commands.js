@@ -39,7 +39,7 @@
           if (!r.ok) throw Error();
           const paths=await r.json();
           if(ticket!==sequence) return;
-          choices=paths.map(path=>[path,'','@“'+path+'” ']);
+          choices=paths.map(path=>[path,'',path+' ']);
         } catch {if(ticket!==sequence)return;info='파일 목록을 불러오지 못했습니다.';}
       }
     }

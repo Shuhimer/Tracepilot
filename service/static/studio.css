@@ -15,7 +15,7 @@ body{font-family:Inter,"Noto Sans KR",system-ui,sans-serif}
 .space-switch summary{list-style:none;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere}
 .space-switch>div{max-height:40vh;overflow:auto;padding:0 4px}
 .welcome{text-align:center;margin:clamp(55px,17vh,175px) auto 28px}
-.welcome h2{font-size:clamp(1.65rem,3.5vw,2.9rem);letter-spacing:-.06em;line-height:1.25;margin:0}
+.welcome h2{font-size:clamp(1.5rem,2.8vw,2.35rem);letter-spacing:-.06em;line-height:1.25;margin:0}
 .welcome p{color:var(--muted)}
 #chat-workbench .terminal{font:inherit}
 #chat-workbench:has(#artifact-panel[hidden]) .terminal{max-width:830px;margin:auto}
