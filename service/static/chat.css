@@ -107,12 +107,12 @@ main:has(.session-chat){display:flex;flex-direction:column;min-height:0}
 .conversation-tabs{display:flex;align-items:center;gap:4px;min-width:0;flex:none;margin-bottom:8px;border-bottom:1px solid var(--line)}
 .tab-strip{display:flex;min-width:0;overflow-x:auto;scrollbar-width:thin}
 .tab-strip>div{display:flex;align-items:center;flex:none;padding:2px;border-bottom:2px solid transparent}
-.tab-strip>div:has([aria-current]){background:var(--soft);border-color:var(--accent)}
+
 .tab-strip a{display:block;max-width:clamp(96px,16vw,220px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:6px;color:var(--ink);text-decoration:none}
 .conversation-tabs button{background:transparent;border:0;color:var(--ink);min-width:28px;min-height:28px;padding:2px}
 .conversation-tabs button:hover{background:var(--soft)}
 
-.tab-strip [draggable=true],.pane-caption{cursor:grab}
+.tab-strip [draggable=true]{cursor:grab}
 body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 .split-host .app-header{flex:none}
 .split-host .app-layout{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
@@ -123,8 +123,6 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 .session-pane{margin:0;padding:0;border-radius:0}
 .session-pane,.pane-divider{position:absolute}
 .session-pane:not([hidden]){display:flex;flex-direction:column;min-width:0;min-height:0;border:0;overflow:hidden;background:var(--bg)}
-.pane-caption{flex:none;padding:5px 10px;border:none;border-radius:0;border-top:2px solid transparent;background:var(--rail);color:var(--muted);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.session-pane[data-focused] .pane-caption{border-color:var(--accent);color:var(--ink)}
 .session-pane iframe{display:block;flex:1;width:100%;min-height:0;border:0;background:var(--bg)}
 .pane-divider{touch-action:none;background:var(--rail)}
 .pane-divider[data-axis=x]{cursor:col-resize}
@@ -147,7 +145,7 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 .pane-divider:is(:hover,:active,:focus-visible){background-color:color-mix(in srgb,var(--accent) 30%,transparent)}
 .split-host .app-layout #content{max-width:none;padding:0}
 .split-host .conversation-tabs{margin-bottom:0}
-#artifact-panel h2[draggable],.chat-heading h1[draggable]{cursor:grab}
+#artifact-panel h2[draggable]{cursor:grab}
 #pane-desk>#artifact-panel{position:absolute;margin:0;max-height:none;border:0;border-radius:0;overflow:auto;padding:10px 12px}
 #pane-desk #layout-settings{display:none}
 .return-preview{display:none}
@@ -160,7 +158,7 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 #turns .user{max-inline-size:min(86%,72ch);font-family:var(--font-ui);line-height:1.6}
 #turns :is(code,.command,.output,pre:not(.user)){font-family:var(--font-code)}
 #turns .prose :is(h2,h3){margin:1.15em 0 .4em;line-height:1.35}
-.tab-strip a,.pane-caption{font-size:var(--text-control)}
+.tab-strip a{font-size:var(--text-control)}
 #compose .prompt-options label,.response-label{font-size:var(--text-label)}
 #artifact-panel{container:preview / inline-size}
 @container preview (max-width:28rem){
@@ -185,3 +183,30 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
   .conversation-tabs :is(button,a),.connection-filters a,#compose footer button{min-height:40px}
   #compose textarea{font-size:max(16px,1rem)}
 }
+
+/* Editor tabs share their surface with the conversation they select. */
+:root{
+  --tab-rail:light-dark(#f3f3f3,#181818);
+  --tab-hover:light-dark(#e9e9e9,#2a2a2a);
+  --tab-edge:light-dark(#dedede,#303030);
+  --tab-indicator:light-dark(#005fb8,#0078d4);
+}
+.chat-heading h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.conversation-tabs,.group-tabs{display:flex;align-items:stretch;gap:0;min-width:0;background:var(--tab-rail);border-bottom:1px solid var(--tab-edge)}
+.group-tabs{flex:none}
+.tab-strip{flex:1;align-items:stretch}
+.tab-strip>div{position:relative;display:flex;align-items:center;gap:2px;flex:none;padding:0 4px 0 0;border:0;border-inline-end:1px solid var(--tab-edge);border-radius:0}
+.tab-strip>div:hover{background:var(--tab-hover)}
+.tab-strip>div:has([aria-current]){background:var(--bg);box-shadow:inset 0 2px var(--tab-indicator)}
+.session-pane:not([data-focused]) .tab-strip>div:has([aria-current]){box-shadow:inset 0 2px var(--tab-edge)}
+.tab-strip a{padding:7px 5px 6px 11px;color:var(--muted)}
+.tab-strip a[aria-current]{color:var(--ink);font-weight:600}
+:is(.group-tabs,.conversation-tabs) button{border:0;background:transparent;color:var(--muted);min-width:26px;min-height:26px;padding:0 4px;border-radius:4px}
+:is(.group-tabs,.conversation-tabs) form{align-self:center;padding-inline:3px}
+:is(.group-tabs,.conversation-tabs) button:hover{background:var(--tab-hover);color:var(--ink)}
+.tab-strip>div[data-insert]::after{content:"";position:absolute;inset-block:2px;width:2px;background:var(--accent);pointer-events:none}
+.tab-strip>div[data-insert=before]::after{left:0}.tab-strip>div[data-insert=after]::after{right:0}
+.split-host:has(#pane-desk:not(.compact)) .conversation-tabs,.compact .group-tabs{display:none}
+
+:is(.group-tabs,.conversation-tabs) form button:not([type]){background:transparent;color:var(--muted);border:0}
+:is(.group-tabs,.conversation-tabs) form button:not([type]):hover{background:var(--tab-hover);color:var(--ink)}

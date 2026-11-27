@@ -49,6 +49,15 @@
     if (!node) return [];
     return typeof node === 'string' ? [node] : [...leaves(node.a), ...leaves(node.b)];
   }
+  const sameGroup = (a, b) => tabFor(a)?.group === tabFor(b)?.group;
+  const selectedIn = url => leaves(state.tree).find(other => other !== previewId && sameGroup(other, url));
+  const sibling = url => state.tabs.find(tab => tab.url !== url && sameGroup(tab.url, url))?.url;
+  // Older layouts stored only the visible conversation in each split.
+  for (const url of leaves(state.tree)) {
+    const tab = tabFor(url);
+    if (tab && !tab.group) tab.group = url;
+  }
+  for (const tab of state.tabs) tab.group ||= tabFor(state.focus)?.group || 'main';
   function rename(old, url, title) {
     const tab = tabFor(old);
     if (tab) Object.assign(tab, {url, title});
@@ -61,10 +70,10 @@
     rename(state.pending.url, active, bar.dataset.title);
     delete state.pending;
   }
-  if (!tabFor(active)) state.tabs.push({url: active, title: bar.dataset.title});
+  if (!tabFor(active)) state.tabs.push({url: active, title: bar.dataset.title, group: tabFor(state.focus)?.group || 'main'});
   tabFor(active).title = bar.dataset.title;
   if (state.tree && !leaves(state.tree).includes(active)) {
-    state.tree = replace(state.tree, state.focus, active);
+    state.tree = replace(state.tree, selectedIn(active) || state.focus, active);
   }
   state.focus = active;
   save();
@@ -76,6 +85,7 @@
   });
   function single(url) {
     delete state.tree;
+    for (const tab of state.tabs) tab.group = 'main';
     state.focus = url;
     save();
     location.assign(url);
@@ -90,15 +100,16 @@
   }
   function move(url, target, side) {
     if (url !== previewId && !tabFor(url)) return;
-    let base = state.tree || active;
+    let tree = state.tree || active;
+    if (side === 'center' && url !== previewId) return merge(url, target);
+    const next = sibling(url);
     if (url === target) {
-      if (state.tree || url === previewId) return;
-      const other = state.tabs.find(tab => tab.url !== url);
-      if (!other) return;
-      base = target = other.url;
+      if (!next) return;
+      target = next;
     }
-    let tree = replace(base, url, null);
+    tree = replace(tree, url, url === previewId ? null : next || null);
     if (!leaves(tree).includes(target)) return;
+    if (url !== previewId) tabFor(url).group = 'group-' + (state.groupSequence = (state.groupSequence || 0) + 1);
     const before = side === 'left' || side === 'top';
     const branch = {axis: ['left','right'].includes(side) ? 'x' : 'y',
       ratio: 0.5, a: before ? url : target, b: before ? target : url};
@@ -106,21 +117,44 @@
     if (url !== previewId) state.focus = url;
     update();
   }
+  function merge(url, target, anchor, after = false) {
+    const tab = tabFor(url);
+    if (!tab || !tabFor(target)) return;
+    if (state.tree && !sameGroup(url, target)) {
+      state.tree = replace(state.tree, url, sibling(url) || null);
+    }
+    tab.group = tabFor(target).group;
+    if (anchor !== url) {
+      state.tabs.splice(state.tabs.indexOf(tab), 1);
+      const index = state.tabs.indexOf(tabFor(anchor));
+      state.tabs.splice(index < 0 ? state.tabs.length : index + Number(after), 0, tab);
+    }
+    if (!state.tree) {
+      save();
+      if (active !== url) return location.assign(url);
+    } else {
+      state.tree = replace(state.tree, target, url);
+      if (typeof state.tree === 'string') return single(url);
+    }
+    state.focus = url;
+    update();
+  }
   function open(url) {
     showMobilePreview = false;
     if (!state.tree) return location.assign(url);
-    if (!leaves(state.tree).includes(url)) state.tree = replace(state.tree, state.focus, url);
+    if (!leaves(state.tree).includes(url)) state.tree = replace(state.tree, selectedIn(url) || state.focus, url);
     state.focus = url;
     update();
   }
   function close(url) {
     const index = state.tabs.indexOf(tabFor(url));
+    const next = sibling(url);
     state.tabs.splice(index, 1);
     if (state.tree) {
-      state.tree = replace(state.tree, url, null);
+      state.tree = replace(state.tree, url, next || null);
       if (state.tree === previewId) return single(state.tabs[0]?.url || '/');
       if (typeof state.tree === 'string') return single(state.tree);
-      if (state.focus === url) state.focus = leaves(state.tree).find(value => value !== previewId);
+      if (state.focus === url) state.focus = next || leaves(state.tree).find(value => value !== previewId);
     } else if (url === active) {
       return single(state.tabs[Math.min(index, state.tabs.length - 1)]?.url || '/');
     }
@@ -144,8 +178,17 @@
         storage.value = paneForm.dataset.space;
       }
     }
-    strip.replaceChildren();
-    for (const tab of state.tabs) {
+    paintStrip(strip, state.focus, state.tabs);
+    for (const [url, pane] of frames) {
+      paintStrip(pane.querySelector('.tab-strip'), url, state.tabs.filter(tab => sameGroup(tab.url, url)));
+    }
+  }
+  function paintStrip(row, selected, tabs) {
+    const signature = JSON.stringify([selected, tabs.map(tab => [tab.url, tab.title])]);
+    if (row.dataset.rendered === signature) return;
+    row.dataset.rendered = signature;
+    row.replaceChildren();
+    for (const tab of tabs) {
       const item = document.createElement('div');
       item.draggable = true;
       item.dataset.url = tab.url;
@@ -153,7 +196,7 @@
       link.href = tab.url;
       link.draggable = false;
       link.textContent = link.title = tab.title;
-      if (tab.url === state.focus) link.setAttribute('aria-current', 'page');
+      if (tab.url === selected) link.setAttribute('aria-current', 'page');
       link.onclick = event => {
         if (state.tree && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
           event.preventDefault();
@@ -165,7 +208,7 @@
       button.title = tab.title + ' 탭 닫기';
       button.onclick = () => close(tab.url);
       item.append(link, button);
-      strip.append(item);
+      row.append(item);
       item.onkeydown = event => {
         const side = {ArrowLeft:'left', ArrowRight:'right', ArrowUp:'top', ArrowDown:'bottom'}[event.key];
         if (event.altKey && event.shiftKey && side) {
@@ -173,16 +216,16 @@
         }
       };
     }
-    revealCurrentTab();
+    revealCurrentTab(row);
   }
-  function revealCurrentTab() {
-    const tab = strip.querySelector('[aria-current]')?.parentElement;
+  function revealCurrentTab(row) {
+    const tab = row.querySelector('[aria-current]')?.parentElement;
     if (!tab) return;
-    const viewport = strip.getBoundingClientRect(), rect = tab.getBoundingClientRect();
-    if (rect.right > viewport.right) strip.scrollLeft += rect.right - viewport.right;
-    else if (rect.left < viewport.left) strip.scrollLeft -= viewport.left - rect.left;
+    const viewport = row.getBoundingClientRect(), rect = tab.getBoundingClientRect();
+    if (rect.right > viewport.right) row.scrollLeft += rect.right - viewport.right;
+    else if (rect.left < viewport.left) row.scrollLeft -= viewport.left - rect.left;
   }
-  new ResizeObserver(revealCurrentTab).observe(strip);
+  new ResizeObserver(() => revealCurrentTab(strip)).observe(strip);
   function syncPreview() {
     if (!state.tree) return;
     if (preview.parentElement !== desk) desk.append(preview);
@@ -217,36 +260,48 @@
     dragging = '';
     desk.classList.remove('return-target');
     document.body.classList.remove('docking');
+    document.querySelector('[data-insert]')?.removeAttribute('data-insert');
     for (const hint of document.querySelectorAll('.dock-hint')) hint.remove();
   }
-  const heading = document.querySelector('.chat-heading h1');
-  heading.draggable = true;
-  heading.ondragstart = event => startDrag(event, active);
   document.addEventListener('dragend', endDrag);
-  strip.ondragstart = event => startDrag(event, event.target.closest('[data-url]').dataset.url);
-  strip.ondragover = event => { if (dragging) event.preventDefault(); };
-  strip.ondrop = event => {
-    if (!tabFor(dragging)) return;
-    event.preventDefault();
-    const target = event.target.closest('[data-url]');
-    if (target && target.dataset.url !== dragging) {
-      const tab = tabFor(dragging);
-      state.tabs.splice(state.tabs.indexOf(tab), 1);
-      const after = event.clientX > target.getBoundingClientRect().left + target.offsetWidth / 2;
-      state.tabs.splice(state.tabs.indexOf(tabFor(target.dataset.url)) + Number(after), 0, tab);
+  function bindStrip(row, target) {
+    row.ondragstart = event => startDrag(event, event.target.closest('[data-url]').dataset.url);
+    function insertion(event) {
+      const item = event.target.closest('[data-url]');
+      if (!item || item.parentElement !== row) return {};
+      const rect = item.getBoundingClientRect();
+      return {item, after: event.clientX > rect.left + rect.width / 2};
     }
-    endDrag();save();renderTabs();
-  };
+    row.ondragover = event => {
+      if (!tabFor(dragging)) return;
+      event.preventDefault();event.stopPropagation();
+      const {item, after} = insertion(event);
+      row.querySelector('[data-insert]')?.removeAttribute('data-insert');
+      if (item) item.dataset.insert = after ? 'after' : 'before';
+    };
+    row.ondragleave = event => {
+      if (!row.contains(event.relatedTarget)) row.querySelector('[data-insert]')?.removeAttribute('data-insert');
+    };
+    row.ondrop = event => {
+      if (!tabFor(dragging)) return;
+      event.preventDefault();event.stopPropagation();
+      const {item, after} = insertion(event);
+      const url = dragging;endDrag();
+      merge(url, target(), item?.dataset.url, after);
+    };
+  }
+  bindStrip(strip, () => state.focus);
   function dropZone(element, getTarget) {
     function side(event) {
       const rect = element.getBoundingClientRect();
       const x = (event.clientX - rect.left) / rect.width;
       const y = (event.clientY - rect.top) / rect.height;
       const distances = [x, 1-x, y, 1-y];
+      if (dragging !== previewId && Math.min(...distances) > .25) return 'center';
       return ['left','right','top','bottom'][distances.indexOf(Math.min(...distances))];
     }
     element.addEventListener('dragover', event => {
-      if (!dragging || (dragging === getTarget() && state.tree)) return;
+      if (!dragging) return;
       event.preventDefault();
       let hint = element.querySelector('.dock-hint');
       if (!hint) {
@@ -268,13 +323,29 @@
   function makePane(url) {
     const pane = document.createElement('section');
     pane.className = 'session-pane';pane.dataset.url = url;
-    const caption = document.createElement('button');
-    caption.className = 'pane-caption';caption.draggable = true;
-    caption.onclick = () => focus(pane.dataset.url);
-    caption.ondragstart = event => startDrag(event, pane.dataset.url);
+    const header = document.createElement('nav');
+    header.className = 'group-tabs';
+    header.setAttribute('aria-label', '그룹 대화 탭');
+    const row = document.createElement('div');
+    row.className = 'tab-strip';
+    bindStrip(row, () => pane.dataset.url);
+    const add = bar.querySelector('form').cloneNode(true);
+    add.onsubmit = () => {
+      focus(pane.dataset.url);
+      const storage = pane.querySelector('iframe').contentDocument?.querySelector('#compose')?.dataset.space;
+      if (storage) {
+        if (!add.elements.storage) {
+          const input = document.createElement('input');
+          input.type = 'hidden';input.name = 'storage';add.append(input);
+        }
+        add.elements.storage.value = storage;
+      } else add.elements.storage?.remove();
+    };
+    header.append(row, add);
     const frame = document.createElement('iframe');
     frame.src = url;
     frame.onload = () => {
+      if (!pane.isConnected) return;
       const doc = frame.contentDocument;
       const tab = doc?.querySelector('.conversation-tabs');
       if (!tab || tab.dataset.owner !== bar.dataset.owner) return;
@@ -287,8 +358,9 @@
       doc.addEventListener('focusin', activate);
       save();renderTabs();syncPreview();position();
     };
-    pane.append(caption, frame);dropZone(pane, () => pane.dataset.url);
+    pane.append(header, frame);dropZone(pane, () => pane.dataset.url);
     frames.set(url, pane);desk.append(pane);
+    paintStrip(row, url, state.tabs.filter(tab => sameGroup(tab.url, url)));
     return pane;
   }
   function bounds(element, x, y, w, h) {
@@ -314,7 +386,7 @@
         const current = node === state.focus;
         pane.toggleAttribute('data-focused', current);
         pane.hidden = compact && (!current || (showMobilePreview && !preview.hidden));
-        pane.firstChild.textContent = pane.lastChild.title = tabFor(node).title;
+        pane.lastChild.title = tabFor(node).title;
         if (compact) bounds(pane, 0, 0, desk.clientWidth, desk.clientHeight);
         else bounds(pane, x, y, w, h);
         return;
