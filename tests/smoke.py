@@ -20,6 +20,36 @@ from service import controller
 provider = Flask("fixture")
 observed = []
 
+legacy_sessions={}
+
+
+@provider.route("/legacy",methods=["GET","POST"])
+def legacy():
+    from queue import Queue,Empty
+    if request.headers.get("X-API-Key")!="legacy-fixture-key": return "",401
+    if request.method=="GET":
+        sid=str(uuid.uuid4())
+        messages=legacy_sessions[sid]=Queue()
+        def stream():
+            try:
+                yield f"event: endpoint\ndata: /legacy?session={sid}\n\n"
+                while True:
+                    try: yield "event: message\ndata: "+json.dumps(messages.get(timeout=1))+"\n\n"
+                    except Empty: yield ": keepalive\n\n"
+            finally: legacy_sessions.pop(sid,None)
+        return Response(stream(),mimetype="text/event-stream")
+    rpc=request.json
+    if rpc["method"]=="notifications/initialized": return "",202
+    if rpc["method"]=="initialize":
+        result={"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"legacy","version":"1"}}
+    elif rpc["method"]=="tools/list":
+        result={"tools":[{"name":"legacy_echo","description":"Legacy echo","inputSchema":{"type":"object","properties":{}}}]}
+    elif rpc["method"]=="tools/call": result={"content":[{"type":"text","text":"legacy SSE succeeded"}]}
+    else: return "",400
+    legacy_sessions[request.args["session"]].put({"jsonrpc":"2.0","id":rpc["id"],"result":result})
+    return "",202
+
+
 @provider.route("/mcp",methods=["POST","GET","DELETE"])
 def example_mcp():
     if request.headers.get("Authorization")!="Bearer mcp-fixture-secret": return "",401
@@ -50,6 +80,10 @@ def model():
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
     latest=observed[-1][-1]
+    if latest["role"]=="tool" and "remote MCP tool succeeded" in json.dumps(latest):
+        tool=next(t["function"]["name"] for t in request.json["tools"] if t["function"]["name"].endswith("__legacy_echo"))
+        call={"index":0,"id":"legacy_echo","type":"function","function":{"name":tool,"arguments":"{}"}}
+        return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     if latest["role"]=="user" and "FOLLOWUP_REQUEST" in json.dumps(latest):
         tool=next(t["function"]["name"] for t in request.json["tools"] if t["function"]["name"].endswith("__echo"))
         call={"index":0,"id":"remote_echo","type":"function","function":{"name":tool,"arguments":"{}"}}
@@ -169,6 +203,12 @@ def main():
     assert client.post(page+"shared",headers=operator,data={**remote,"proof":proof}).status_code==302
     assert client.post(page+"personal/test",headers=alice,data=remote).status_code==400
     assert b"Remote MCP" in client.get(page+"shared",headers=operator).data
+    legacy_config={"type":"sse","url":remote["url"].replace("/mcp","/legacy"),"authHeader":"X-API-Key"}
+    legacy_form={"kind":"servers","label":"Legacy docs","token":"legacy-fixture-key","mcp_json":json.dumps(legacy_config)}
+    assert client.post(page+"shared/test",headers=operator,data={**legacy_form,"token":"wrong"}).status_code==422
+    proof=client.post(page+"shared/test",headers=operator,data=legacy_form).get_json()["id"]
+    assert client.post(page+"shared",headers=operator,data={**legacy_form,"proof":proof}).status_code==302
+    assert client.post(page+"shared/test",headers=operator,data={**legacy_form,"mcp_json":"{}"}).status_code==400
     directory="/admin/storage"
     assert client.get(directory,headers=bob).status_code==403
     assert client.post("/storage",data={"name":"engineering"},headers=bob).status_code==302
@@ -294,7 +334,8 @@ def main():
         assert b'class="command"' in client.get(path,headers=alice).data
         assert "FIRST_REQUEST" in json.dumps(observed[-1])
         assert "FOLLOWUP_REQUEST" in json.dumps(observed[-1])
-        assert "remote MCP tool succeeded" in json.dumps(observed[-1][-1])
+        assert "remote MCP tool succeeded" in json.dumps(observed[-1])
+        assert "legacy SSE succeeded" in json.dumps(observed[-1][-1])
         with db() as c:
             assert c.execute("SELECT count(*) n FROM analysis_run WHERE session_id=%s",(path.split("/")[-1],)).fetchone()["n"]==2
     review=f"/runs/{report_id}/preview?path=report.json"

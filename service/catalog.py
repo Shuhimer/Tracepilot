@@ -19,7 +19,7 @@ for entry in agents.values():
 
 for entry in servers.values():
     config=entry["config"]
-    if config.get("url") and config.get("type","http") in ("http","streamable-http"):
+    if config.get("url") and config.get("type","http") in ("http","streamable-http","sse"):
         dest=urlsplit(config["url"])
         if dest.scheme not in ("https","http") or not dest.hostname or dest.username or dest.password or "command" in config:
             raise ValueError("Invalid MCP HTTP endpoint")
@@ -66,7 +66,7 @@ def worker_settings(settings):
         item=entry(settings,servers,key)
         config=dict(item["config"])
         if config.get("url"):
-            mcp[key]={"type":"http","exposure":config.get("exposure","direct")}
+            mcp[key]={"type":"sse" if config.get("type")=="sse" else "http","exposure":config.get("exposure","direct")}
             continue
         if item.get("token"): config["env"]={"MCP_TOKEN":credential(item)}
         mcp[key]=config

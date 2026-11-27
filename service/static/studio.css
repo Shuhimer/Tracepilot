@@ -92,3 +92,6 @@ body{font-family:Inter,"Noto Sans KR",system-ui,sans-serif}
 #test-status:empty{display:none}.connection-editor #test-status[data-error=true]{color:light-dark(#91301e,#ffc6ba)}
 .connection-card .connection-action{font-size:.88rem;padding:3px 10px}.connection-empty{grid-column:1/-1;color:var(--muted)}
 .connection-identity{max-width:100%}.connection-dialog .danger{color:white}
+
+.connection-editor #mcp-json-panel[hidden],.connection-editor [data-transport][hidden]{display:none}
+#mcp-json-panel textarea{width:100%;font-family:ui-monospace,monospace}

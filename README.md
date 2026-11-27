@@ -88,7 +88,7 @@ platform.yaml을 적용한 테스트 클러스터에서 KUBE_CONTEXT, RUNTIME_CL
 | PI_PACKAGES_JSON | `{"charts":{"label":"차트 도구","path":"/opt/tracepilot/node_modules/@example/pi-charts"}}` |
 | MCP_SERVERS_JSON | `{"reference":{"label":"로컬 자료 검색","config":{"command":"/opt/tools/reference","args":[],"exposure":"direct"}}}` |
 
-모델은 OpenAI Chat Completions 호환 URL을 사용한다. 패키지는 worker 이미지를 빌드할 때 `--build-arg 'PI_NPM_PACKAGES=["@example/pi-charts@1.0.0"]'`로 설치한다. 배포 후 사용자가 선택한 패키지만 실행에 로드한다. 카탈로그 경로가 worker 이미지에 포함된 .tgz이면 사용자가 선택한 대화의 실행 디렉터리에 npm으로 설치한다. 이 방식은 오프라인이므로 의존성을 함께 번들한다. npm 설치 스크립트는 실행되지 않는다. MCP는 워커의 stdio 명령 또는 Streamable HTTP 서버를 사용한다. HTTP 구성 예시는 `{"docs":{"label":"내부 검색","config":{"type":"http","url":"https://docs.internal/mcp","exposure":"direct"},"key_env":"MCP_DOCS_TOKEN"}}`이다. 공용 카탈로그에는 모든 서비스 사용자가 이용할 수 있는 도구를 등록한다.
+모델은 OpenAI Chat Completions 호환 URL을 사용한다. 패키지는 worker 이미지를 빌드할 때 `--build-arg 'PI_NPM_PACKAGES=["@example/pi-charts@1.0.0"]'`로 설치한다. 배포 후 사용자가 선택한 패키지만 실행에 로드한다. 카탈로그 경로가 worker 이미지에 포함된 .tgz이면 사용자가 선택한 대화의 실행 디렉터리에 npm으로 설치한다. 이 방식은 오프라인이므로 의존성을 함께 번들한다. npm 설치 스크립트는 실행되지 않는다. MCP는 워커의 stdio 명령, Streamable HTTP 서버 및 구형 HTTP+SSE 서버를 사용한다. HTTP 구성 예시는 `{"docs":{"label":"내부 검색","config":{"type":"http","url":"https://docs.internal/mcp","exposure":"direct"},"key_env":"MCP_DOCS_TOKEN"}}`이다. 공용 카탈로그에는 모든 서비스 사용자가 이용할 수 있는 도구를 등록한다.
 
 작업 미리보기는 도구 실행이 끝날 때 변경된 report.json, UTF-8 Markdown과 이미지를 감지한다. 초안은 실행당 최대 16개, Markdown은 파일당 128 KB, 보고서는 500 KB, 이미지는 2 MiB까지 표시한다. 완료된 이미지 결과에는 기존 파일 크기 제한을 적용한다.
 

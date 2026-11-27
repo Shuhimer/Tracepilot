@@ -14,7 +14,9 @@ from .connections import credential, endpoint_request
 def headers_for(peer):
     headers={"Accept":"application/json, text/event-stream"}
     token=credential(peer)
-    if token: headers["Authorization"]="Bearer "+token
+    if token:
+        name=peer.get("auth_header","Authorization")
+        headers[name]="Bearer "+token if name=="Authorization" else token
     return headers
 
 

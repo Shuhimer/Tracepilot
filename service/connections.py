@@ -26,9 +26,36 @@ def credential(entry):
     return os.environ[entry["key_env"]] if entry.get("key_env") else ""
 
 
+MCP_AUTH_HEADERS=("Authorization","X-API-Key","Api-Key","X-Auth-Token","Private-Token")
+
+
+def mcp_json_fields(form):
+    try:
+        cfg=json.loads(form["mcp_json"])
+        if not isinstance(cfg,dict): raise ValueError()
+        transport=cfg["type"]
+        allowed={"type","exposure"} | ({"command","args"} if transport=="stdio" else {"url","authHeader"})
+        if set(cfg)-allowed: raise ValueError()
+        fields=form.copy()
+        for key in ("command","argument","args","url","auth_header","exposure"):
+            fields.poplist(key)
+        if transport=="streamable-http": transport="http"
+        if transport not in ("stdio","http","sse"): raise ValueError()
+        fields["transport"]=transport
+        for key,target in (("command","command"),("url","url"),("authHeader","auth_header"),("exposure","exposure")):
+            if key in cfg:
+                if not isinstance(cfg[key],str): raise ValueError()
+                fields[target]=cfg[key]
+        fields["args"]=json.dumps(cfg.get("args",[]))
+        return fields
+    except (ValueError,KeyError,TypeError):
+        abort(400,description="MCP JSON의 전송 방식과 필드를 확인하세요. 인증키 값은 별도 입력란을 사용하세요.")
+
+
 def form_config(form, kind, personal, previous):
+    if kind=="servers" and "mcp_json" in form: form=mcp_json_fields(form)
     transport=form.get("transport","stdio")
-    if kind=="servers" and transport not in ("stdio","http"): abort(400)
+    if kind=="servers" and transport not in ("stdio","http","sse"): abort(400)
     stdio=kind=="servers" and transport=="stdio"
     if stdio:
         cmd=form.get("command","").strip()
@@ -45,13 +72,21 @@ def form_config(form, kind, personal, previous):
         if not valid or target.scheme not in (("https",) if personal else ("https","http")) or target.fragment:
             abort(400,description="엔드포인트 주소를 확인하세요. 개인 연결에는 공개 HTTPS 주소를 사용합니다.")
         config={"url":url}
-        if kind=="servers": config={"config":{"type":"http","url":url,"exposure":"direct"}}
+        if kind=="servers": config={"config":{"type":transport,"url":url,"exposure":"direct"}}
         if kind=="models":
             model=form.get("model_id","").strip()
             if not model: abort(400,description="모델 ID가 필요합니다.")
             config["id"]=model
             if form.get("image_input"): config["image_input"]=True
+    if kind=="servers":
+        exposure=form.get("exposure","direct")
+        if exposure not in ("direct","deferred","codemode"): abort(400)
+        config["config"]["exposure"]=exposure
+        header=form.get("auth_header","Authorization")
+        if header not in MCP_AUTH_HEADERS: abort(400)
+        if not stdio and header!="Authorization": config["auth_header"]=header
     token=form.get("token","")
+    if kind=="servers" and ("\n" in token or "\r" in token): abort(400)
     if token and stdio and not personal: abort(400,description="공용 stdio 명령은 사용자 워커에서 실행되므로 공용 비밀을 전달할 수 없습니다.")
     if token: config["token"]=cipher().encrypt(token.encode()).decode()
     elif previous.get("token") and not form.get("clear_token") and (kind!="servers" or bool(previous["config"].get("url"))==(not stdio)): config["token"]=previous["token"]

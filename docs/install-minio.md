@@ -110,4 +110,14 @@ status는 두 Deployment의 rollout과 Ingress 상태를 확인한다. verify는
 
 **내 연결** 또는 **공용 연결 관리**에서 **연결 추가 → MCP 서버 → 전송 방식 → Streamable HTTP**를 선택한다. MCP 엔드포인트의 전체 URL과 필요한 경우 Bearer 토큰을 입력하고 테스트한다. 초기화와 도구 목록 조회에 성공한 설정만 등록할 수 있다. 대화의 **세부 설정**에서 사용할 서버를 선택한다.
 
-폐쇄망의 내부 HTTP(S) 서버는 관리자가 공용 연결로 등록한다. 개인 연결은 공개 HTTPS 정책을 따른다. 워커는 웹 서비스의 실행별 중계 주소에 접속하며 웹 서비스가 실제 MCP 서버에 연결한다. 네트워크와 TLS 인증서 신뢰는 웹 서비스에서 MCP 서버까지 확인한다. 기존 stdio 명령과 함께 사용할 수 있다. Streamable HTTP의 JSON 및 SSE 응답을 지원하며, 별도의 구형 SSE 전송과 OAuth 로그인은 지원 범위 밖이다.
+폐쇄망의 내부 HTTP(S) 서버는 관리자가 공용 연결로 등록한다. 개인 연결은 공개 HTTPS 정책을 따른다. 워커는 웹 서비스의 실행별 중계 주소에 접속하며 웹 서비스가 실제 MCP 서버에 연결한다. 네트워크와 TLS 인증서 신뢰는 웹 서비스에서 MCP 서버까지 확인한다. 기존 stdio 명령과 함께 사용할 수 있다. Streamable HTTP의 JSON 및 SSE 응답을 지원하며, 구형 서버는 전송 방식에서 **HTTP + SSE**를 선택하고 GET 이벤트 스트림 주소를 입력한다. 서버가 알린 같은 출처의 POST 주소로 메시지를 전송한다. OAuth 대화형 로그인 및 토큰 자동 갱신은 지원하지 않는다.
+
+### MCP 인증키와 JSON 편집
+
+키가 없는 서버는 인증키 입력란을 비워 둔다. 원격 서버는 Bearer 또는 지정된 API 키 헤더를, 개인 stdio 서버는 MCP_TOKEN 환경변수를 사용한다. 공용 stdio에는 공유 키를 주입하지 않는다. 원격 서버 접속용 키는 웹 서비스에서 암호화해 저장하고 워커로 전달하지 않는다.
+
+**JSON 보기·편집**에서 서버 한 개의 전송 설정을 편집할 수 있다. 예를 들어 구형 SSE 서버의 설정은 다음과 같다.
+
+    {"type":"sse","url":"https://mcp.internal/sse","authHeader":"X-API-Key","exposure":"direct"}
+
+Streamable HTTP는 type에 http 또는 streamable-http를 사용한다. stdio는 command와 문자열 배열 args를 사용한다. 인증키 값은 JSON 외부의 암호 입력란에서 입력·변경·제거한다. 변경한 설정을 테스트하고 저장한다. 구형 SSE는 연결당 웹 요청 하나를 열어 두므로 웹 서버의 동시 요청 용량에 모델 요청과 MCP POST 요청 여유를 둔다.

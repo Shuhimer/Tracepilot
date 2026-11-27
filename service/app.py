@@ -1,4 +1,4 @@
-from . import blobs, catalog, answer_preview, connections, mcp_http
+from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse
 from .review import compare_reports
 from .charts import chart_view
 import mistune
@@ -376,7 +376,10 @@ def test_connection(scope):
         config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
     queued=kind=="servers" and not config["config"].get("url")
     if not queued:
-        ok,message=(mcp_http.probe(config,owner is not None) if kind=="servers" else connections.test_http(kind,config,owner is not None))
+        if kind=="servers":
+            transport=mcp_sse if config["config"]["type"]=="sse" else mcp_http
+            ok,message=transport.probe(config,owner is not None)
+        else: ok,message=connections.test_http(kind,config,owner is not None)
         if not ok: return jsonify(message=message),422
     with db() as c:
         if queued:
@@ -870,7 +873,8 @@ def remote_mcp(rid,server):
         if server not in settings.get("servers",[]): abort(403)
         peer=catalog.entry(settings,catalog.servers,server)
         if not peer["config"].get("url"): abort(404)
-    return mcp_http.relay(peer,rid,server)
+    transport=mcp_sse if peer["config"].get("type")=="sse" else mcp_http
+    return transport.relay(peer,rid,server)
 
 
 @app.post("/internal/<uuid:rid>/a2a")
