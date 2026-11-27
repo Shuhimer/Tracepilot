@@ -73,7 +73,7 @@ status는 두 Deployment의 rollout과 Ingress 상태를 확인한다. verify는
 | web rollout 실패 | kubectl -n analysis logs deployment/web -c migrate 로 DB 접속·DDL 권한 확인 |
 | ImagePullBackOff | Pod 이벤트에서 이미지 태그, 레지스트리 권한, 노드 아키텍처 확인 |
 | HTTPS 접속·POST 실패 | DNS·인증서·Ingress host, 브라우저 origin과 PUBLIC_ORIGIN 일치 여부 확인 |
-| 파일 업로드 실패 | web 로그, MinIO API endpoint와 버킷 리전·쓰기 권한 확인. Ingress 본문 크기 제한도 서비스의 8 MiB 요청 한도에 맞춘다. |
+| 파일 업로드 실패 | web 로그, MinIO API endpoint와 버킷 리전·쓰기 권한 확인. Ingress 본문 크기 제한도 업로드 경로에서 최소 1025 MiB로 설정한다(파일 1 GiB와 multipart 부가 정보). |
 | 요청이 대기 중이거나 분석 실패 | controller 로그와 analysis-runs의 Job·Pod 이벤트에서 런타임, 용량, 이미지 및 DNS 확인. 모델 응답 오류는 웹에서 모델 URL 및 키 확인 |
 
 진단용 kubectl 명령에도 설정 파일의 context를 `--context`로 지정한다. PostgreSQL과 버킷을 함께 백업해야 파일 목록과 실제 파일을 함께 복원할 수 있다.
@@ -129,3 +129,11 @@ Streamable HTTP는 type에 http 또는 streamable-http를 사용한다. stdio는
 JSON 보기·편집에서 단일 에이전트 설정을 변경할 수 있다. 기존 연결은 jsonrpc와 Authorization(Bearer)이 기본값이다. 키는 별도 입력란에서 관리한다. 테스트는 선택한 방식으로 상대 에이전트에 짧은 실제 메시지를 보내므로 호출 비용 또는 에이전트 동작이 발생할 수 있다. 연결 설정을 변경하면 다시 테스트한 후 저장한다.
 
     {"type":"stream","url":"https://agents.internal/rpc","authHeader":"X-API-Key"}
+
+### 대용량 파일
+
+파일당 1 GiB까지 업로드할 수 있다. 브라우저는 큰 파일을 단독 요청으로 보낸다. 웹은 multipart 파일을 임시 디스크에 스풀하고 PVC에 복사하거나 S3 멀티파트 업로드로 저장한다. 웹 Pod의 임시 디스크에는 동시에 전송하는 대형 파일들의 합계만큼 여유가 필요하다. 설치 도구가 생성하는 Ingress에는 ingress-nginx 본문 크기 1025m와 요청 버퍼링 비활성화 설정이 포함된다. 다른 Ingress나 앞단 프록시에서는 해당 제품의 본문 크기·시간 제한을 설정한다.
+
+분석 Job은 공간 전체를 준비하므로 입력·중간 파일·산출물의 합이 작업 디스크 안에 들어야 한다. 기본 분석 작업 공간은 4 GiB이고 기존 워크스페이스 PVC 용량은 자동 확장되지 않는다. 워커 메모리 기본 한도는 1 GiB이므로 대형 CSV나 Parquet은 배치·행 그룹 단위로 처리한다. 큰 단일 파일의 업로드가 중단되면 해당 파일을 처음부터 다시 보낸다.
+
+실제 경계값 회귀 검사는 전용 빈 DB에 마이그레이션을 적용한 후 저장소 루트에서 `PYTHONPATH=. python tests/large_file.py`로 실행한다. Python과 Pi CLI는 일반 통합 테스트와 같은 환경을 사용한다. 로컬 파일 저장 모드에서는 테스트용 임시 디스크 여유 공간을 6 GiB 이상 확보한다.

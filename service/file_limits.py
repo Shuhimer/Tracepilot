@@ -1,0 +1,2 @@
+FILE_LIMIT = 1024 ** 3
+IO_CHUNK = 1024 ** 2

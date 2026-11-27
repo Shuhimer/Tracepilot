@@ -48,6 +48,9 @@ if (uploadBox) {
   uploadBox.onsubmit=async e=>{
     e.preventDefault();
     if (reading || !(pending.size || dirs.size)) return;
+    for(const [path,file] of pending){
+      if(file.size>1024**3){status.textContent=path+' · 파일당 1 GiB까지 업로드할 수 있습니다.';return;}
+    }
     const batches=[];
     let entries=[], bytes=0;
     function queue(kind,path,file){
@@ -75,7 +78,7 @@ if (uploadBox) {
         const chatForm=document.querySelector('#compose');
         response=await fetch(uploadBox.action,{method:'POST',body:data,headers:chatForm?{Accept:'application/json'}:{}});
 
-        if (!response.ok) throw Error(response.status===413?'파일 하나가 업로드 한도를 초과했습니다.':'업로드 실패 · 파일 충돌이나 분석 진행 여부를 확인하세요.');
+        if (!response.ok) throw Error(response.status===413?'업로드 요청이 거부되었습니다. 파일당 1 GiB 한도와 Ingress 요청 한도를 확인하세요.':'업로드 실패 · 파일 충돌이나 분석 진행 여부를 확인하세요.');
         if(chatForm){
           const {storage}=await response.json();
           chatForm.dataset.space=storage;

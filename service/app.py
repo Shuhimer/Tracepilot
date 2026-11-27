@@ -1,4 +1,6 @@
 from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse
+from .file_limits import FILE_LIMIT, IO_CHUNK
+from io import BytesIO
 from .review import compare_reports
 from .charts import chart_view
 import mistune
@@ -191,20 +193,40 @@ def explore(sid):
     return render_template("files.html",store=store,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
-def file_bytes(c,sid,path):
-    row=c.execute("SELECT f.blob,d.csv_text FROM workspace_file f LEFT JOIN dataset d ON d.id=f.legacy_id WHERE f.storage_id=%s AND path=%s",(sid,path)).fetchone()
+def open_workspace_file(c,sid,path):
+    row=c.execute("SELECT f.blob,d.csv_text FROM workspace_file f LEFT JOIN dataset d ON d.id=f.legacy_id WHERE f.storage_id=%s AND f.path=%s",(sid,path)).fetchone()
     if not row: abort(404)
-    return blobs.read(sid,row["blob"]) if row["blob"] else row["csv_text"].encode()
+    if row["blob"]: return blobs.open_blob(sid,row["blob"])
+    data=row["csv_text"].encode()
+    return BytesIO(data),len(data)
+
+
+def file_response(opened,*,name=None,image=False):
+    from flask import send_file
+    stream,size=opened
+    if name:
+        response=send_file(stream,as_attachment=True,download_name=name,mimetype="application/octet-stream",conditional=False)
+    else:
+        prefix=stream.read(12) if image else b""
+        mime=raster(prefix) if image else "application/octet-stream"
+        if not mime:
+            stream.close()
+            abort(415)
+        def chunks():
+            if prefix: yield prefix
+            while chunk:=stream.read(IO_CHUNK): yield chunk
+        response=Response(chunks(),mimetype=mime)
+        response.call_on_close(stream.close)
+    response.content_length=size
+    return response
 
 
 @app.get("/storage/<uuid:sid>/download")
 def download(sid):
-    from flask import send_file
-    from io import BytesIO
     path=valid_path(request.args["path"])
     with db() as c:
         accessible_storage(c,sid)
-        return send_file(BytesIO(file_bytes(c,sid,path)),as_attachment=True,download_name=PurePosixPath(path).name,mimetype="application/octet-stream")
+        return file_response(open_workspace_file(c,sid,path),name=PurePosixPath(path).name)
 
 
 def raster(data):
@@ -225,7 +247,7 @@ def image_response(data):
 def preview(sid):
     with db() as c:
         accessible_storage(c,sid)
-        return image_response(file_bytes(c,sid,valid_path(request.args["path"])))
+        return file_response(open_workspace_file(c,sid,valid_path(request.args["path"])),image=True)
 
 
 def writable(c,sid):
@@ -256,6 +278,7 @@ def personal_space(c):
 @app.post("/storage/personal/files", defaults={"sid":None})
 @app.post("/storage/<uuid:sid>/files")
 def upload(sid):
+    request.max_content_length=FILE_LIMIT+IO_CHUNK  # Multipart metadata budget.
     folder=valid_path(request.form.get("folder",""),empty=True)
     sources=request.files.getlist("file")
     directories=request.form.getlist("directory")
@@ -274,11 +297,13 @@ def upload(sid):
         for source in sources:
             path=destination(source.filename)
             check_destination(c,sid,path,replace=True)
-            data=source.read()
+            size=source.stream.seek(0,os.SEEK_END)
+            if size>FILE_LIMIT: abort(413)
+            source.stream.seek(0)
             blob=uuid4()
-            blobs.put(sid,blob,data)
+            blobs.put(sid,blob,source.stream)
             c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
-                ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,len(data)))
+                ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,size))
     if request.headers.get("Accept")=="application/json":
         return jsonify(storage=str(sid))
     return redirect(url_for("explore",sid=sid,folder=folder))
@@ -721,7 +746,7 @@ def chat_image(rid,index):
             WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'""",(rid,g.owner)).fetchone()
         images=(row["interaction"] or {}).get("images",[]) if row else []
         if index>=len(images): abort(404)
-        return image_response(blobs.read(row["storage_id"],images[index]["blob"]))
+        return file_response(blobs.open_blob(row["storage_id"],images[index]["blob"]),image=True)
 
 
 @app.post("/publish/<uuid:rid>")
@@ -795,14 +820,19 @@ def worker_file(rid):
     path=valid_path(request.args["path"])
     with db() as c:
         storage=active_run(c,rid)["storage_id"]
-        if request.method=="GET": return Response(file_bytes(c,storage,path),mimetype="application/octet-stream")
-        data=request.get_data()
+        if request.method=="GET": return file_response(open_workspace_file(c,storage,path))
+        size=0
         blob=None
         if request.method=="PUT":
             blob=uuid4()
-            blobs.put(storage,blob,data)
+            request.max_content_length=FILE_LIMIT
+            size=request.content_length
+            if size is None: abort(411)
+            if size>FILE_LIMIT: abort(413)
+            from werkzeug.wsgi import LimitedStream
+            blobs.put(storage,blob,LimitedStream(request.stream,size))
         c.execute("""INSERT INTO workspace_change VALUES (%s,%s,%s,%s)
-            ON CONFLICT(run_id,path) DO UPDATE SET blob=excluded.blob,size_bytes=excluded.size_bytes""",(rid,path,blob,len(data)))
+            ON CONFLICT(run_id,path) DO UPDATE SET blob=excluded.blob,size_bytes=excluded.size_bytes""",(rid,path,blob,size))
     return "",204
 
 
@@ -836,8 +866,11 @@ def interaction_metadata(c,rid,sid,value):
             blob=c.execute("""SELECT blob FROM (SELECT blob,0 AS priority FROM workspace_change WHERE run_id=%s AND path=%s
                 UNION ALL SELECT blob,1 FROM workspace_file WHERE storage_id=%s AND path=%s) refs ORDER BY priority LIMIT 1""",
                 (rid,path,sid,path)).fetchone()
-            if blob and blob["blob"] and raster(blobs.read(sid,blob["blob"])):
-                meta["images"].append({"path":path,"blob":str(blob["blob"])})
+            if blob and blob["blob"]:
+                stream,_=blobs.open_blob(sid,blob["blob"])
+                try:
+                    if raster(stream.read(12)): meta["images"].append({"path":path,"blob":str(blob["blob"])})
+                finally: stream.close()
     return meta
 
 

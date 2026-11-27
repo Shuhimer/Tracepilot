@@ -68,7 +68,11 @@ def ingress(config):
     paths = [{"path": path, "pathType": "Exact" if path == "/" else "Prefix",
               "backend": {"service": {"name": "web", "port": {"number": 8080}}}} for path in public]
     return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",
-            "metadata": {"name": "tracepilot", "namespace": "analysis"},
+            "metadata": {"name": "tracepilot", "namespace": "analysis",
+                         "annotations":{"nginx.ingress.kubernetes.io/proxy-body-size":"1025m",
+                                        "nginx.ingress.kubernetes.io/proxy-request-buffering":"off",
+                                        "nginx.ingress.kubernetes.io/proxy-read-timeout":"900",
+                                        "nginx.ingress.kubernetes.io/proxy-send-timeout":"900"}},
             "spec": {"ingressClassName": config["ingress_class"],
                      "tls": [{"hosts": [host], "secretName": config["tls_secret"]}],
                      "rules": [{"host": host, "http": {"paths": paths}}]}}

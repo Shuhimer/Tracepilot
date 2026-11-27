@@ -20,18 +20,18 @@ def schedule(core,batch,run,probe=False):
     rid = str(run["id"])
     name = ("probe-" if probe else "run-")+rid
     if probe or os.getenv("S3_BUCKET"):
-        volume={"emptyDir":{"sizeLimit":"2Gi"}}
+        volume={"emptyDir":{"sizeLimit":"2Gi" if probe else "4Gi"}}
     else:
         pvc = "data-"+str(run["storage_id"])
         volume={"persistentVolumeClaim":{"claimName":pvc}}
         ensure(core.create_namespaced_persistent_volume_claim,{
             "metadata":{"name":pvc},"spec":{"accessModes":["ReadWriteOncePod"],
-            "storageClassName":os.environ["STORAGE_CLASS"],"resources":{"requests":{"storage":"2Gi"}}}})
+            "storageClassName":os.environ["STORAGE_CLASS"],"resources":{"requests":{"storage":"4Gi"}}}})
     env = {"RUN_URL":os.environ["INTERNAL_URL"]+"/internal/"+rid,"RUN_TOKEN":token(rid),"MODEL_ID":os.environ["MODEL_ID"]}
     container = {"name":"analysis","image":os.environ["WORKER_IMAGE"],"command":["python","-m","service.worker"],
         "env":[{"name":k,"value":v} for k,v in env.items()],
         "securityContext":{"allowPrivilegeEscalation":False,"readOnlyRootFilesystem":True,"capabilities":{"drop":["ALL"]}},
-        "resources":{"limits":{"cpu":"1","memory":"1Gi","ephemeral-storage":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}},
+        "resources":{"limits":{"cpu":"1","memory":"1Gi","ephemeral-storage":"1Gi" if probe else "5Gi"},"requests":{"cpu":"100m","memory":"256Mi"}},
         "volumeMounts":[{"name":"workspace","mountPath":"/workspace"},{"name":"tmp","mountPath":"/tmp"}]}
     if probe:
         container["command"]=["python","-m","service.mcp_probe"]
