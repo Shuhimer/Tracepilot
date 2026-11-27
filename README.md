@@ -106,9 +106,9 @@ Prism(data-viz-service)의 대표 차트와 컬럼 매핑을 참고한다. repor
 
 ### A2A 에이전트 연결
 
-설치 설정 파일의 env에 다음 문자열을 추가해 에이전트 여러 개를 등록한다. 각 url은 A2A 0.3 JSON-RPC 엔드포인트이며 key_env는 선택적인 Bearer 토큰 환경 변수 이름이다.
+설치 설정 파일의 env에 다음 문자열을 추가해 에이전트 여러 개를 등록한다. 각 url은 A2A 0.3 JSON-RPC 엔드포인트이며 key_env는 선택적인 인증키 환경 변수 이름이다. auth_header의 기본값은 Authorization(Bearer)이고, transport의 기본값은 jsonrpc다.
 
     "A2A_AGENTS_JSON": "{\"research\":{\"label\":\"자료 조사\",\"url\":\"https://research.example/a2a\",\"key_env\":\"RESEARCH_TOKEN\"},\"review\":{\"label\":\"보고서 검토\",\"url\":\"https://review.example/rpc\"}}",
     "RESEARCH_TOKEN": "실제 접근 토큰"
 
-새 대화에서는 사용 가능한 MCP·A2A 연결이 모두 선택된다. 추론 수준 옆의 ‘세부 설정’에서 개별 연결을 해제할 수 있다. 요청마다 주 모델은 하나이며, 선택된 A2A 상대에게 모델이 a2a_message 도구로 텍스트를 보낼 수 있다. 웹 프록시가 실행별 선택 목록을 확인하고 message/send를 호출한다. 상대에게 보낸 텍스트는 해당 서비스로 전달된다. 동기식 텍스트 응답과 Task 응답에 포함된 텍스트를 읽으며 장기 작업의 후속 폴링·스트리밍은 지원 범위 밖이다. 모델 프록시와 A2A 호출은 실행당 40회 한도를 공유한다.
+새 대화에서는 사용 가능한 MCP·A2A 연결이 모두 선택된다. 추론 수준 옆의 ‘세부 설정’에서 개별 연결을 해제할 수 있다. 요청마다 주 모델은 하나이며, 선택된 A2A 상대에게 모델이 a2a_message 도구로 텍스트를 보낼 수 있다. 웹 프록시가 실행별 선택 목록을 확인하고 선택한 방식으로 message/send 또는 message/stream을 호출한다. 상대에게 보낸 텍스트는 해당 서비스로 전달된다. 단일 응답의 텍스트와 Task 산출물을 읽거나 SSE 상태·산출물 이벤트를 수집해 Pi에 반환한다. 장기 작업의 후속 폴링은 지원하지 않는다. 모델 프록시와 A2A 호출은 실행당 40회 한도를 공유한다.

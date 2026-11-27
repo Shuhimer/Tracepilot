@@ -879,7 +879,7 @@ def remote_mcp(rid,server):
 
 @app.post("/internal/<uuid:rid>/a2a")
 def ask_agent(rid):
-    import requests
+    from . import a2a_client
     body=request.get_json()
     if not isinstance(body,dict): abort(400)
     target=body.get("agent")
@@ -890,38 +890,8 @@ def ask_agent(rid):
         if not isinstance(message,str) or not 0<len(message.strip())<=16000: abort(400)
         if not c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id",(rid,)).fetchone(): abort(429)
     peer=catalog.entry(settings,catalog.agents,target)
-    key=connections.credential(peer)
-    headers={"Authorization":"Bearer "+key} if key else {}
-    rpc_id=str(uuid4())
-    rpc={"jsonrpc":"2.0","id":rpc_id,"method":"message/send","params":{
-        "message":{"kind":"message","role":"user","messageId":str(uuid4()),"parts":[{"kind":"text","text":message}]},
-        "configuration":{"blocking":True}}}
-    try:
-        with connections.post(peer,peer["url"],json=rpc,headers=headers,timeout=(5,50),stream=True) as upstream:
-            if upstream.status_code!=200: abort(502)
-            data=bytearray()
-            for chunk in upstream.iter_content(16384):
-                data.extend(chunk)
-                if len(data)>512000: abort(502)
-            response=json.loads(data)
-    except (requests.RequestException, ValueError,OSError): abort(502)
-    if not isinstance(response,dict) or response.get("id")!=rpc_id or not isinstance(response.get("result"),dict): abort(502)
-    result=response["result"]
-    status=result.get("status",{})
-    if not isinstance(status,dict): abort(502)
-    if result.get("kind")=="message":
-        sources=[result]
-    elif result.get("kind")=="task":
-        artifacts=result.get("artifacts",[])
-        if not isinstance(artifacts,list): abort(502)
-        sources=[*artifacts,status.get("message",{})]
-    else: abort(502)
-    texts=[]
-    for source in sources:
-        if not isinstance(source,dict) or not isinstance(source.get("parts",[]),list): abort(502)
-        texts.extend(part["text"] for part in source.get("parts",[]) if isinstance(part,dict)
-                     and part.get("kind")=="text" and isinstance(part.get("text"),str))
-    return jsonify(text="\n".join(texts)[:32000],state=status.get("state"))
+    try: return jsonify(a2a_client.send(peer,message))
+    except a2a_client.AgentError as error: return jsonify(message=str(error)),502
 
 
 @app.post("/internal/<uuid:rid>/v1/chat/completions")

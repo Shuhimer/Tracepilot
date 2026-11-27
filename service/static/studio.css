@@ -93,5 +93,5 @@ body{font-family:Inter,"Noto Sans KR",system-ui,sans-serif}
 .connection-card .connection-action{font-size:.88rem;padding:3px 10px}.connection-empty{grid-column:1/-1;color:var(--muted)}
 .connection-identity{max-width:100%}.connection-dialog .danger{color:white}
 
-.connection-editor #mcp-json-panel[hidden],.connection-editor [data-transport][hidden]{display:none}
-#mcp-json-panel textarea{width:100%;font-family:ui-monospace,monospace}
+.connection-editor #a2a-json-panel[hidden],.connection-editor #mcp-json-panel[hidden],.connection-editor [data-transport][hidden]{display:none}
+#a2a-json-panel textarea,#mcp-json-panel textarea{width:100%;font-family:ui-monospace,monospace}

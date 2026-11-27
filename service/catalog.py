@@ -1,7 +1,7 @@
 """Operator-configured models and worker resources. Only labels reach the browser."""
 import json
 import os
-from .connections import credential
+from .connections import AUTH_HEADERS,credential
 from urllib.parse import urlsplit
 
 models = json.loads(os.getenv("MODELS_JSON", "{}"))
@@ -11,6 +11,8 @@ servers = json.loads(os.getenv("MCP_SERVERS_JSON", "{}"))
 
 agents = json.loads(os.getenv("A2A_AGENTS_JSON", "{}"))
 for entry in agents.values():
+    if entry.get("transport","jsonrpc") not in ("jsonrpc","stream") or entry.get("auth_header","Authorization") not in AUTH_HEADERS:
+        raise ValueError("Invalid A2A transport or authentication header")
     url=urlsplit(entry["url"])
     if url.scheme not in ("http","https") or not url.hostname or url.username or url.password:
         raise ValueError("A2A agents require a configured HTTP(S) JSON-RPC endpoint")

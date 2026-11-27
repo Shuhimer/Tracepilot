@@ -14,7 +14,7 @@
 {% if notice %}<p role="status" class="connection-notice">{{notice}}</p>{% endif %}
 <ul class="connection-cards">{% for row in entries if not group or row.kind==group %}
 <li class="connection-card"><div class="connection-identity"><small>{{kinds[row.kind]}}</small><strong>{{row.label}} {% if row.kind=='models' and row.is_default %}<span class="connection-default">기본 모델</span>{% endif %}</strong>
-<span>{{(('SSE · ' if row.config.config.type=='sse' else 'HTTP · ')~row.config.config.url.split('?')[0] if row.config.config.url else 'stdio · '~row.config.config.command) if row.kind=='servers' else (row.config.id~' · ' if row.kind=='models' else '')~row.config.url.split('?')[0]}}</span></div>
+<span>{{(('SSE · ' if row.config.config.type=='sse' else 'HTTP · ')~row.config.config.url.split('?')[0] if row.config.config.url else 'stdio · '~row.config.config.command) if row.kind=='servers' else (row.config.id~' · ' if row.kind=='models' else ('SSE · ' if row.config.transport=='stream' else 'JSON-RPC · '))~row.config.url.split('?')[0]}}</span></div>
 <a id="edit-{{row.id}}" class="connection-action" aria-label="{{row.label}} 편집" href="{{url_for('manage_connections',scope=scope,edit=row.id,group=group or none)}}">편집</a></li>
 {% else %}<li class="connection-empty">등록된 {{kinds.get(group,'연결')}}이 없습니다.</li>{% endfor %}</ul>
 {% if mode!='list' %}<dialog class="connection-dialog" id="connection-dialog" aria-labelledby="connection-dialog-title" data-list="{{return_url}}" data-test="{{url_for('test_connection',scope=scope)}}">
@@ -38,8 +38,12 @@
 <label>도구 노출 방식<select name="exposure">{% for value in ['direct','deferred','codemode'] %}<option {% if row and row.config.config.exposure==value %}selected{% endif %}>{{value}}</option>{% endfor %}</select></label></div>
 <label id="mcp-json-panel" hidden>서버 설정 JSON<textarea name="mcp_json" rows="9" spellcheck="false" disabled></textarea><small>서버 한 개의 설정입니다. 인증키 값은 아래 입력란에서 관리하세요.</small></label>
 {% else %}
+{% if kind=='agents' %}<button type="button" id="toggle-a2a-json" aria-expanded="false">JSON 보기·편집</button>
+<div id="a2a-fields"><label>전송 방식<select name="transport"><option value="jsonrpc">JSON-RPC · 단일 응답</option><option value="stream" {% if row and row.config.transport=='stream' %}selected{% endif %}>JSON-RPC · SSE 스트리밍</option></select></label>{% endif %}
 {% if kind=='models' %}<label>모델 ID<input name="model_id" required value="{{values.get('model_id',row.config.id if row else '')}}"><small>제공자가 요청에 사용하는 모델 식별자입니다.</small></label>{% endif %}
 <label>엔드포인트 URL<input type="url" name="url" required value="{{values.get('url',row.config.url if row else '')}}" placeholder="{{'https://api.example.com/v1/chat/completions' if kind=='models' else 'https://agent.example.com/rpc'}}"><small>{{'공개 HTTPS 주소를 사용하세요.' if scope=='personal' else '웹 서비스에서 접근 가능한 주소를 입력하세요.'}}</small></label>
+{% if kind=='agents' %}<label>인증키 전달 방식<select name="auth_header">{% for header in ['Authorization','X-API-Key','Api-Key','X-Auth-Token','Private-Token'] %}<option value="{{header}}" {% if row and row.config.auth_header==header %}selected{% endif %}>{{'Authorization · Bearer' if header=='Authorization' else header}}</option>{% endfor %}</select></label></div>
+<label id="a2a-json-panel" hidden>에이전트 설정 JSON<textarea name="a2a_json" rows="7" spellcheck="false" disabled></textarea><small>인증키 값은 별도 입력란에서 관리하세요.</small></label>{% endif %}
 {% endif %}
 <div {% if kind=='servers' and scope=='shared' %}data-transport="remote"{% endif %}><label><span id="token-label">{{'MCP_TOKEN' if kind=='servers' else 'API 토큰'}}</span> <small>{{'저장됨 · 비워 두면 기존 토큰을 사용합니다.' if row and row.config.token else '선택 사항'}}</small><input type="password" name="token" autocomplete="new-password"></label>
 {% if row and row.config.token %}<label class="check"><input type="checkbox" name="clear_token" {% if values.get('clear_token') %}checked{% endif %}>저장된 토큰 제거</label>{% endif %}</div>
@@ -50,5 +54,5 @@
 <p id="test-status" role="status" aria-live="polite"></p>
 <div class="connection-actions"><button type="submit" {% if not row %}disabled{% endif %}>{{'변경 저장' if row else '연결 등록'}}</button><a href="{{return_url}}">취소</a>
 {% if row %}<a class="delete-link" href="{{url_for('manage_connections',scope=scope,remove=row.id,group=group or none)}}">연결 삭제</a>{% endif %}</div></form>
-{% if kind=='servers' %}<script src="/static/connection-args.js" defer></script>{% endif %}
+{% if kind=='servers' %}<script src="/static/connection-args.js" defer></script>{% elif kind=='agents' %}<script src="/static/a2a-settings.js" defer></script>{% endif %}
 {% endif %}</dialog><script src="/static/connection-dialog.js" defer></script>{% endif %}</div>{% endblock %}

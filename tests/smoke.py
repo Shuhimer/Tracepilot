@@ -72,6 +72,24 @@ def example_mcp():
     return Response("event: message\ndata: "+body+"\n\n",mimetype="text/event-stream")
 
 
+@provider.post("/agent")
+def example_agent():
+    rpc=request.json
+    if request.headers.get("X-API-Key")!="agent-key": return "",401
+    def reply(result):
+        return {"jsonrpc":"2.0","id":rpc["id"],"result":result}
+    if rpc["method"]=="message/send":
+        return reply({"kind":"message","parts":[{"kind":"text","text":"normal reply"}]})
+    assert rpc["method"]=="message/stream"
+    results=[
+        {"kind":"task","status":{"state":"working"}},
+        {"kind":"artifact-update","artifact":{"artifactId":"out","parts":[{"kind":"text","text":"A2A "}] }},
+        {"kind":"artifact-update","append":True,"artifact":{"artifactId":"out","parts":[{"kind":"text","text":"result"}]}},
+        {"kind":"status-update","status":{"state":"completed"},"final":True}
+    ]
+    return Response(("data: "+json.dumps(reply(result))+"\n\n" for result in results),mimetype="text/event-stream")
+
+
 @provider.post("/model")
 def model():
     if request.json["messages"]==[{"role":"user","content":"DENIED_REQUEST"}]: return "fixture-private-body",403
@@ -80,6 +98,12 @@ def model():
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
     latest=observed[-1][-1]
+    if latest["role"]=="tool" and "legacy SSE succeeded" in json.dumps(latest):
+        tool=next(t["function"] for t in request.json["tools"] if t["function"]["name"]=="a2a_message")
+        agent=tool["parameters"]["properties"]["agent"]["enum"][0]
+        call={"index":0,"id":"agent_call","type":"function","function":{"name":"a2a_message",
+              "arguments":json.dumps({"agent":agent,"message":"run fixture"})}}
+        return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     if latest["role"]=="tool" and "remote MCP tool succeeded" in json.dumps(latest):
         tool=next(t["function"]["name"] for t in request.json["tools"] if t["function"]["name"].endswith("__legacy_echo"))
         call={"index":0,"id":"legacy_echo","type":"function","function":{"name":tool,"arguments":"{}"}}
@@ -209,6 +233,13 @@ def main():
     proof=client.post(page+"shared/test",headers=operator,data=legacy_form).get_json()["id"]
     assert client.post(page+"shared",headers=operator,data={**legacy_form,"proof":proof}).status_code==302
     assert client.post(page+"shared/test",headers=operator,data={**legacy_form,"mcp_json":"{}"}).status_code==400
+    agent_url=remote["url"].replace("/mcp","/agent")
+    agent={"kind":"agents","label":"Peer","url":agent_url,"auth_header":"X-API-Key","token":"agent-key"}
+    assert client.post(page+"shared/test",headers=operator,data=agent).status_code==200
+    agent["a2a_json"]=json.dumps({"type":"stream","url":agent_url,"authHeader":"X-API-Key"})
+    assert client.post(page+"shared/test",headers=operator,data={**agent,"token":"wrong"}).status_code==422
+    proof=client.post(page+"shared/test",headers=operator,data=agent).get_json()["id"]
+    assert client.post(page+"shared",headers=operator,data={**agent,"proof":proof}).status_code==302
     directory="/admin/storage"
     assert client.get(directory,headers=bob).status_code==403
     assert client.post("/storage",data={"name":"engineering"},headers=bob).status_code==302
@@ -335,7 +366,8 @@ def main():
         assert "FIRST_REQUEST" in json.dumps(observed[-1])
         assert "FOLLOWUP_REQUEST" in json.dumps(observed[-1])
         assert "remote MCP tool succeeded" in json.dumps(observed[-1])
-        assert "legacy SSE succeeded" in json.dumps(observed[-1][-1])
+        assert "legacy SSE succeeded" in json.dumps(observed[-1])
+        assert "A2A result" in json.dumps(observed[-1][-1])
         with db() as c:
             assert c.execute("SELECT count(*) n FROM analysis_run WHERE session_id=%s",(path.split("/")[-1],)).fetchone()["n"]==2
     review=f"/runs/{report_id}/preview?path=report.json"

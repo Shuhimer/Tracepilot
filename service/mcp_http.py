@@ -8,16 +8,11 @@ import requests
 from flask import Response, abort, request
 from itsdangerous import BadSignature, URLSafeSerializer
 
-from .connections import credential, endpoint_request
+from .connections import auth_headers, endpoint_request
 
 
 def headers_for(peer):
-    headers={"Accept":"application/json, text/event-stream"}
-    token=credential(peer)
-    if token:
-        name=peer.get("auth_header","Authorization")
-        headers[name]="Bearer "+token if name=="Authorization" else token
-    return headers
+    return {"Accept":"application/json, text/event-stream",**auth_headers(peer)}
 
 
 def stream_chunks(response):

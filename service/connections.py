@@ -26,21 +26,30 @@ def credential(entry):
     return os.environ[entry["key_env"]] if entry.get("key_env") else ""
 
 
-MCP_AUTH_HEADERS=("Authorization","X-API-Key","Api-Key","X-Auth-Token","Private-Token")
+AUTH_HEADERS=("Authorization","X-API-Key","Api-Key","X-Auth-Token","Private-Token")
 
 
-def mcp_json_fields(form):
+def auth_headers(peer):
+    key=credential(peer)
+    if not key: return {}
+    name=peer.get("auth_header","Authorization")
+    return {name:"Bearer "+key if name=="Authorization" else key}
+
+
+def connection_json_fields(form,kind):
+    agent=kind=="agents"
     try:
-        cfg=json.loads(form["mcp_json"])
+        cfg=json.loads(form["a2a_json" if agent else "mcp_json"])
         if not isinstance(cfg,dict): raise ValueError()
         transport=cfg["type"]
         allowed={"type","exposure"} | ({"command","args"} if transport=="stdio" else {"url","authHeader"})
+        if agent: allowed={"type","url","authHeader"}
         if set(cfg)-allowed: raise ValueError()
         fields=form.copy()
         for key in ("command","argument","args","url","auth_header","exposure"):
             fields.poplist(key)
         if transport=="streamable-http": transport="http"
-        if transport not in ("stdio","http","sse"): raise ValueError()
+        if transport not in (("jsonrpc","stream") if agent else ("stdio","http","sse")): raise ValueError()
         fields["transport"]=transport
         for key,target in (("command","command"),("url","url"),("authHeader","auth_header"),("exposure","exposure")):
             if key in cfg:
@@ -49,12 +58,14 @@ def mcp_json_fields(form):
         fields["args"]=json.dumps(cfg.get("args",[]))
         return fields
     except (ValueError,KeyError,TypeError):
-        abort(400,description="MCP JSON의 전송 방식과 필드를 확인하세요. 인증키 값은 별도 입력란을 사용하세요.")
+        abort(400,description="JSON의 전송 방식과 필드를 확인하세요. 인증키 값은 별도 입력란을 사용하세요.")
 
 
 def form_config(form, kind, personal, previous):
-    if kind=="servers" and "mcp_json" in form: form=mcp_json_fields(form)
-    transport=form.get("transport","stdio")
+    if (kind=="servers" and "mcp_json" in form) or (kind=="agents" and "a2a_json" in form):
+        form=connection_json_fields(form,kind)
+    transport=form.get("transport","jsonrpc" if kind=="agents" else "stdio")
+    if kind=="agents" and transport not in ("jsonrpc","stream"): abort(400)
     if kind=="servers" and transport not in ("stdio","http","sse"): abort(400)
     stdio=kind=="servers" and transport=="stdio"
     if stdio:
@@ -73,6 +84,7 @@ def form_config(form, kind, personal, previous):
             abort(400,description="엔드포인트 주소를 확인하세요. 개인 연결에는 공개 HTTPS 주소를 사용합니다.")
         config={"url":url}
         if kind=="servers": config={"config":{"type":transport,"url":url,"exposure":"direct"}}
+        if kind=="agents" and transport=="stream": config["transport"]=transport
         if kind=="models":
             model=form.get("model_id","").strip()
             if not model: abort(400,description="모델 ID가 필요합니다.")
@@ -82,11 +94,12 @@ def form_config(form, kind, personal, previous):
         exposure=form.get("exposure","direct")
         if exposure not in ("direct","deferred","codemode"): abort(400)
         config["config"]["exposure"]=exposure
+    if kind in ("servers","agents"):
         header=form.get("auth_header","Authorization")
-        if header not in MCP_AUTH_HEADERS: abort(400)
+        if header not in AUTH_HEADERS: abort(400)
         if not stdio and header!="Authorization": config["auth_header"]=header
     token=form.get("token","")
-    if kind=="servers" and ("\n" in token or "\r" in token): abort(400)
+    if kind in ("servers","agents") and ("\n" in token or "\r" in token): abort(400)
     if token and stdio and not personal: abort(400,description="공용 stdio 명령은 사용자 워커에서 실행되므로 공용 비밀을 전달할 수 없습니다.")
     if token: config["token"]=cipher().encrypt(token.encode()).decode()
     elif previous.get("token") and not form.get("clear_token") and (kind!="servers" or bool(previous["config"].get("url"))==(not stdio)): config["token"]=previous["token"]
@@ -127,18 +140,17 @@ def same_config(a,b):
 
 
 def test_http(kind,config,personal):
-    from uuid import uuid4
-    identifier=str(uuid4())
-    if kind=="models":
-        content="Reply OK."
-        if config.get("image_input"):
-            pixel="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKUlEQVR4nO3NMQEAAAjDMEA50jHBvlRA07UVbbJ7AAAAAAAAAAAA8NcBn4kAwO7os6MAAAAASUVORK5CYII="
-            content=[{"type":"text","text":content},{"type":"image_url","image_url":{"url":"data:image/png;base64,"+pixel}}]
-        payload={"model":config["id"],"messages":[{"role":"user","content":content}]}
-    else:
-        payload={"jsonrpc":"2.0","id":identifier,"method":"message/send","params":{
-            "message":{"kind":"message","role":"user","messageId":identifier,"parts":[{"kind":"text","text":"Connection test. Reply OK."}]},
-            "configuration":{"blocking":True}}}
+    if kind=="agents":
+        from .a2a_client import AgentError,send
+        try: result=send({**config,"personal":personal},"Connection test. Reply OK.")
+        except AgentError as error: return False,str(error)
+        if result["state"]=="auth-required": return False,"상대 에이전트가 추가 인증을 요구합니다."
+        return True,"연결 테스트 성공"
+    content="Reply OK."
+    if config.get("image_input"):
+        pixel="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKUlEQVR4nO3NMQEAAAjDMEA50jHBvlRA07UVbbJ7AAAAAAAAAAAA8NcBn4kAwO7os6MAAAAASUVORK5CYII="
+        content=[{"type":"text","text":content},{"type":"image_url","image_url":{"url":"data:image/png;base64,"+pixel}}]
+    payload={"model":config["id"],"messages":[{"role":"user","content":content}]}
     key=credential(config)
     headers={"Authorization":"Bearer "+key} if key else {}
     try:
@@ -150,13 +162,7 @@ def test_http(kind,config,personal):
                 raw.extend(chunk)
                 if len(raw)>512000: return False,"테스트 응답이 너무 큽니다."
             result=json.loads(raw)
-        if kind=="models":
-            ok=isinstance(result["choices"][0]["message"],dict) and result["choices"][0]["message"].get("role")=="assistant"
-        else:
-            reply=result["result"]
-            ok=result.get("jsonrpc")=="2.0" and result.get("id")==identifier and (
-                reply.get("kind")=="message" and isinstance(reply.get("parts"),list) or
-                reply.get("kind")=="task" and reply.get("status",{}).get("state") in ("completed","working","submitted","input-required"))
+        ok=result["choices"][0]["message"].get("role")=="assistant"
         if ok: return True,"연결 테스트 성공"
     except (OSError,requests.RequestException):
         return False,"연결할 수 없습니다. 네트워크와 서버 주소를 확인하세요."

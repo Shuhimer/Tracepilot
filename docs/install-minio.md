@@ -121,3 +121,11 @@ status는 두 Deployment의 rollout과 Ingress 상태를 확인한다. verify는
     {"type":"sse","url":"https://mcp.internal/sse","authHeader":"X-API-Key","exposure":"direct"}
 
 Streamable HTTP는 type에 http 또는 streamable-http를 사용한다. stdio는 command와 문자열 배열 args를 사용한다. 인증키 값은 JSON 외부의 암호 입력란에서 입력·변경·제거한다. 변경한 설정을 테스트하고 저장한다. 구형 SSE는 연결당 웹 요청 하나를 열어 두므로 웹 서버의 동시 요청 용량에 모델 요청과 MCP POST 요청 여유를 둔다.
+
+### A2A 연결과 JSON 편집
+
+내 연결 또는 공용 연결 관리에서 A2A 에이전트를 추가한다. A2A v0.3 JSON-RPC 엔드포인트의 전체 URL을 입력한다. 단일 응답은 message/send, SSE 스트리밍은 message/stream을 사용한다. 스트리밍에서는 텍스트 결과 조각을 합쳐 Pi 도구에 반환한다. 인증키는 선택 사항이며 Bearer 또는 제공되는 API 키 헤더 중 하나를 선택한다. 폐쇄망 내부 주소는 관리자가 공용 연결로 등록한다.
+
+JSON 보기·편집에서 단일 에이전트 설정을 변경할 수 있다. 기존 연결은 jsonrpc와 Authorization(Bearer)이 기본값이다. 키는 별도 입력란에서 관리한다. 테스트는 선택한 방식으로 상대 에이전트에 짧은 실제 메시지를 보내므로 호출 비용 또는 에이전트 동작이 발생할 수 있다. 연결 설정을 변경하면 다시 테스트한 후 저장한다.
+
+    {"type":"stream","url":"https://agents.internal/rpc","authHeader":"X-API-Key"}

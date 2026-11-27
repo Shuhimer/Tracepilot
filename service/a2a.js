@@ -19,7 +19,10 @@ export default function register(pi) {
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.RUN_TOKEN},
         body: JSON.stringify(args)
       });
-      if (!response.ok) throw new Error('A2A 요청 실패 (' + response.status + ')');
+      if (!response.ok) {
+        const problem=await response.json().catch(()=>({}));
+        throw new Error(problem.message || 'A2A 요청 실패 (' + response.status + ')');
+      }
       const {text, state} = await response.json();
       return {content: [{type: 'text', text: [state, text].filter(Boolean).join('\n') || '빈 응답'}], details: {agent: args.agent}};
     }
