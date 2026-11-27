@@ -1,2 +1,11 @@
 /tracepilot.local.json
 __pycache__/
+*.py[cod]
+/captures/*
+!/captures/responsive-audit/
+!/captures/split-workspace/
+/captures/split-workspace/*
+!/captures/split-workspace/grid-side-preview.png
+!/captures/split-workspace/grid-docked-preview.png
+/examples/sales/execution.png
+/examples/sales/published.png

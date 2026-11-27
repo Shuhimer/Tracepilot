@@ -1,8 +1,10 @@
 from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse
+from .model_usage import StreamUsage
 from .file_limits import FILE_LIMIT, IO_CHUNK
 from io import BytesIO
 from .review import compare_reports
 from .charts import chart_view
+import re
 import mistune
 import nh3
 from .report_schema import valid_report
@@ -59,7 +61,11 @@ def headers(response):
     if request.endpoint != "plotly_asset" or response.status_code not in (200,304):
         response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'"
+    conversation_page = request.endpoint == "conversation" or (
+        request.endpoint == "home" and request.args.get("view", "home") == "home"
+    )
+    ancestors = "'self'" if conversation_page and response.status_code == 200 else "'none'"
+    response.headers["Content-Security-Policy"] = f"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors {ancestors}; form-action 'self'"
     return response
 
 
@@ -82,7 +88,7 @@ def health():
 
 def recent_sessions(c):
     return c.execute("""SELECT a.id,s.name,a.expires_at,latest.status,a.title AS topic
-            FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id
+            FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id
             LEFT JOIN LATERAL (SELECT status FROM analysis_run WHERE session_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1) latest ON true
             WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC""",(g.owner,)).fetchall()
 
@@ -91,7 +97,7 @@ def recent_sessions(c):
 def page_sidebar():
     if request.endpoint not in {"explore","admin_storage","published","manage_connections"}: return {}
     with db() as c:
-        return {"sidebar_spaces":c.execute("SELECT id,name FROM personal_storage WHERE owner_id=%s ORDER BY name",(g.owner,)).fetchall(),
+        return {"sidebar_spaces":visible_stores(c),
                 "sessions":recent_sessions(c)}
 
 
@@ -100,10 +106,10 @@ def home():
     view = request.args.get("view","home")
     if view not in ("home","files","chats","reports"): abort(404)
     with db() as c:
-        stores = c.execute("SELECT * FROM personal_storage WHERE owner_id=%s ORDER BY name", (g.owner,)).fetchall()
+        stores = visible_stores(c)
         sessions = recent_sessions(c)
         questions = c.execute("""SELECT r.id,r.session_id,s.name,r.interaction->>'question' AS question
-            FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id JOIN personal_storage s ON s.id=a.storage_id
+            FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id JOIN personal_storage s ON s.id=a.storage_id
             WHERE a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded' AND r.interaction->>'question' IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM analysis_run reply WHERE reply.session_id=a.id AND reply.request_key=r.id)
             ORDER BY r.created_at,r.id""",(g.owner,)).fetchall() if view in ("home","chats") else []
@@ -111,8 +117,9 @@ def home():
         if view=="home": labels,defaults=catalog.available(c,g.owner)
     if view == "home":
         space = request.args.get("space")
-        current = next((store for store in stores if str(store["id"]) == space or (not space and store["is_personal_default"])), None)
+        current = next((store for store in stores if str(store["id"]) == space or (not space and store["role"]=="owner" and store["is_personal_default"])), None)
         if space and not current: abort(404)
+        if current and current["role"]=="viewer": return redirect(url_for("explore",sid=current["id"]))
         return render_template("session.html", session=None, current=current, runs=[], key=uuid4(),
                                sessions=sessions, stores=stores, questions=questions,catalog=labels,defaults=defaults,default_model=defaults["model"])
     return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs, questions=questions,pending_sessions={q["session_id"] for q in questions})
@@ -136,15 +143,48 @@ def valid_path(value, empty=False):
     return value
 
 
-def accessible_storage(c,sid,lock=False,owner_only=False):
-    sql = "SELECT * FROM personal_storage WHERE id=%s"
-    params = [sid]
-    if owner_only or not g.is_admin:
-        sql += " AND owner_id=%s"
-        params.append(g.owner)
-    row = c.execute(sql + (" FOR UPDATE" if lock else ""), params).fetchone()
+def visible_stores(c):
+    return c.execute("""SELECT s.*,a.role FROM personal_storage s JOIN workspace_access a ON a.storage_id=s.id
+                        WHERE a.member_id=%s ORDER BY s.name,s.id""",(g.owner,)).fetchall()
+
+
+def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=False):
+    if lock:
+        c.execute("SELECT id FROM personal_storage WHERE id=%s FOR NO KEY UPDATE",(sid,))
+    row=c.execute("""SELECT s.*,a.role FROM personal_storage s LEFT JOIN workspace_access a
+                     ON a.storage_id=s.id AND a.member_id=%s WHERE s.id=%s""",(g.owner,sid)).fetchone()
     if not row: abort(404)
+    role=row["role"]
+    if owner_only:
+        allowed=role=="owner"
+    elif analysis:
+        allowed=role in ("owner","editor")
+    else:
+        allowed=g.is_admin or role in (("editor","owner") if edit else ("viewer","editor","owner"))
+    if not allowed: abort(404)
     return row
+
+
+@app.post("/storage/<uuid:sid>/sharing")
+def share_workspace(sid):
+    member=request.form.get("member","").strip()
+    role=request.form.get("role","")
+    with db() as c:
+        accessible_storage(c,sid,lock=True,owner_only=True)
+        if member==g.owner or role not in ("viewer","editor","remove") or not member or (role!="remove" and member not in users):
+            abort(400)
+        if role=="remove":
+            c.execute("DELETE FROM workspace_share WHERE storage_id=%s AND member_id=%s",(sid,member))
+        else:
+            c.execute("""INSERT INTO workspace_share VALUES (%s,%s,%s) ON CONFLICT(storage_id,member_id)
+                         DO UPDATE SET role=excluded.role""",(sid,member,role))
+        if role!="editor":
+            c.execute("""UPDATE analysis_run r SET access_revoked=true,
+                status=CASE WHEN status='queued' THEN 'canceled' ELSE status END,
+                failure_reason='워크스페이스 분석 권한이 회수되었습니다.'
+                FROM analysis_session a WHERE r.session_id=a.id AND a.storage_id=%s
+                AND a.owner_id=%s AND r.status IN ('queued','running')""",(sid,member))
+    return redirect(url_for("explore",sid=sid))
 
 
 @app.get("/admin/storage")
@@ -177,6 +217,7 @@ def explore(sid):
     prefix=folder+"/" if folder else ""
     with db() as c:
         store=accessible_storage(c,sid)
+        grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"]=="owner" else []
         query=request.args.get("find","").strip()[:1024]
         matches=matching_files(c,sid,query) if query else []
         rows=c.execute("SELECT path,size_bytes FROM workspace_file WHERE storage_id=%s AND starts_with(path,%s) ORDER BY path",(sid,prefix)).fetchall()
@@ -190,7 +231,7 @@ def explore(sid):
         name=row["path"][len(prefix):]
         if "/" in name: dirs.add(name.split("/")[0])
         else: files.append(dict(row,name=name))
-    return render_template("files.html",store=store,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
+    return render_template("files.html",store=store,grants=grants,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
 def open_workspace_file(c,sid,path):
@@ -251,9 +292,62 @@ def preview(sid):
 
 
 def writable(c,sid):
-    accessible_storage(c,sid,lock=True)
+    accessible_storage(c,sid,lock=True,edit=True)
     if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
         abort(409,description="분석이 끝나면 다시 시도하세요.")
+
+
+def referenced_blobs(c,sid):
+    rows=c.execute("""SELECT blob::text AS id FROM workspace_file WHERE storage_id=%s AND blob IS NOT NULL
+        UNION SELECT d.blob::text FROM workspace_change d JOIN analysis_run r ON r.id=d.run_id
+            WHERE r.storage_id=%s AND d.blob IS NOT NULL
+        UNION SELECT image->>'blob' FROM analysis_run r,
+            LATERAL jsonb_array_elements(r.interaction->'images') image WHERE r.storage_id=%s""",(sid,sid,sid))
+    return {row["id"] for row in rows}
+
+
+@app.route("/storage/<uuid:sid>/cleanup",methods=["GET","POST"])
+def cleanup_storage(sid):
+    import heapq
+    from botocore.exceptions import BotoCoreError, ClientError
+    from itsdangerous import BadSignature, URLSafeSerializer
+    signer=URLSafeSerializer(os.environ["WORKER_SECRET"],salt=f"cleanup/{sid}/{g.owner}")
+    with db() as c:
+        store=accessible_storage(c,sid,owner_only=True,lock=True)
+        if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
+            return render_template("cleanup.html",store=store,busy=True),409 if request.method=="POST" else 200
+        if request.method=="POST":
+            if request.form.get("confirm")!="delete": abort(400)
+            try:
+                selected={UUID(signer.loads(value)) for value in request.form.getlist("selected")}
+            except (BadSignature,ValueError,TypeError):
+                abort(400)
+            if not 0<len(selected)<=100: abort(400)
+            live=referenced_blobs(c,sid)
+            removed=skipped=0
+            for blob in selected:
+                if str(blob) in live:
+                    skipped+=1
+                    continue
+                try:
+                    blobs.remove(sid,blob)
+                except (OSError,BotoCoreError,ClientError):
+                    app.logger.exception("Workspace object cleanup failed for %s",sid)
+                    return render_template("cleanup.html",store=store,error=f"{removed}개 처리 후 저장소 삭제에 실패했습니다. 목록을 다시 확인하세요."),503
+                c.execute("DELETE FROM workspace_blob_name WHERE storage_id=%s AND blob=%s",(sid,blob))
+                removed+=1
+            return redirect(url_for("cleanup_storage",sid=sid,removed=removed,skipped=skipped))
+        live=referenced_blobs(c,sid)
+        after=request.args.get("after","")
+        try:
+            candidates=heapq.nsmallest(101,(o for o in blobs.inventory(sid)
+                if str(o[0]) not in live and str(o[0])>after))
+        except (OSError,BotoCoreError,ClientError):
+            return render_template("cleanup.html",store=store,error="저장소 목록을 조회할 수 없습니다. 접근 권한을 확인하세요."),503
+        page=candidates[:100]
+        names={r["blob"]:r["path"] for r in c.execute("SELECT blob,path FROM workspace_blob_name WHERE storage_id=%s AND blob=ANY(%s::uuid[])",(sid,[o[0] for o in page]))}
+        items=[dict(id=str(blob),path=names.get(blob),size=size,modified=modified,proof=signer.dumps(str(blob))) for blob,size,modified in page]
+    return render_template("cleanup.html",store=store,items=items,more=len(candidates)>len(page))
 
 
 def child_path(folder,name):
@@ -302,6 +396,7 @@ def upload(sid):
             source.stream.seek(0)
             blob=uuid4()
             blobs.put(sid,blob,source.stream)
+            c.execute("INSERT INTO workspace_blob_name VALUES (%s,%s,%s)",(sid,blob,path))
             c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
                 ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,size))
     if request.headers.get("Accept")=="application/json":
@@ -511,19 +606,27 @@ def selected_tools(c):
     return settings
 
 
+def chat_prompt():
+    prompt = request.form["prompt"].strip()
+    if not 0 < len(prompt) <= 16000:
+        abort(400)
+    if re.match(r"^/(?:[a-z-]+(?:\s|$)|$)", prompt, re.I):
+        abort(400, "슬래시 명령은 채팅 입력창의 명령 메뉴에서 실행하세요.")
+    return prompt
+
+
 @app.post("/sessions")
 def create_session():
     with db() as c:
         if request.form.get("storage"):
-            store=accessible_storage(c,request.form["storage"],owner_only=True)
+            store=accessible_storage(c,request.form["storage"],lock=True,analysis=True)
         else:
             store=personal_space(c)
         reference=request.form.get("reference","")
         if reference and not c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND path=%s",(store["id"],reference)).fetchone():
             abort(404)
         if "prompt" in request.form:
-            prompt=request.form["prompt"].strip()
-            if not 0 < len(prompt) <= 16000: abort(400)
+            prompt=chat_prompt()
             try: key=UUID(request.form["key"])
             except ValueError: abort(400)
             c.execute("INSERT INTO analysis_session(id,owner_id,storage_id,tool_settings) VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"],Jsonb(selected_tools(c))))
@@ -536,7 +639,7 @@ def create_session():
     return redirect(url_for("conversation",sid=row["id"],reference=reference or None))
 
 
-def preview_items(c,run):
+def preview_items(run,rows):
     items=[]
     rid=run["id"]
     if run["status"]=="succeeded":
@@ -545,7 +648,7 @@ def preview_items(c,run):
         for index,image in enumerate((run["interaction"] or {}).get("images",[])):
             items.append(dict(label=image["path"],kind="image",path=image["path"],url=url_for("chat_image",rid=rid,index=index)))
     if run["status"] in ("running","succeeded"):
-        for row in c.execute("SELECT path,kind,revision FROM run_preview WHERE run_id=%s ORDER BY path",(rid,)):
+        for row in rows:
             if items and any(item["path"]==row["path"] for item in items): continue
             items.append(dict(label=row["path"],kind=row["kind"],path=row["path"],url=url_for("preview_content",rid=rid,path=row["path"],v=row["revision"])))
     if "html" in run["prompt"].lower():
@@ -557,12 +660,12 @@ def preview_items(c,run):
 def preview_content(rid):
     path=valid_path(request.args["path"])
     with db() as c:
-        run=c.execute("""SELECT r.session_id,r.status,r.report FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
+        run=c.execute("""SELECT r.session_id,r.status,r.report,EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AS can_publish FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
             WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status IN ('running','succeeded')""",(rid,g.owner)).fetchone()
         if not run: abort(404)
         if path=="report.json" and run["status"]=="succeeded" and run["report"]:
             pub=c.execute("SELECT report,readers FROM publication WHERE source_session=%s AND owner_id=%s",(run["session_id"],g.owner)).fetchone()
-            return render_template("review.html",rid=rid,report=run["report"],readers=pub["readers"] if pub else [],
+            return render_template("review.html",rid=rid,can_publish=run["can_publish"],report=run["report"],readers=pub["readers"] if pub else [],
                                    comparison=compare_reports(pub["report"] if pub else None,run["report"]))
         row=c.execute("SELECT kind,body FROM run_preview WHERE run_id=%s AND path=%s",(rid,path)).fetchone()
         if not row: abort(404)
@@ -640,7 +743,7 @@ def stage_preview(rid):
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,s.name FROM analysis_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,s.name FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         direction=next((key for key in ("before","after","around") if key in request.args),None)
@@ -669,10 +772,19 @@ def conversation(sid):
         if request.args.get("fragment")!="1":
             labels,defaults=catalog.available(c,g.owner)
             sessions=recent_sessions(c)
-            stores=c.execute("SELECT id,name FROM personal_storage WHERE owner_id=%s ORDER BY name",(g.owner,)).fetchall()
+            stores=visible_stores(c)
+        events_by_run={}
+        previews_by_run={}
+        if runs:
+            run_ids=[run["id"] for run in runs]
+            for row in c.execute("SELECT run_id,path,kind,revision FROM run_preview WHERE run_id=ANY(%s::uuid[]) ORDER BY run_id,path",(run_ids,)):
+                previews_by_run.setdefault(row["run_id"],[]).append(row)
+            for event in c.execute("SELECT run_id,kind,body FROM chat_event WHERE run_id=ANY(%s::uuid[]) ORDER BY run_id,id",
+                                   (run_ids,)):
+                events_by_run.setdefault(event["run_id"],[]).append(event)
         for run in runs:
-            run["previews"]=preview_items(c,run)
-            run["events"]=c.execute("SELECT kind,body FROM chat_event WHERE run_id=%s ORDER BY id",(run["id"],)).fetchall()
+            run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))
+            run["events"]=events_by_run.get(run["id"],[])
             run["events"]=[{"kind":kind,"body":"".join(e["body"] for e in group)} if kind=="text" else
                            {"kind":kind,"body":"\n".join(e["body"] for e in group)}
                            for kind,group in groupby(run["events"],key=lambda e:e["kind"])]
@@ -686,7 +798,7 @@ def rename_conversation(sid):
     title=request.form.get("title","").strip()
     if not 0<len(title)<=100: abort(400)
     with db() as c:
-        if not c.execute("UPDATE analysis_session SET title=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
+        if not c.execute("UPDATE authorized_session SET title=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
                          (title,sid,g.owner)).fetchone(): abort(404)
     return redirect(url_for("conversation",sid=sid))
 
@@ -695,22 +807,20 @@ def rename_conversation(sid):
 def session_settings(sid):
     with db() as c:
         settings=selected_tools(c)
-        if not c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
+        if not c.execute("UPDATE authorized_session SET tool_settings=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
                          (Jsonb(settings),sid,g.owner)).fetchone(): abort(404)
     return redirect(url_for("conversation",sid=sid))
 
 
 @app.post("/sessions/<uuid:sid>")
 def submit(sid):
-    prompt = request.form["prompt"].strip()
-    if not 0 < len(prompt) <= 16000:
-        abort(400)
+    prompt = chat_prompt()
     try:
         with db() as c:
             key=UUID(request.form["key"])
             if "reasoning_effort" in request.form:
                 settings=selected_tools(c)
-                if not c.execute("SELECT id FROM analysis_session WHERE id=%s AND owner_id=%s AND expires_at>now() FOR UPDATE",(sid,g.owner)).fetchone(): abort(404)
+                if not c.execute("SELECT id FROM authorized_session WHERE id=%s AND owner_id=%s AND expires_at>now() FOR UPDATE",(sid,g.owner)).fetchone(): abort(404)
                 repeated=c.execute("SELECT 1 FROM analysis_run WHERE session_id=%s AND request_key=%s",(sid,key)).fetchone()
                 if not repeated:
                     c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s",(Jsonb(settings),sid))
@@ -725,7 +835,7 @@ def submit(sid):
 @app.post("/sessions/<uuid:sid>/answer/<uuid:rid>")
 def answer_question(sid,rid):
     with db() as c:
-        row=c.execute("""SELECT r.interaction FROM analysis_run r JOIN analysis_session a ON r.session_id=a.id
+        row=c.execute("""SELECT r.interaction FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
             WHERE a.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.id=%s AND r.status='succeeded'
             FOR UPDATE OF a""",(sid,g.owner,rid)).fetchone()
         if not row or not (row["interaction"] or {}).get("question"): abort(404)
@@ -742,7 +852,7 @@ def answer_question(sid,rid):
 @app.get("/runs/<uuid:rid>/images/<int:index>")
 def chat_image(rid,index):
     with db() as c:
-        row=c.execute("""SELECT r.storage_id,r.interaction FROM analysis_run r JOIN analysis_session a ON r.session_id=a.id
+        row=c.execute("""SELECT r.storage_id,r.interaction FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
             WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'""",(rid,g.owner)).fetchone()
         images=(row["interaction"] or {}).get("images",[]) if row else []
         if index>=len(images): abort(404)
@@ -756,8 +866,8 @@ def publish(rid):
         abort(400)
     with db() as c:
         pub = c.execute("""INSERT INTO publication(owner_id,source_session,report,readers)
-          SELECT owner_id,a.id,report,%s FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
-          WHERE r.id=%s AND owner_id=%s AND expires_at>now() AND status='succeeded' AND report IS NOT NULL
+          SELECT owner_id,a.id,report,%s FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+          WHERE r.id=%s AND owner_id=%s AND EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AND expires_at>now() AND status='succeeded' AND report IS NOT NULL
           ON CONFLICT(source_session) DO UPDATE SET report=excluded.report,readers=excluded.readers
           RETURNING id,report""", (readers,rid,g.owner)).fetchone()
         if not pub:
@@ -796,8 +906,8 @@ def active_run(c, rid):
     if not hmac.compare_digest(request.headers.get("Authorization",""), "Bearer " + token(rid)):
         abort(403)
     row = c.execute("""SELECT r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid
-        FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
-        WHERE r.id=%s AND status='running' AND a.expires_at>now()""", (rid,)).fetchone()
+        FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+        WHERE r.id=%s AND status='running' AND NOT r.access_revoked AND a.expires_at>now()""", (rid,)).fetchone()
     if not row:
         abort(404)
     return row
@@ -821,6 +931,10 @@ def worker_file(rid):
     with db() as c:
         storage=active_run(c,rid)["storage_id"]
         if request.method=="GET": return file_response(open_workspace_file(c,storage,path))
+        # A slow staging write can outlive the running status observed above.
+        # Hold the same storage lock used for cleanup until its manifest commits.
+        c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE",(storage,))
+        active_run(c,rid)
         size=0
         blob=None
         if request.method=="PUT":
@@ -831,6 +945,7 @@ def worker_file(rid):
             if size>FILE_LIMIT: abort(413)
             from werkzeug.wsgi import LimitedStream
             blobs.put(storage,blob,LimitedStream(request.stream,size))
+            c.execute("INSERT INTO workspace_blob_name VALUES (%s,%s,%s)",(storage,blob,path))
         c.execute("""INSERT INTO workspace_change VALUES (%s,%s,%s,%s)
             ON CONFLICT(run_id,path) DO UPDATE SET blob=excluded.blob,size_bytes=excluded.size_bytes""",(rid,path,blob,size))
     return "",204
@@ -934,10 +1049,13 @@ def completions(rid):
     with db() as c:
         settings=active_run(c,rid)["tool_settings"]
         selected=catalog.model(settings)
-        budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id", (rid,)).fetchone()
+        budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING model_calls", (rid,)).fetchone()
         if not budget:
             c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",("모델 호출 한도(40회)에 도달했습니다. 요청을 나눠 주세요.",rid))
             return "",429
+        number = budget["model_calls"]
+        c.execute("""INSERT INTO model_call_usage(run_id,call_number,model_connection,model_id)
+                     VALUES (%s,%s,%s,%s)""",(rid,number,settings.get("model") or "default",selected[0]))
         c.execute("UPDATE analysis_run SET failure_reason=NULL WHERE id=%s",(rid,))
     body = request.get_json()
     body["model"] = selected[0]
@@ -945,6 +1063,7 @@ def completions(rid):
         body["reasoning_effort"]=settings["reasoning_effort"]
     endpoint=settings.get("connections",{}).get(settings.get("model"),{})
     headers={"Authorization":"Bearer "+selected[2]} if selected[2] else {}
+    usage = StreamUsage()
     try: upstream=connections.post(endpoint,selected[1],headers=headers,json=body,stream=True,timeout=(10,180))
     except (requests.RequestException,OSError):
         reason="모델 서버에 연결하지 못했습니다. 엔드포인트와 네트워크를 확인하세요."
@@ -961,7 +1080,18 @@ def completions(rid):
         abort(502)
     def chunks():
         try:
-            yield from upstream.iter_content(chunk_size=1024)
+            is_stream = "text/event-stream" in upstream.headers.get("Content-Type","").lower()
+            for chunk in upstream.iter_content(chunk_size=1024):
+                if is_stream:
+                    usage.feed(chunk)
+                yield chunk
         finally:
             upstream.close()
+            try:
+                with db() as c:
+                    c.execute("""UPDATE model_call_usage SET first_output_ms=%s,prompt_tokens=%s,cached_tokens=%s
+                                 WHERE run_id=%s AND call_number=%s""",
+                              (usage.first_output_ms,usage.prompt_tokens,usage.cached_tokens,rid,number))
+            except psycopg.Error:
+                app.logger.exception("Could not save model usage for run %s call %s",rid,number)
     return Response(stream_with_context(chunks()),content_type=upstream.headers.get("Content-Type","application/json"))

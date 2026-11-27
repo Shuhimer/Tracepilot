@@ -1,72 +1,167 @@
 (() => {
-  const form=document.querySelector('#compose');
-  const input=form.elements.prompt;
-  const menu=document.querySelector('#suggestions');
-  const commands=[
-    ['/chart','차트 만들기','차트를 만들어 줘. 시각화할 내용: '],
-    ['/report','보고서 만들기','보고서를 만들어 줘. 분석 주제: '],
-    ['/files','파일 찾기','@']
-  ];
-  let start=0, index=0, choices=[], sequence=0;
-  function hide(){menu.hidden=true;sequence++;}
-  function highlight(){
-    [...menu.querySelectorAll('button')].forEach((button,i)=>button.classList.toggle('active',i===index));
-    menu.children[index]?.scrollIntoView({block:'nearest'});
+  const form = document.querySelector('#compose');
+  const input = form.elements.prompt;
+  const menu = document.querySelector('#suggestions');
+  const commands = {
+    model: '모델 선택', reasoning: '추론 수준 선택', tools: 'MCP · 에이전트 설정',
+    new: '새 대화', help: '명령어 목록'
+  };
+  const controls = {model: form.elements.model, reasoning: form.elements.reasoning_effort};
+  let choices = [], index = 0, sequence = 0;
+
+  let fileRequest;
+  function hide() {
+    fileRequest?.abort();
+    sequence++;
+    choices = [];
+    input.removeAttribute('aria-activedescendant');
+    menu.hidden = true;
   }
-  function choose(i){
-    const item=choices[i];
-    if (!item) return;
-    input.setRangeText(item[2],start,input.selectionStart,'end');
+  function replace(value, start = 0) {
+    input.setRangeText(value, start, input.selectionEnd, 'end');
     input.focus();
-    input.dispatchEvent(new Event('input',{bubbles:true}));
-    if(item[2]!=='@') hide();
+    input.dispatchEvent(new Event('input', {bubbles: true}));
   }
-  async function suggest(){
-    const ticket=++sequence;
-    const before=input.value.slice(0,input.selectionStart);
-    const match=before.match(/(?:^|\s)(@"?)([^@"“”\n]*)$/) || before.match(/(?:^|\s)(\/)([^\s/]*)$/);
-    if (!match) {hide();return;}
-    start=input.selectionStart-match[2].length-match[1].length;
-    let info='';
-    if(match[1]==='/'){
-      choices=commands.filter(item=>item[0].includes(match[2].toLowerCase()) || item[1].includes(match[2]));
-    } else {
-      choices=[];
-      if (!form.dataset.space) info='왼쪽 상단에서 파일이 있는 워크스페이스를 연결하세요.';
-      else {
-        menu.textContent='파일 검색 중…';menu.hidden=false;
-        try {
-          const r=await fetch('/storage/'+form.dataset.space+'/search?folders=1&q='+encodeURIComponent(match[2]));
-          if (!r.ok) throw Error();
-          const paths=await r.json();
-          if(ticket!==sequence) return;
-          choices=paths.map(path=>{
-            const quoted=match[1]==='@"' || /[\s"]/.test(path);
-            return [path,path.endsWith('/')?'폴더':'','@'+(quoted ? JSON.stringify(path) : path)+' '];
-          });
-        } catch {if(ticket!==sequence)return;info='파일 목록을 불러오지 못했습니다.';}
+  function show(items, fallback = '일치하는 항목이 없습니다.') {
+    choices = items;
+    index = 0;
+    menu.replaceChildren();
+    for (const [i, item] of items.entries()) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = 'compose-option-' + i;
+      button.setAttribute('role','option');
+      button.setAttribute('aria-selected',String(i === index));
+      button.tabIndex = -1;
+      button.textContent = item.label;
+      button.classList.toggle('active', i === 0);
+      button.onmousedown = event => event.preventDefault();
+      button.onclick = item.run;
+      menu.append(button);
+    }
+    if (items.length) input.setAttribute('aria-activedescendant',menu.firstChild.id);
+    else {
+      input.removeAttribute('aria-activedescendant');
+      menu.textContent = fallback;
+    }
+    menu.hidden = false;
+  }
+  function clear() {
+    input.value = '';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    hide();
+  }
+  function apply(control, option) {
+    control.value = option.value;
+    clear();
+    const save = document.querySelector('#tool-dialog [formaction]');
+    if (save) setTimeout(() => form.requestSubmit(save), 0);
+    else input.focus();
+  }
+  function options(name, query) {
+    const control = controls[name];
+    return [...control.options].filter(option =>
+      [option.value || 'default', option.text].some(s => s.toLowerCase().includes(query.toLowerCase()))
+    ).map(option => ({label: option.text, run: () => apply(control, option)}));
+  }
+  function execute(name) {
+    if (Object.hasOwn(controls, name)) {
+      input.select();
+      replace('/' + name + ' ');
+    } else if (name === 'help') {
+      input.select();
+      replace('/');
+    } else if (name === 'tools') {
+      clear();
+      document.querySelector('#open-tools').click();
+    } else if (name === 'new') {
+      clear();
+      location.assign(form.dataset.space ? '/?space=' + encodeURIComponent(form.dataset.space) : '/');
+    }
+  }
+  const slash = /^\/([a-z-]*)(?:\s+(.*))?$/i;
+  function slashChoices(name, argument) {
+    if (argument !== undefined && Object.hasOwn(controls, name)) return options(name, argument);
+    return Object.entries(commands).filter(([key]) => argument === undefined && key.startsWith(name))
+      .map(([key, label]) => ({label: '/' + key + '　' + label, run: () => execute(key)}));
+  }
+  async function suggest() {
+    fileRequest?.abort();
+    const ticket = ++sequence;
+    const before = input.value.slice(0, input.selectionStart);
+    const command = input.value.match(slash);
+    if (command) {
+      show(slashChoices(command[1].toLowerCase(), command[2]), '지원하지 않는 명령 또는 값입니다. /help');
+      return;
+    }
+    const match = before.match(/(?:^|\s)@("([^"\n]*)|([^@"\s]*))$/u);
+    if (!match) { hide(); return; }
+    const query = match[2] ?? match[3];
+    const start = before.length - match[1].length - 1;
+    const insert = value => { replace(value + ' ', start); hide(); };
+    const agents = [...document.querySelectorAll('#tool-dialog [name=agents]:checked')];
+    const agentQuery = query.replace(/^agent:/, '').toLowerCase();
+    const items = match[2] !== undefined ? [] : agents.filter(box =>
+      [box.value, box.dataset.label].some(s => s.toLowerCase().includes(agentQuery))
+    ).map(box => {
+      const name = box.dataset.label;
+      const unique = agents.filter(peer => peer.dataset.label === name || peer.value === name).length === 1;
+      const ref = unique ? name : box.value;
+      return {label: '에이전트 · ' + box.dataset.display + (unique ? '' : ' · ' + box.value),
+        run: () => insert('@agent:' + JSON.stringify(ref))};
+    });
+    show(items, form.dataset.space ? '파일 검색 중…' : '연결된 파일이 없습니다.');
+    if (!form.dataset.space || query.startsWith('agent:') && match[2] === undefined) return;
+    try {
+      await new Promise(resolve => setTimeout(resolve, 140));
+      if (ticket !== sequence) return;
+      fileRequest = new AbortController();
+      const response = await fetch('/storage/' + form.dataset.space + '/search?folders=1&q=' + encodeURIComponent(query), {signal:fileRequest.signal});
+      if (!response.ok) throw Error();
+      const paths = await response.json();
+      if (ticket !== sequence) return;
+      for (const path of paths) {
+        const quote = match[2] !== undefined || /[\s"\\]/.test(path) || path.startsWith('agent:');
+        items.push({label: (path.endsWith('/') ? '폴더 · ' : '파일 · ') + path,
+          run: () => insert('@' + (quote ? JSON.stringify(path) : path))});
       }
+      show(items);
+    } catch {
+      if (ticket === sequence) show(items, '파일 목록을 불러오지 못했습니다.');
     }
-    index=0;menu.replaceChildren();
-    for (const [i,[label,desc]] of choices.entries()){
-      const b=document.createElement('button');b.type='button';b.textContent=[label,desc].filter(Boolean).join('　');
-      b.onmousedown=e=>e.preventDefault();b.onclick=()=>choose(i);menu.append(b);
-    }
-    if(!choices.length) menu.textContent=info || '일치하는 항목이 없습니다.';
-    menu.hidden=false;
-    if(choices.length) menu.firstChild.classList.add('active');
   }
-  input.addEventListener('input',suggest);
-  input.addEventListener('keydown',e=>{
-    if(menu.hidden || e.isComposing || e.keyCode===229) return;
-    if(e.key==='Escape'){hide();return;}
-    if(!choices.length || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)return;
-    if(['ArrowDown','ArrowUp','Enter','Tab'].includes(e.key)){
-      e.preventDefault();e.stopImmediatePropagation();
-      if(e.key==='ArrowDown' || e.key==='ArrowUp'){
-        index=(index+(e.key==='ArrowDown'?1:-1)+choices.length)%choices.length;highlight();
-      } else choose(index);
+  form.addEventListener('submit', event => {
+    if (event.submitter?.hasAttribute('formaction')) return;
+    const text = input.value.trim();
+    if (!/^\/(?:[a-z-]+(?:\s|$)|$)/i.test(text)) return;
+    event.preventDefault();
+    const match = text.match(slash);
+    const name = match?.[1].toLowerCase();
+    if (Object.hasOwn(controls, name) && match[2]) {
+      const hits = options(name, match[2]);
+      if (hits.length === 1) hits[0].run();
+      else show(hits);
+    } else if (Object.hasOwn(commands, name) && !match[2]) execute(name);
+    else show(slashChoices(name || '', undefined), '지원하지 않는 명령입니다. /help');
+  });
+  input.addEventListener('input', suggest);
+  input.addEventListener('keydown', event => {
+    if (menu.hidden || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') { hide(); return; }
+    if (!choices.length || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.key === 'Enter' || event.key === 'Tab') choices[index].run();
+    else {
+      index = (index + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
+      [...menu.children].forEach((button, i) => {
+        button.classList.toggle('active', i === index);
+        button.setAttribute('aria-selected',String(i === index));
+      });
+      input.setAttribute('aria-activedescendant',menu.children[index].id);
+      menu.children[index].scrollIntoView({block: 'nearest'});
     }
-  },true);
-  document.addEventListener('pointerdown',e=>{if(!form.contains(e.target))hide();});
+  }, true);
+  document.addEventListener('pointerdown', e => { if (!form.contains(e.target)) hide(); });
 })();

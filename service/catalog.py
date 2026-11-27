@@ -37,12 +37,14 @@ def choices():
 
 def available(c,owner):
     labels=choices()
+    labels["agent_names"]=labels["agents"].copy()
     defaults={"model":os.environ.get("MODEL_ID","기본 모델"),"servers":[],"agents":[]}
     rows=c.execute("""SELECT id,kind,label,is_default,owner_id FROM runtime_connection
         WHERE owner_id IS NULL OR owner_id=%s ORDER BY label,id""",(owner,)).fetchall()
     for row in rows:
         group=row["kind"]
         labels[group][row["id"]]=row["label"]+(" · 개인" if row["owner_id"] else " · 공용")
+        if group=="agents": labels["agent_names"][row["id"]]=row["label"]
         if row["is_default"]:
             if group=="models": defaults["model"]=row["label"]
             else: defaults[group].append(row["id"])

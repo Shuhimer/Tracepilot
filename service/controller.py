@@ -33,6 +33,13 @@ def schedule(core,batch,run,probe=False):
         "securityContext":{"allowPrivilegeEscalation":False,"readOnlyRootFilesystem":True,"capabilities":{"drop":["ALL"]}},
         "resources":{"limits":{"cpu":"1","memory":"1Gi","ephemeral-storage":"1Gi" if probe else "5Gi"},"requests":{"cpu":"100m","memory":"256Mi"}},
         "volumeMounts":[{"name":"workspace","mountPath":"/workspace"},{"name":"tmp","mountPath":"/tmp"}]}
+    if not probe:
+        # Kubernetes creates a fresh subdirectory in either volume for each pod.
+        container["env"].extend([
+            {"name":"POD_UID","valueFrom":{"fieldRef":{"fieldPath":"metadata.uid"}}},
+            {"name":"PRIVATE_WORKSPACE_MOUNT","value":"1"},
+        ])
+        container["volumeMounts"][0]["subPathExpr"]="tracepilot-runs/$(POD_UID)"
     if probe:
         container["command"]=["python","-m","service.mcp_probe"]
         env["RUN_TOKEN"]=token("probe-"+rid)
@@ -49,7 +56,7 @@ def schedule(core,batch,run,probe=False):
 def reconcile(core, batch, rid):
     name = "run-" + str(rid)
     with db() as c:
-        run = c.execute("""SELECT id, storage_id, session_id, job_uid, pending_transcript, pending_folders
+        run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, pending_transcript, pending_folders
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
@@ -60,7 +67,7 @@ def reconcile(core, batch, rid):
         except ApiException as exc:
             if exc.status != 404:
                 raise
-            if not run["job_uid"]:
+            if not run["job_uid"] and not run["access_revoked"]:
                 try:
                     job = schedule(core, batch, run)
                 except ApiException as create_error:
@@ -83,7 +90,7 @@ def reconcile(core, batch, rid):
             deadline=any(getattr(x,"reason",None)=="DeadlineExceeded" and x.status=="True" for x in job.status.conditions or [])
             reason=("분석 Job의 실행 시간이 초과되었습니다." if deadline else
                     "워커가 분석 결과를 저장하기 전에 종료되었습니다. 관리자는 해당 Job의 상태를 확인하세요.")
-            success = "Complete" in terminal and bool(run["pending_transcript"])
+            success = "Complete" in terminal and bool(run["pending_transcript"]) and not run["access_revoked"]
             c.execute("INSERT INTO job_cleanup VALUES (%s,%s) ON CONFLICT DO NOTHING", (rid, uid))
         else:
             # An observed Job disappeared or was replaced. Replaying could

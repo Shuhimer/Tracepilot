@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import shutil
+from contextlib import contextmanager
 import urllib.request
 
 base = os.environ["RUN_URL"]
@@ -85,11 +87,62 @@ class RunFailure(Exception):
     """Actionable message suitable for the owner of this run."""
 
 
+def delegated_prompt(prompt, agents):
+    # Quoted file mentions are consumed whole, including embedded @ characters.
+    tokens = re.finditer(r'(?<!\S)@(?P<agent>agent:)?(?P<name>"(?:\\.|[^"\\])*"|[^"\s]+)', prompt)
+    targets = {}
+    for token in tokens:
+        if not token["agent"]:
+            continue
+        ref = token["name"]
+        if ref.startswith('"'):
+            try:
+                ref = json.loads(ref)
+            except ValueError:
+                raise RunFailure("에이전트 참조의 따옴표를 확인하세요.")
+        keys = [ref] if ref in agents else [key for key, label in agents.items() if label == ref]
+        if len(keys) != 1:
+            raise RunFailure("지정한 에이전트를 찾을 수 없습니다. @ 목록에서 활성 연결을 선택하세요.")
+        targets[keys[0]] = agents[keys[0]]
+    if not targets:
+        return prompt
+    replies = []
+    for key, label in targets.items():
+        call("/event", {"kind":"tool","body":f"A2A · {label}"})
+        try:
+            result = json.loads(call("/a2a", {"agent":key,"message":prompt}))
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401,403,429):
+                raise RunFailure(f"{label} 에이전트 호출이 거부되었습니다 (HTTP {exc.code}).") from exc
+            result = {"error":f"HTTP {exc.code}"}
+        replies.append({"agent":label, **result})
+        call("/event", {"kind":"tool_error" if "error" in result else "output",
+                        "body":f"{label} · " + (result.get("error") or result.get("state") or "응답 수신")})
+    return prompt + "\n\n지정한 에이전트들의 실행 결과를 참고해 답하세요.\n" + json.dumps(replies, ensure_ascii=False)
+
+
+@contextmanager
+def work_directory(mount):
+    if os.getenv("PRIVATE_WORKSPACE_MOUNT") != "1":
+        with tempfile.TemporaryDirectory(dir=mount) as path:
+            yield Path(path)
+        return
+    # The controller gives this pod its own mount. Refuse an occupied path.
+    project = mount / "project"
+    project.mkdir(mode=0o700)
+    try:
+        yield project
+    finally:
+        if project.is_symlink():
+            project.unlink()
+        elif project.exists():
+            shutil.rmtree(project)
+
+
 def main():
     task = json.loads(call("/input"))
     mount=Path(os.environ.get("WORKSPACE_ROOT","/workspace"))
-    with tempfile.TemporaryDirectory(dir=mount) as work, tempfile.TemporaryDirectory() as tmp:
-        root=Path(work)
+    with work_directory(mount) as root, tempfile.TemporaryDirectory() as tmp:
         original={}
         for folder in task.get("folders", []):
             (root/folder).mkdir(parents=True,exist_ok=True)
@@ -174,11 +227,12 @@ def main():
                 emit("text","".join(pending))
                 pending.clear()
 
+        prompt = delegated_prompt(task["prompt"], runtime.get("agents", {}))
         with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills","--skill",str(tools_dir/"skills"),*extensions,"--session",str(history),
                               "--model","service/"+model_id,"--append-system-prompt",instruction,*image_args],cwd=root,env={**os.environ,"HOME":tmp,"TRACEPILOT_AGENTS":json.dumps(runtime.get("agents",{})),"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8") as proc:
             # Pi interprets positional arguments starting with @ as file attachments.
-            proc.stdin.write(task["prompt"])
+            proc.stdin.write(prompt)
             proc.stdin.close()
             for line in proc.stdout:
                 event=json.loads(line)

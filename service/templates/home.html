@@ -10,7 +10,7 @@
 <section class="spaces"><h2>내 저장공간</h2>
 {% if not stores %}<p>저장공간을 만들고 분석할 파일을 올려 보세요.</p>{% endif %}
 <form class="new-space" method="post" action="/storage"><input aria-label="저장공간 이름" name="name" placeholder="저장공간 이름" required maxlength="100"><button>생성</button></form>
-{% for s in stores %}<a class="item" href="{{url_for('explore',sid=s.id)}}">{{s.name}}<span aria-hidden="true">›</span></a>{% endfor %}</section>{% endif %}
+{% for s in stores %}<a class="item" href="{{url_for('explore',sid=s.id)}}">{{s.name}}{{" · 공유됨" if s.role in ("viewer","editor") else ""}}<span aria-hidden="true">›</span></a>{% endfor %}</section>{% endif %}
 {% if view in ('home','chats') %}<section id="session-list"><h2>{{'최근 대화' if view=='home' else '대화 목록'}}</h2>
 {% for s in sessions %}<a class="item" data-status="{{s.status}}" href="{{url_for('conversation',sid=s.id)}}"><span>{{s.topic or '새 대화'}}<small>{{'내 답변 필요' if s.id in pending_sessions else {'running':'실행 중','queued':'대기 중','succeeded':'검토 가능','failed':'실패','canceled':'취소됨'}.get(s.status,'새 대화')}} · {{s.name}} · {{s.expires_at.strftime('%Y-%m-%d')}} 만료</small></span><span aria-hidden="true">›</span></a>
 {% else %}<p>저장공간에서 새 대화를 시작하면 여기에 표시됩니다.</p>{% endfor %}</section>{% endif %}

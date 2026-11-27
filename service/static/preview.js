@@ -16,7 +16,17 @@ mobileViews.addEventListener('click',event=>{
 });
 const knownArtifacts=new Map();
 function artifactKey(button) {return button.dataset.turn+'/'+button.dataset.path;}
+let previewSource = window;
+function setPreviewSource(source) {
+  if (previewSource !== source) {
+    previewSource = source;
+    generation++; selected=''; loaded=''; newestRun=''; dismissed=false;
+    content.replaceChildren();
+  }
+  refreshPreviews();
+}
 function previewItems(){
+  if (previewSource !== window) return previewSource?.previewItems?.() || [];
   for(const turn of document.querySelectorAll('#turns .turn')){
     const items=[...turn.querySelectorAll('.artifact-links button')];
     for(const b of items) b.dataset.turn=turn.id;
@@ -45,6 +55,10 @@ function previewFailed(ticket) {
   content.replaceChildren('미리보기를 불러올 수 없습니다. ',retry);
 }
 async function refreshPreviews(preferred) {
+  if (window !== parent) {
+    parent.dispatchEvent(new CustomEvent('pane-artifacts', {detail: {source: window, preferred}}));
+    return;
+  }
   const items=previewItems();
   mobileViews.hidden=!items.length;
   if (!items.length) {panel.hidden=true;selected='';loaded='';generation++;return;}
@@ -83,7 +97,7 @@ async function refreshPreviews(preferred) {
 }
 document.querySelector('#turns').addEventListener('click',e=>{
   const b=e.target.closest('.artifact-links button');
-  if (b) {refreshPreviews(b);mobileView('preview');}
+  if (b) {refreshPreviews(b);if (window === parent) mobileView('preview');}
 });
 picker.onchange=()=>refreshPreviews(previewItems().find(b=>artifactKey(b)===picker.value));
 document.querySelector('#close-preview').onclick=closePreview;
@@ -164,7 +178,8 @@ panel.addEventListener('keydown',event=>{
 });
 
 function addReportContext(detail) {
-  const input=document.querySelector('#compose textarea');
+  const input=previewSource?.document.querySelector('#compose textarea');
+  if (!input) return;
   const title=content.querySelector('h2')?.textContent || picker.selectedOptions[0]?.textContent;
   const note='['+title+' · '+detail+'] ';
   const separator=input.value?'\n':'';

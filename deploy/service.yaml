@@ -12,7 +12,9 @@ spec:
       - name: migrate
         image: analysis-web:release
         command: [python, -m, service.migrate]
-        envFrom: [{secretRef: {name: analysis-config}}]
+        env:
+        - name: DATABASE_URL
+          valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
       containers:
       - name: web
         image: analysis-web:release
@@ -42,4 +44,25 @@ spec:
       - name: controller
         image: analysis-web:release
         command: [python,-m,service.controller]
-        envFrom: [{secretRef: {name: analysis-config}}]
+        env:
+        - {name: USERS_JSON, value: "{}"}
+        - name: DATABASE_URL
+          valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
+        - name: WORKER_SECRET
+          valueFrom: {secretKeyRef: {name: analysis-config, key: WORKER_SECRET}}
+        - name: INTERNAL_URL
+          valueFrom: {secretKeyRef: {name: analysis-config, key: INTERNAL_URL}}
+        - name: MODEL_ID
+          valueFrom: {secretKeyRef: {name: analysis-config, key: MODEL_ID}}
+        - name: WORKER_IMAGE
+          valueFrom: {secretKeyRef: {name: analysis-config, key: WORKER_IMAGE}}
+        - name: RUNTIME_CLASS
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_CLASS}}
+        - name: MAX_JOBS
+          valueFrom: {secretKeyRef: {name: analysis-config, key: MAX_JOBS, optional: true}}
+        - name: STORAGE_CLASS
+          valueFrom: {secretKeyRef: {name: analysis-config, key: STORAGE_CLASS, optional: true}}
+        - name: S3_BUCKET
+          valueFrom: {secretKeyRef: {name: analysis-config, key: S3_BUCKET, optional: true}}
+        - name: RUN_NAMESPACE
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUN_NAMESPACE, optional: true}}

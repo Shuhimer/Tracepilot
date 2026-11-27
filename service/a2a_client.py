@@ -22,6 +22,11 @@ def parts(item):
 
 def send(peer,message):
     streaming=peer.get("transport")=="stream"
+    capability=peer.get("capability")
+    if capability:
+        if streaming: raise AgentError("Capability 호출은 단일 응답에서 사용할 수 있습니다.")
+        argument=peer.get("message_argument")
+        message=json.dumps({"capability":capability,"arguments":{argument:message} if argument else {}},ensure_ascii=False)
     identifier=str(uuid4())
     payload={"jsonrpc":"2.0","id":identifier,"method":"message/stream" if streaming else "message/send",
              "params":{"message":{"kind":"message","role":"user","messageId":str(uuid4()),"parts":[{"kind":"text","text":message}]},
@@ -51,6 +56,8 @@ def send(peer,message):
                 if rpc["jsonrpc"]!="2.0" or rpc["id"]!=identifier: raise ValueError()
                 if "error" in rpc: raise AgentError("A2A 서버가 메시지 요청을 거부했습니다.")
                 result=rpc["result"]
+                if capability and isinstance(result,(dict,list)) and not (isinstance(result,dict) and "kind" in result):
+                    return {"text":json.dumps(result,ensure_ascii=False,separators=(",",":"))[:32000],"state":None}
                 kind=result["kind"]
                 if kind=="message": return {"text":parts(result)[:32000],"state":None}
                 if kind=="task":

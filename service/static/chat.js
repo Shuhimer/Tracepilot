@@ -130,7 +130,7 @@ if(workbench.classList.contains('session-chat')){
 async function poll(){
   const active=turns.querySelectorAll('[data-state="queued"],[data-state="running"]');
   try {
-    if(!active.length || loading || newer || document.hidden) return;
+    if(!active.length || loading || newer || document.hidden || document.body.classList.contains('split-host')) return;
     const ticket=navigation;
     const page=await fetchTurns(null,null,active);
     if(ticket!==navigation || loading || newer) return;

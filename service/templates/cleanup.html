@@ -1,0 +1,15 @@
+{% extends 'base.html' %}{% block title %}미참조 파일 정리 · {{store.name}}{% endblock %}
+{% block body %}<section><a href="{{url_for('explore',sid=store.id)}}">← {{store.name}}</a>
+<h1>미참조 파일 정리</h1>
+{% if busy %}<p>분석이 끝나면 정리 목록을 확인할 수 있습니다.</p><a href="{{url_for('cleanup_storage',sid=store.id)}}">새로고침</a>
+{% elif error %}<p role="alert">{{error}}</p><a href="{{url_for('cleanup_storage',sid=store.id)}}">목록 다시 확인</a>
+{% else %}
+{% if 'removed' in request.args %}<p role="status">{{request.args.get('removed')|int}}개 삭제 요청 처리 · 현재 사용 중인 {{request.args.get('skipped')|int}}개 보존</p>{% endif %}
+{% if items %}<p>현재 워크스페이스와 대화에서 사용하지 않는 파일 버전입니다. 삭제할 항목을 선택하세요.</p>
+<form method="post" action="{{url_for('cleanup_storage',sid=store.id)}}">
+{% for item in items %}<p><label><input type="checkbox" name="selected" value="{{item.proof}}"> {{item.path or '이름 기록 없음'}} · {{item.size|filesizeformat(true)}} · {{item.modified.strftime('%Y-%m-%d %H:%M UTC')}}<br><small>{{item.id}}</small></label></p>{% endfor %}
+<p><label><input type="checkbox" name="confirm" value="delete" required> 선택한 파일 버전을 삭제하는 데 동의합니다.</label></p>
+<button type="submit" disabled>선택한 파일 삭제</button>
+<script src="{{url_for('static',filename='cleanup.js')}}" defer></script>
+</form>{% if more %}<a href="{{url_for('cleanup_storage',sid=store.id,after=items[-1].id)}}">다음 100개</a>{% endif %}
+{% else %}<p>정리할 미참조 파일이 없습니다.</p>{% endif %}{% endif %}</section>{% endblock %}

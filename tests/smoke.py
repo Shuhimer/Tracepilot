@@ -19,6 +19,7 @@ from service import controller
 
 provider = Flask("fixture")
 observed = []
+turn_requests = []
 
 legacy_sessions={}
 
@@ -94,6 +95,8 @@ def example_agent():
 def model():
     if request.json["messages"]==[{"role":"user","content":"DENIED_REQUEST"}]: return "fixture-private-body",403
     observed.append(request.json["messages"])
+    if observed[-1][-1]["role"] == "user":
+        turn_requests.append(request.json)
     def event(delta, finish=None):
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
@@ -109,6 +112,7 @@ def model():
         call={"index":0,"id":"legacy_echo","type":"function","function":{"name":tool,"arguments":"{}"}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     if latest["role"]=="user" and "FOLLOWUP_REQUEST" in json.dumps(latest):
+        assert "A2A result" in json.dumps(latest)
         tool=next(t["function"]["name"] for t in request.json["tools"] if t["function"]["name"].endswith("__echo"))
         call={"index":0,"id":"remote_echo","type":"function","function":{"name":tool,"arguments":"{}"}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
@@ -171,7 +175,8 @@ with open("report.json","w") as out:
 PYTHON"""
         call = {"index":0,"id":"call_data","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
-    return Response(event({"role":"assistant","content":"fixture answer"})+event({},"stop")+"data: [DONE]\n\n",mimetype="text/event-stream")
+    usage = {"choices": [], "usage": {"prompt_tokens": 5000, "prompt_tokens_details": {"cached_tokens": 0 if len(turn_requests)==1 else 4096}}}
+    return Response(event({"role":"assistant","content":"fixture answer"})+event({},"stop")+"data: "+json.dumps(usage)+"\n\ndata: [DONE]\n\n",mimetype="text/event-stream")
 
 
 def serve(app):
@@ -277,7 +282,7 @@ def main():
     assert client.post(path+"/settings",headers=bob,data={"model":""}).status_code==404
     assert client.post(path+"/settings",headers=alice,data={"model":"unregistered"}).status_code==400
     with tempfile.TemporaryDirectory() as workspace:
-        os.environ["WORKSPACE_ROOT"]=workspace
+        os.environ.update(WORKSPACE_ROOT=workspace, PRIVATE_WORKSPACE_MOUNT="1")
         for prompt in ["FIRST_REQUEST","FOLLOWUP_REQUEST"]:
             if prompt=="FIRST_REQUEST":
                 import xlwt
@@ -320,6 +325,9 @@ def main():
                     assert client.post(f"/storage/{store}/files",headers=alice,
                         data={"file":(data,"월별 자료/매출 집계."+ext)}).status_code==302
                 assert client.post(f"/storage/{store}/files",headers=alice,data={"file":(BytesIO(b"month,sales\nJan,10\n"),"월별 자료/매출 집계.csv")}).status_code==302
+                files = client.get(f"/storage/{store}/search", query_string={"folders":1,"q":"매출 집계"}, headers=alice)
+                assert "월별 자료/매출 집계.xlsx" in files.get_json()
+                assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":'/reasoning high'},headers=alice).status_code==400
                 assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":'@"월별 자료/매출 집계.csv" @"월별 자료/매출 집계.xls" @"월별 자료/매출 집계.xlsx" @icon.gif 매출 합계를 계산해 줘. '+prompt},headers=alice).status_code==302
             else:
                 anchor=("question-"+str(report_id)).encode()
@@ -331,7 +339,7 @@ def main():
                 assert client.get(image,headers=alice).data==gif
                 assert client.get(image,headers=bob).status_code==404
                 reply=f"{path}/answer/{report_id}"
-                data={"choice":"Month","note":prompt}
+                data={"choice":"Month","note":'@agent:"Peer" '+prompt}
                 assert client.post(reply,data=data,headers=bob).status_code==404
                 assert client.post(reply,data={"choice":"Other"},headers=alice).status_code==400
                 for _ in range(2):
@@ -359,6 +367,17 @@ def main():
                 downloaded=client.get(url,query_string={**query,"download":"1"},headers=alice)
                 assert downloaded.data.startswith(b"<!doctype html>") and "attachment" in downloaded.headers["Content-Disposition"]
             assert b"fixture answer" in client.get(path,headers=alice).data
+        first, followup = turn_requests
+        assert first["stream_options"]["include_usage"] is True
+        assert first["tools"] == followup["tools"]
+        assert followup["messages"][:len(first["messages"])] == first["messages"]
+        with db() as c:
+            for run_id, expected in [(report_id, 0), (rid, 4096)]:
+                calls = c.execute("""SELECT * FROM model_call_usage WHERE run_id=%s
+                                     ORDER BY call_number""",(run_id,)).fetchall()
+                assert calls[-1]["prompt_tokens"] == 5000 and calls[-1]["cached_tokens"] == expected
+                assert calls[0]["cached_tokens"] is None
+                assert all(call["first_output_ms"] is not None for call in calls)
         report=client.get(f"/storage/{store}/download?path=report.json",headers=alice)
         assert report.status_code==200 and json.loads(report.data)["rows"][-5:]==[["XLS",42],["XLSX",75],["raw.data",41],["orders.json",30],["orders.jsonl",10]]
         assert "도구 오류".encode() in client.get(path,headers=alice).data

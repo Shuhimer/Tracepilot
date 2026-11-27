@@ -1,10 +1,10 @@
 <dialog id="tool-dialog" aria-labelledby="tool-dialog-title">
-<h2 id="tool-dialog-title">세부 설정</h2>
+<h2 id="tool-dialog-title">도구 설정</h2>
 <input type="hidden" form="compose" name="tool_selection" value="explicit">
 {% for key,title in [('servers','MCP'),('agents','A2A')] %}
 <fieldset><legend>{{title}}</legend>
 {% for id,label in catalog[key].items() %}
-<label><input type="checkbox" form="compose" name="{{key}}" value="{{id}}" {% if key not in selected or id in selected[key] %}checked{% endif %}> {{label}}</label>
+<label><input type="checkbox" form="compose" name="{{key}}" value="{{id}}" data-label="{{catalog.agent_names[id] if key=='agents' else label}}" data-display="{{label}}" {% if key not in selected or id in selected[key] %}checked{% endif %}> {{label}}</label>
 {% else %}<small>등록된 연결이 없습니다.</small>{% endfor %}
 </fieldset>{% endfor %}
 <footer><button type="button" id="cancel-tools">취소</button>

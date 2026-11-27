@@ -3,21 +3,22 @@
 <meta name="color-scheme" content="light dark"><title>{% block title %}워크스페이스{% endblock %} · TracePilot</title>
 <script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"></head>
 <body><a class="skip" href="#content">본문으로 이동</a>
-<header class="app-header"><a class="brand" href="{{url_for('home')}}"><i aria-hidden="true"></i>TracePilot</a>
+<header class="app-header"><div class="brand-group"><button id="nav-toggle" type="button" aria-haspopup="dialog" aria-controls="mobile-navigation" aria-expanded="false" aria-label="탐색 메뉴 열기">☰</button><button id="sidebar-toggle" type="button" aria-controls="desktop-nav" aria-expanded="true" aria-label="탐색 패널 접기" title="탐색 패널 접기"><span aria-hidden="true">◧</span></button><a class="brand" href="{{url_for('home')}}"><i aria-hidden="true">›_</i>TracePilot</a></div>
 <div class="preferences"><span>{{g.owner}}</span><select id="theme" aria-label="화면 테마"><option value="system">시스템 설정</option><option value="light">라이트</option><option value="dark">다크</option></select></div></header>
-<div class="app-layout"><nav class="app-nav" aria-label="주 메뉴">
+<dialog id="mobile-navigation" aria-label="탐색 메뉴"><button id="nav-close" type="button">메뉴 닫기</button></dialog>
+<div class="app-layout"><nav id="desktop-nav" class="app-nav" aria-label="주 메뉴">
 {% set nav_spaces=sidebar_spaces if sidebar_spaces is defined else stores %}
 {% if nav_spaces is defined %}
 <details class="space-switch"><summary><small>워크스페이스</small><strong>{{current.name if current else '워크스페이스 연결'}} ⌄</strong></summary>
-<div><a href="/">개인 대화 시작</a>{% for space in nav_spaces %}<a href="{{url_for('home',space=space.id)}}">{{space.name}}</a>{% endfor %}<a href="/?view=files">워크스페이스 관리</a></div></details>
+<div><a href="/">개인 대화 시작</a>{% for space in nav_spaces %}<a href="{{url_for('home',space=space.id)}}">{{space.name}}{{' · 공유됨' if space.role in ('viewer','editor') else ''}}</a>{% endfor %}<a href="/?view=files">워크스페이스 관리</a></div></details>
 {% endif %}
-{% set active = view|default({'explore':'files','conversation':'chats','published':'reports','admin_storage':'admin'}.get(request.endpoint,'')) %}
-{% if request.endpoint=='explore' and g.owner!=store.owner_id %}{% set active='admin' %}{% endif %}
+{% set active = view|default({'home':'home','explore':'files','conversation':'chats','published':'reports','admin_storage':'admin'}.get(request.endpoint,'')) %}
+{% if request.endpoint=='explore' and g.is_admin and g.owner!=store.owner_id %}{% set active='admin' %}{% endif %}
 {% for key,label,href in [('home','새 대화',url_for('home')),('files','내 파일',url_for('home',view='files')),('chats','대화',url_for('home',view='chats')),('reports','보고서',url_for('home',view='reports'))] %}
-<a href="{{href}}"{% if active==key %} aria-current="page"{% endif %}>{{label}}</a>{% endfor %}
+<a class="nav-item nav-{{key}}" href="{{href}}"{% if active==key %} aria-current="page"{% endif %}>{{label}}</a>{% endfor %}
 <a href="{{url_for('manage_connections',scope='personal')}}"{% if request.endpoint=='manage_connections' and scope=='personal' %} aria-current="page"{% endif %}>내 연결</a>
 {% if g.is_admin %}<a href="{{url_for('manage_connections',scope='shared')}}"{% if request.endpoint=='manage_connections' and scope=='shared' %} aria-current="page"{% endif %}>공용 연결 관리</a><a class="admin-nav" href="{{url_for('admin_storage')}}"{% if active=='admin' %} aria-current="page"{% endif %}>전체 저장공간 관리</a>{% endif %}
 {% if sessions is defined %}<div class="history"><small>최근 대화</small>
 {% for entry in sessions[:40] %}<a {% if session and entry.id==session.id %}aria-current="page"{% endif %} href="{{url_for('conversation',sid=entry.id)}}">{{entry.topic or '새 대화'}}</a>{% else %}<small>아직 대화가 없습니다</small>{% endfor %}
 {% for q in questions|default([]) %}<a href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}">답변 필요 · {{q.question}}</a>{% endfor %}</div>{% endif %}
-</nav><main id="content">{% block body %}{% endblock %}</main></div></body></html>
+</nav><div id="sidebar-divider" role="separator" tabindex="0" aria-label="탐색 패널 너비" aria-controls="desktop-nav" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="400" aria-valuenow="220" title="끌거나 좌우 방향키로 너비 조절"></div><main id="content">{% block body %}{% endblock %}</main></div></body></html>

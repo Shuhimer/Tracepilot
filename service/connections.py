@@ -43,15 +43,15 @@ def connection_json_fields(form,kind):
         if not isinstance(cfg,dict): raise ValueError()
         transport=cfg["type"]
         allowed={"type","exposure"} | ({"command","args"} if transport=="stdio" else {"url","authHeader"})
-        if agent: allowed={"type","url","authHeader"}
+        if agent: allowed={"type","url","authHeader","capability","messageArgument"}
         if set(cfg)-allowed: raise ValueError()
         fields=form.copy()
-        for key in ("command","argument","args","url","auth_header","exposure"):
+        for key in ("command","argument","args","url","auth_header","exposure","capability","message_argument"):
             fields.poplist(key)
         if transport=="streamable-http": transport="http"
         if transport not in (("jsonrpc","stream") if agent else ("stdio","http","sse")): raise ValueError()
         fields["transport"]=transport
-        for key,target in (("command","command"),("url","url"),("authHeader","auth_header"),("exposure","exposure")):
+        for key,target in (("command","command"),("url","url"),("authHeader","auth_header"),("exposure","exposure"),("capability","capability"),("messageArgument","message_argument")):
             if key in cfg:
                 if not isinstance(cfg[key],str): raise ValueError()
                 fields[target]=cfg[key]
@@ -84,7 +84,14 @@ def form_config(form, kind, personal, previous):
             abort(400,description="엔드포인트 주소를 확인하세요. 개인 연결에는 공개 HTTPS 주소를 사용합니다.")
         config={"url":url}
         if kind=="servers": config={"config":{"type":transport,"url":url,"exposure":"direct"}}
-        if kind=="agents" and transport=="stream": config["transport"]=transport
+        if kind=="agents":
+            if transport=="stream": config["transport"]=transport
+            capability=form.get("capability","").strip()
+            argument=form.get("message_argument","").strip()
+            if (capability and transport!="jsonrpc") or (argument and not capability) or max(len(capability),len(argument))>128:
+                abort(400,description="Capability 호출에는 단일 응답과 128자 이하의 이름을 사용하세요.")
+            if capability: config["capability"]=capability
+            if argument: config["message_argument"]=argument
         if kind=="models":
             model=form.get("model_id","").strip()
             if not model: abort(400,description="모델 ID가 필요합니다.")
@@ -102,7 +109,13 @@ def form_config(form, kind, personal, previous):
     if kind in ("servers","agents") and ("\n" in token or "\r" in token): abort(400)
     if token and stdio and not personal: abort(400,description="공용 stdio 명령은 사용자 워커에서 실행되므로 공용 비밀을 전달할 수 없습니다.")
     if token: config["token"]=cipher().encrypt(token.encode()).decode()
-    elif previous.get("token") and not form.get("clear_token") and (kind!="servers" or bool(previous["config"].get("url"))==(not stdio)): config["token"]=previous["token"]
+    elif previous.get("token") and not form.get("clear_token"):
+        old_target=previous.get("config",previous)
+        new_target=config.get("config",config)
+        fields=("url","command","args")
+        if any(old_target.get(k)!=new_target.get(k) for k in fields) or previous.get("auth_header")!=config.get("auth_header"):
+            abort(400,description="연결 대상이나 인증 헤더를 변경하려면 인증키를 다시 입력하거나 저장된 토큰 제거를 선택하세요.")
+        config["token"]=previous["token"]
     return config
 
 
