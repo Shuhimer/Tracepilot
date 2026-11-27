@@ -14,7 +14,7 @@
 {% if notice %}<p role="status" class="connection-notice">{{notice}}</p>{% endif %}
 <ul class="connection-cards">{% for row in entries if not group or row.kind==group %}
 <li class="connection-card"><div class="connection-identity"><small>{{kinds[row.kind]}}</small><strong>{{row.label}} {% if row.kind=='models' and row.is_default %}<span class="connection-default">기본 모델</span>{% endif %}</strong>
-<span>{{row.config.config.command if row.kind=='servers' else (row.config.id~' · ' if row.kind=='models' else '')~row.config.url.split('?')[0]}}</span></div>
+<span>{{('HTTP · '~row.config.config.url.split('?')[0] if row.config.config.url else 'stdio · '~row.config.config.command) if row.kind=='servers' else (row.config.id~' · ' if row.kind=='models' else '')~row.config.url.split('?')[0]}}</span></div>
 <a id="edit-{{row.id}}" class="connection-action" aria-label="{{row.label}} 편집" href="{{url_for('manage_connections',scope=scope,edit=row.id,group=group or none)}}">편집</a></li>
 {% else %}<li class="connection-empty">등록된 {{kinds.get(group,'연결')}}이 없습니다.</li>{% endfor %}</ul>
 {% if mode!='list' %}<dialog class="connection-dialog" id="connection-dialog" aria-labelledby="connection-dialog-title" data-list="{{return_url}}" data-test="{{url_for('test_connection',scope=scope)}}">
@@ -29,18 +29,21 @@
 <form class="connection-editor" method="post" data-new="{{1 if not row else 0}}"><input type="hidden" name="proof">
 <input type="hidden" name="kind" value="{{kind}}">{% if row %}<input type="hidden" name="id" value="{{row.id}}">{% endif %}
 <label>표시 이름<input name="label" required maxlength="100" value="{{values.get('label',row.label if row else '')}}" placeholder="예: {{'문서 분석 모델' if kind=='models' else '자료 검색'}}"></label>
-{% if kind=='servers' %}<label>실행 명령<input name="command" required value="{{values.get('command',row.config.config.command if row else '')}}"><small>워커 이미지에 설치된 명령을 입력하세요.</small></label>
-<fieldset><legend>실행 인수 <small>선택 사항</small></legend><div id="connection-args">{% for arg in arguments %}<div class="argument-row"><input name="argument" aria-label="실행 인수 {{loop.index}}" value="{{arg}}"><button type="button" data-remove>제거</button></div>{% endfor %}</div><button type="button" id="add-argument">인수 추가</button></fieldset>
+{% if kind=='servers' %}
+<label>전송 방식<select name="transport"><option value="stdio">stdio · 워커 명령</option><option value="http" {% if row and row.config.config.url %}selected{% endif %}>Streamable HTTP · 원격 서버</option></select></label>
+<fieldset data-transport="http"><legend>HTTP 연결</legend><label>엔드포인트 URL<input type="url" name="url" required value="{{row.config.config.url if row else ''}}" placeholder="https://mcp.example.com/mcp"><small>{{'공개 HTTPS 주소를 사용하세요.' if scope=='personal' else '웹 서비스에서 접근 가능한 HTTP(S) 주소를 사용하세요.'}}</small></label></fieldset>
+<fieldset data-transport="stdio"><legend>워커 명령</legend><label>실행 명령<input name="command" required value="{{values.get('command',row.config.config.command if row else '')}}"><small>워커 이미지에 설치된 명령을 입력하세요.</small></label>
+<fieldset><legend>실행 인수 <small>선택 사항</small></legend><div id="connection-args">{% for arg in arguments %}<div class="argument-row"><input name="argument" aria-label="실행 인수 {{loop.index}}" value="{{arg}}"><button type="button" data-remove>제거</button></div>{% endfor %}</div><button type="button" id="add-argument">인수 추가</button></fieldset></fieldset>
 {% else %}
 {% if kind=='models' %}<label>모델 ID<input name="model_id" required value="{{values.get('model_id',row.config.id if row else '')}}"><small>제공자가 요청에 사용하는 모델 식별자입니다.</small></label>{% endif %}
 <label>엔드포인트 URL<input type="url" name="url" required value="{{values.get('url',row.config.url if row else '')}}" placeholder="{{'https://api.example.com/v1/chat/completions' if kind=='models' else 'https://agent.example.com/rpc'}}"><small>{{'공개 HTTPS 주소를 사용하세요.' if scope=='personal' else '웹 서비스에서 접근 가능한 주소를 입력하세요.'}}</small></label>
 {% endif %}
-{% if kind!='servers' or scope=='personal' %}<label>{{'MCP_TOKEN' if kind=='servers' else 'API 토큰'}} <small>{{'저장됨 · 비워 두면 기존 토큰을 사용합니다.' if row and row.config.token else '선택 사항'}}</small><input type="password" name="token" autocomplete="new-password"></label>
-{% if row and row.config.token %}<label class="check"><input type="checkbox" name="clear_token" {% if values.get('clear_token') %}checked{% endif %}>저장된 토큰 제거</label>{% endif %}{% endif %}
+<div {% if kind=='servers' and scope=='shared' %}data-transport="http"{% endif %}><label><span id="token-label">{{'MCP_TOKEN' if kind=='servers' else 'API 토큰'}}</span> <small>{{'저장됨 · 비워 두면 기존 토큰을 사용합니다.' if row and row.config.token else '선택 사항'}}</small><input type="password" name="token" autocomplete="new-password"></label>
+{% if row and row.config.token %}<label class="check"><input type="checkbox" name="clear_token" {% if values.get('clear_token') %}checked{% endif %}>저장된 토큰 제거</label>{% endif %}</div>
 {% if kind=='models' %}<label class="check"><input type="checkbox" name="image_input" {% if row and row.config.image_input %}checked{% endif %}>이미지 입력 지원</label>{% endif %}
 {% if scope=='shared' and kind=='models' %}<label class="check"><input type="checkbox" name="is_default" {% if row and row.is_default %}checked{% endif %}>새 대화의 기본 모델로 사용</label>{% endif %}
 <div class="connection-test"><button type="button" id="test-connection">연결 테스트</button>
-<small>{{'격리 워커에서 서버를 시작하고 도구 목록을 확인합니다.' if kind=='servers' else '짧은 테스트 메시지를 보냅니다. 제공자 사용량에 포함될 수 있습니다.'}}</small></div>
+<small>{{'선택한 전송 방식으로 초기화한 뒤 도구 목록을 확인합니다.' if kind=='servers' else '짧은 테스트 메시지를 보냅니다. 제공자 사용량에 포함될 수 있습니다.'}}</small></div>
 <p id="test-status" role="status" aria-live="polite"></p>
 <div class="connection-actions"><button type="submit" {% if not row %}disabled{% endif %}>{{'변경 저장' if row else '연결 등록'}}</button><a href="{{return_url}}">취소</a>
 {% if row %}<a class="delete-link" href="{{url_for('manage_connections',scope=scope,remove=row.id,group=group or none)}}">연결 삭제</a>{% endif %}</div></form>

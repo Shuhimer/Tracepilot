@@ -1,4 +1,4 @@
-from . import blobs, catalog, answer_preview, connections
+from . import blobs, catalog, answer_preview, connections, mcp_http
 from .review import compare_reports
 from .charts import chart_view
 import mistune
@@ -374,16 +374,17 @@ def test_connection(scope):
         kind=old["kind"] if old else request.form.get("kind")
         if kind not in ("models","servers","agents"): abort(400)
         config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
-    if kind!="servers":
-        ok,message=connections.test_http(kind,config,owner is not None)
+    queued=kind=="servers" and not config["config"].get("url")
+    if not queued:
+        ok,message=(mcp_http.probe(config,owner is not None) if kind=="servers" else connections.test_http(kind,config,owner is not None))
         if not ok: return jsonify(message=message),422
     with db() as c:
-        if kind=="servers":
+        if queued:
             c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",(g.owner,))
             if c.execute("SELECT 1 FROM connection_probe WHERE actor=%s AND status IN ('queued','running') AND expires_at>now()",(g.owner,)).fetchone():
                 return jsonify(message="MCP 테스트가 이미 진행 중입니다."),409
         row=c.execute("""INSERT INTO connection_probe(actor,scope,kind,config,status) VALUES (%s,%s,%s,%s,%s)
-            RETURNING id,status""",(g.owner,scope,kind,Jsonb(config),"queued" if kind=="servers" else "passed")).fetchone()
+            RETURNING id,status""",(g.owner,scope,kind,Jsonb(config),"queued" if queued else "passed")).fetchone()
     return jsonify(row)
 
 
@@ -461,7 +462,7 @@ def manage_connections(scope):
     if kind not in ("models","agents","servers"): abort(404)
     notice={"created":"연결을 등록했습니다.","saved":"변경 사항을 저장했습니다.","deleted":"연결을 삭제했습니다."}.get(request.args.get("notice"))
     return render_template("connections.html",scope=scope,entries=rows,group=group,mode=mode,kind=kind,row=row,
-                           values={},arguments=row["config"]["config"]["args"] if row and kind=="servers" else [],notice=notice)
+                           values={},arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
 
 
 def selected_tools(c):
@@ -860,6 +861,16 @@ def result(rid):
             folders=sorted({valid_path(f) for f in folders})
         c.execute("UPDATE analysis_run SET answer=%s,report=%s,interaction=%s,pending_folders=%s,pending_transcript=%s WHERE id=%s AND status='running' AND pending_transcript IS NULL", (body["answer"],Jsonb(report) if report else None,Jsonb(meta),Jsonb(folders) if folders is not None else None,body["transcript"],rid))
     return "",204
+
+
+@app.route("/internal/<uuid:rid>/mcp/<server>",methods=["GET","POST","DELETE"])
+def remote_mcp(rid,server):
+    with db() as c:
+        settings=active_run(c,rid)["tool_settings"]
+        if server not in settings.get("servers",[]): abort(403)
+        peer=catalog.entry(settings,catalog.servers,server)
+        if not peer["config"].get("url"): abort(404)
+    return mcp_http.relay(peer,rid,server)
 
 
 @app.post("/internal/<uuid:rid>/a2a")

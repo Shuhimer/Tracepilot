@@ -20,6 +20,28 @@ from service import controller
 provider = Flask("fixture")
 observed = []
 
+@provider.route("/mcp",methods=["POST","GET","DELETE"])
+def example_mcp():
+    if request.headers.get("Authorization")!="Bearer mcp-fixture-secret": return "",401
+    if request.method=="GET": return "",405
+    if request.method=="DELETE": return "",204
+    rpc=request.json
+    method=rpc["method"]
+    if method=="initialize":
+        return {"jsonrpc":"2.0","id":rpc["id"],"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},
+                "serverInfo":{"name":"fixture","version":"1"}}},200,{"Mcp-Session-Id":"fixture-session"}
+    assert request.headers.get("Mcp-Session-Id")=="fixture-session"
+    assert request.headers.get("MCP-Protocol-Version")=="2025-06-18"
+    if method=="notifications/initialized": return "",202
+    if method=="tools/list":
+        result={"tools":[{"name":"echo","description":"Fixture echo","inputSchema":{"type":"object","properties":{}}}]}
+    elif method=="tools/call":
+        result={"content":[{"type":"text","text":"remote MCP tool succeeded"}]}
+    else: return "",400
+    body=json.dumps({"jsonrpc":"2.0","id":rpc["id"],"result":result})
+    return Response("event: message\ndata: "+body+"\n\n",mimetype="text/event-stream")
+
+
 @provider.post("/model")
 def model():
     if request.json["messages"]==[{"role":"user","content":"DENIED_REQUEST"}]: return "fixture-private-body",403
@@ -28,6 +50,10 @@ def model():
         payload = {"id":"r","model":"test-model","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
         return "data: "+json.dumps(payload)+"\n\n"
     latest=observed[-1][-1]
+    if latest["role"]=="user" and "FOLLOWUP_REQUEST" in json.dumps(latest):
+        tool=next(t["function"]["name"] for t in request.json["tools"] if t["function"]["name"].endswith("__echo"))
+        call={"index":0,"id":"remote_echo","type":"function","function":{"name":tool,"arguments":"{}"}}
+        return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     if latest["role"]=="user" and "FIRST_REQUEST" in json.dumps(latest):
         assert "workspace-reports" in json.dumps(observed[-1])
         # The first parser choice fails; the next model call must receive its actual error.
@@ -136,6 +162,13 @@ def main():
     assert entry["id"].encode() not in client.get("/",headers=bob).data
     assert client.post(page+"personal",headers=bob,data={"id":entry["id"],"action":"delete"}).status_code==404
     assert client.post(page+"personal",headers=alice,data={"id":entry["id"],"action":"delete"}).status_code==302
+    remote={"kind":"servers","transport":"http","label":"Remote MCP","url":os.environ["MODEL_URL"].replace("/model","/mcp"),
+            "token":"mcp-fixture-secret"}
+    assert client.post(page+"shared/test",headers=operator,data={**remote,"token":"wrong"}).status_code==422
+    proof=client.post(page+"shared/test",headers=operator,data=remote).get_json()["id"]
+    assert client.post(page+"shared",headers=operator,data={**remote,"proof":proof}).status_code==302
+    assert client.post(page+"personal/test",headers=alice,data=remote).status_code==400
+    assert b"Remote MCP" in client.get(page+"shared",headers=operator).data
     directory="/admin/storage"
     assert client.get(directory,headers=bob).status_code==403
     assert client.post("/storage",data={"name":"engineering"},headers=bob).status_code==302
@@ -260,7 +293,8 @@ def main():
         assert "도구 오류".encode() in client.get(path,headers=alice).data
         assert b'class="command"' in client.get(path,headers=alice).data
         assert "FIRST_REQUEST" in json.dumps(observed[-1])
-        assert "FOLLOWUP_REQUEST" in json.dumps(observed[-1][-1])
+        assert "FOLLOWUP_REQUEST" in json.dumps(observed[-1])
+        assert "remote MCP tool succeeded" in json.dumps(observed[-1][-1])
         with db() as c:
             assert c.execute("SELECT count(*) n FROM analysis_run WHERE session_id=%s",(path.split("/")[-1],)).fetchone()["n"]==2
     review=f"/runs/{report_id}/preview?path=report.json"

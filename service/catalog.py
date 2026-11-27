@@ -19,6 +19,11 @@ for entry in agents.values():
 
 for entry in servers.values():
     config=entry["config"]
+    if config.get("url") and config.get("type","http") in ("http","streamable-http"):
+        dest=urlsplit(config["url"])
+        if dest.scheme not in ("https","http") or not dest.hostname or dest.username or dest.password or "command" in config:
+            raise ValueError("Invalid MCP HTTP endpoint")
+        continue
     if not isinstance(config.get("command"),str) or "url" in config or config.get("type","stdio")!="stdio":
         raise ValueError("MCP_SERVERS_JSON requires a worker-local stdio command")
 
@@ -60,6 +65,9 @@ def worker_settings(settings):
     for key in settings.get("servers",[]):
         item=entry(settings,servers,key)
         config=dict(item["config"])
+        if config.get("url"):
+            mcp[key]={"type":"http","exposure":config.get("exposure","direct")}
+            continue
         if item.get("token"): config["env"]={"MCP_TOKEN":credential(item)}
         mcp[key]=config
     key=settings.get("model")

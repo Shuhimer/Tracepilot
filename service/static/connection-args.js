@@ -20,3 +20,14 @@ argumentList.onclick=event=>{
   const next=line.nextElementSibling || line.previousElementSibling;
   line.remove();labelArguments();(next?.querySelector('input') || addArgument).focus();
 };
+
+const transport=document.querySelector('[name=transport]');
+function showTransport(){
+  for(const section of document.querySelectorAll('[data-transport]')){
+    section.hidden=section.dataset.transport!==transport.value;
+    for(const input of section.querySelectorAll('input,button')) input.disabled=section.hidden;
+  }
+  document.querySelector('#token-label').textContent=transport.value==='http'?'Bearer 토큰':'MCP_TOKEN';
+}
+transport.addEventListener('change',showTransport);
+showTransport();

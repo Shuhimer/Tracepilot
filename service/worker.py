@@ -117,6 +117,9 @@ def main():
         if runtime.get("agents"):
             extensions.extend(["-e",str(Path(__file__).resolve().with_name("a2a.js"))])
         if runtime.get("servers"):
+            for key,server in runtime["servers"].items():
+                if server.get("type")=="http":
+                    server.update(url=base+"/mcp/"+urllib.parse.quote(key,safe=""),headers=auth)
             (agent/"mcp.json").write_text(json.dumps({"mcpServers":runtime["servers"]}))
             extensions.extend(["-e","builtin:mcp"])
         vision=runtime.get("image_input",False)
