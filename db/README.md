@@ -1,10 +1,12 @@
-# 분석 작업 큐
+# PostgreSQL 스키마
 
-빈 PostgreSQL 데이터베이스에 아래 순서로 적용한다. 테스트 데이터는 롤백된다.
+웹 Deployment의 initContainer가 저장소의 [마이그레이션 실행기](../service/migrate.py)를 호출합니다. 실행기는 이 디렉터리의 번호가 붙은 SQL을 이름순으로 적용하고 적용한 파일명을 `schema_migrations`에 기록합니다. 스키마 변경 시에는 다음 번호의 SQL 파일을 추가합니다.
 
-    psql -v ON_ERROR_STOP=1 -f db/001_analysis.sql
-    psql -v ON_ERROR_STOP=1 -f db/tests/session.sql
+전용 빈 테스트 DB의 `DATABASE_URL`을 설정하고 웹 의존성을 설치한 뒤, 저장소 루트에서 다음을 실행합니다.
 
-개인 저장공간과 세션을 등록하고, 인증된 서버가 submit_analysis로 분석 요청을 제출한다. 같은 세션에서 같은 요청 키와 본문을 재전송하면 기존 실행 ID를 반환한다. claim_analysis는 실행 가능한 요청 하나를 running으로 전환한다. 컨트롤러는 트랜잭션 커밋 후 해당 실행 ID로 Job을 생성해야 한다. Pod 종료와 볼륨 분리를 확인할 때까지 running 상태를 유지한다.
+```sh
+python -m service.migrate
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/session.sql
+```
 
-이번 변경은 데이터 모델과 큐에 해당한다. 인증 API, 볼륨 프로비저닝, Kubernetes 컨트롤러, 원본 대화 저장·복구, 만료 데이터 정리 및 웹 UI는 후속 구현 범위다.
+[큐 검사](tests/session.sql)는 요청 키 중복 처리, 동일 저장공간에서의 동시 실행 제한, 권한과 만료를 확인하고 테스트 트랜잭션을 롤백합니다. 운영 설치와 업그레이드 절차는 [설치 가이드](../docs/install-minio.md)에 있습니다.

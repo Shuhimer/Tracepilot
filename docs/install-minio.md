@@ -1,70 +1,73 @@
-# GitHub 소스로 TracePilot 설치
+# TracePilot 설치와 운영
 
-GitHub의 **Code → Download ZIP**으로 받은 파일을 풀거나 저장소를 clone한다. 아래 명령은 저장소 루트에서 실행한다. 기본 설치 대상은 기존 Kubernetes 클러스터, PostgreSQL 데이터베이스 하나, MinIO 버킷 하나다. PostgreSQL은 저장공간·파일 소유권 정보, 대화 기록과 작업 대기열, 게시 보고서를 관리하고 MinIO는 업로드 파일과 생성 파일을 저장한다. 웹 로그인 계정은 Kubernetes Secret으로 공급한다. 작업마다 격리된 Job이 임시 공간에 파일을 받아 처리한다. MinIO 방식에는 개인별 PVC나 Redis가 필요하지 않다.
+이 안내는 저장소 루트에서 실행한다. 기존 Kubernetes, PostgreSQL 및 HTTPS Ingress가 필요하다. PostgreSQL은 사용자 공간의 파일 목록과 대화·작업 상태를 저장하고, 파일 본문은 MinIO 또는 PVC에 저장한다. 설치 방법은 다음 중 하나를 선택한다.
 
-## 설치 전에 준비할 값
+- **MinIO**: `scripts/launch.py`로 설정 검증, 이미지 빌드, 배포 및 검수를 돕는다. 비공개 S3 호환 버킷이 필요하다.
+- **PVC**: Kubernetes 리소스를 직접 적용한다. 웹 파일 저장용 PVC와 분석 작업용 ReadWriteOncePod 지원 CSI StorageClass가 필요하다. 설치 도구의 `deploy`는 MinIO 필수 설정을 요구하므로 PVC 설치에 사용하지 않는다.
+
+## 공통 준비
 
 | 항목 | 준비할 내용 |
 |---|---|
-| 설치 컴퓨터 | Python 3.9 이상(scrypt 지원), Docker와 로그인된 이미지 레지스트리, 대상 클러스터에 연결되는 kubectl. 이미지를 별도로 공급하면 Docker 단계 생략 가능 |
-| PostgreSQL | 전용 데이터베이스와 접속 URL. 웹·컨트롤러에서 접근 가능해야 하며 배포 계정의 DB 사용자는 테이블·함수·인덱스를 만들고 수정할 수 있어야 한다. 웹 시작 시 마이그레이션을 적용한다. |
-| MinIO | 미리 만든 비공개 버킷, S3 API endpoint, 리전, 서비스용 access key와 secret key. 웹에서 버킷의 spaces/* 객체에 GetObject와 PutObject 권한이 필요하다. |
-| 모델 | 웹에서 접근 가능한 OpenAI Chat Completions 호환 전체 URL, API key, 모델 ID |
-| Kubernetes | 명시적인 kubeconfig context, 노드에 설치된 샌드박스 RuntimeClass, NetworkPolicy를 집행하는 CNI. 기본 DNS 정책은 kube-system의 k8s-app=kube-dns를 사용한다. 다른 DNS 구성이면 deploy/platform.yaml의 DNS 규칙을 맞춘다. |
-| 외부 접속 | 서비스 전용 DNS 호스트와 HTTPS IngressClass, 해당 호스트 인증서가 들어 있는 analysis 네임스페이스의 TLS Secret. 필요하면 플랫폼 담당자가 analysis 네임스페이스를 먼저 만든다. 기존 와일드카드 라우팅이 내부 API를 노출하지 않는지 확인한다. |
-| 이미지 | 노드 아키텍처에 맞는 web·worker 이미지 주소와 버전 태그. 클러스터 노드가 analysis와 analysis-runs 모두에서 pull 가능하게 레지스트리 권한을 준비한다. |
+| 설치 환경 | 소스 체크아웃 또는 압축 해제본, 대상 context에 접근 가능한 kubectl. 도구 사용 시 scrypt 지원 Python 3.9 이상, 이미지 빌드 시 Docker와 레지스트리 로그인 |
+| 데이터베이스 | 전용 PostgreSQL DB와 웹·컨트롤러에서 접근 가능한 URL. DB 사용자는 스키마 마이그레이션에 필요한 테이블·함수·인덱스 생성 및 변경 권한 필요. URL의 비밀번호 특수 문자는 URL 인코딩 |
+| 모델 | 웹에서 접근 가능한 OpenAI Chat Completions 호환 전체 URL, 모델 ID와 API 키 |
+| 클러스터 | 명시적인 kubeconfig context, 설치된 샌드박스 RuntimeClass, NetworkPolicy를 집행하는 CNI. [platform.yaml](../deploy/platform.yaml)의 DNS 정책은 kube-system의 `k8s-app=kube-dns`를 사용하므로 다른 구성은 수정 |
+| 외부 접속 | 전용 DNS 호스트, HTTPS IngressClass, `analysis` 네임스페이스의 인증서 TLS Secret. 필요하면 네임스페이스를 미리 생성. 기존 라우팅도 `/internal/`을 외부에 노출하지 않아야 함 |
+| 이미지 | 노드 아키텍처에 맞는 web·worker 이미지와 버전 태그. `analysis`와 `analysis-runs` 양쪽에서 이미지를 가져올 수 있는 레지스트리 권한 |
 
-## 설정 파일 한 번 작성
+배포 계정에는 네임스페이스, RBAC, 쿼터, NetworkPolicy, Secret, Deployment, Service, Ingress 등의 조회·생성·갱신 권한이 필요하다. 브라우저 로그인은 HTTPS Basic 인증이다. 설정 파일과 Kubernetes Secret에는 비밀이 들어가므로 접근을 제한하고 저장소에 커밋하지 않는다.
 
-    python3 scripts/launch.py init
+## MinIO 설치 도구
 
-첫 관리자 ID와 비밀번호를 입력한다. 도구가 비밀번호 해시와 워커 서명 키를 생성해 tracepilot.local.json에 기록한다. 파일은 새로 생성할 때 소유자 읽기·쓰기 권한으로 열며 기존 파일을 덮어쓰지 않는다. 운영 비밀로 보관한다. 저장소 밖에 둘 때는 모든 명령에 같은 `--config /path/to/config.json`을 추가한다.
+미리 비공개 버킷과 서비스 계정을 만든다. 웹에 `spaces/*` 객체의 GetObject·PutObject 권한이 필요하다. 소유자가 미참조 파일을 조회·삭제하려면 해당 접두사의 ListBucket과 객체의 DeleteObject 권한도 부여한다.
 
-생성된 파일에서 아래 값을 채운다. 전체 구조는 [설정 예시](../deploy/minio.example.json)에 있다.
+```sh
+python3 scripts/launch.py init
+```
 
-| 설정 키 | 입력 예시 |
+첫 관리자 ID와 비밀번호를 입력하면 도구가 scrypt 해시와 워커 서명 키를 생성해 `tracepilot.local.json`에 기록한다. 새 파일의 권한은 0600이며 기존 파일은 덮어쓰지 않는다. 다른 경로를 쓰려면 모든 명령에 `--config /path/to/config.json`을 지정한다. 전체 구조와 기본값은 [설정 예시](../deploy/minio.example.json)를 참조한다.
+
+| 설정 | 입력 내용 |
 |---|---|
-| context, ingress_class, tls_secret | prod-cluster, nginx, tracepilot-tls |
-| web_image, env.WORKER_IMAGE | registry.company.net/analysis/web:v1, registry.company.net/analysis/worker:v1 |
-| env.DATABASE_URL | postgresql://tracepilot:PASSWORD@postgres.db.svc:5432/tracepilot (비밀번호의 특수 문자는 URL 인코딩) |
-| env.S3_ENDPOINT, env.S3_BUCKET | https://minio.company.net, tracepilot |
-| env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY, env.AWS_DEFAULT_REGION | MinIO 서비스 계정 값과 버킷 리전 |
-| env.MODEL_URL, env.MODEL_ID, env.MODEL_KEY | https://model.company.net/v1/chat/completions, 제공 모델의 ID와 키 |
-| env.PUBLIC_ORIGIN, env.RUNTIME_CLASS | https://analysis.company.net, 설치된 샌드박스 RuntimeClass 이름 |
-| env.INTERNAL_URL, env.MAX_JOBS | 기본 클러스터 DNS 주소와 동시 실행 상한 8. 클러스터 도메인·용량에 맞게 수정 |
+| `context`, `ingress_class`, `tls_secret` | 대상 Kubernetes context, IngressClass, `analysis`의 TLS Secret 이름 |
+| `web_image`, `env.WORKER_IMAGE` | 배포할 web·worker 이미지의 레지스트리 주소와 태그 |
+| `env.DATABASE_URL` | PostgreSQL 접속 URL |
+| `env.S3_ENDPOINT`, `env.S3_BUCKET` | MinIO S3 API endpoint와 버킷 이름 |
+| `env.AWS_ACCESS_KEY_ID`, `env.AWS_SECRET_ACCESS_KEY`, `env.AWS_DEFAULT_REGION` | 서비스 계정 자격 증명과 버킷 리전 |
+| `env.MODEL_URL`, `env.MODEL_ID`, `env.MODEL_KEY` | 모델 API 전체 URL, 모델 ID와 키 |
+| `env.PUBLIC_ORIGIN`, `env.RUNTIME_CLASS` | 경로와 끝 슬래시가 없는 서비스 HTTPS origin, 샌드박스 RuntimeClass |
+| `env.INTERNAL_URL`, `env.MAX_JOBS` | 내부 웹 Service URL과 동시 실행 상한. 기본값을 클러스터 DNS와 용량에 맞게 조정 |
+| `env.USERS_JSON`, `env.ADMIN_USERS_JSON`, `env.WORKER_SECRET` | `init`이 생성한 사용자 해시·관리자 목록·서명 키. 추가 계정은 아래 사용자 관리 절차 참고 |
 
-env 안의 값은 문자열이다. 사용자 추가와 선택 모델·패키지·MCP 설정은 [README](../README.md)를 참고한다. 선택 패키지를 포함하는 커스텀 워커 이미지는 README의 Docker build 인자를 적용해 별도로 빌드한다.
+`env` 값은 모두 문자열이다. 다음 명령을 순서대로 실행한다.
 
-## 빌드하고 배포하기
+```sh
+python3 scripts/launch.py check
+python3 scripts/launch.py build
+python3 scripts/launch.py deploy
+python3 scripts/launch.py status
+```
 
-    python3 scripts/launch.py check
-    python3 scripts/launch.py build
-    python3 scripts/launch.py deploy
+`check`는 설정 형식만 오프라인으로 검사하며 접속이나 권한은 확인하지 않는다. `build`는 두 Docker 이미지를 빌드해 지정 레지스트리에 push한다. 이미 준비된 이미지라면 `build`를 생략한다. `deploy`는 RuntimeClass와 IngressClass를 확인하고 플랫폼 리소스, `analysis-config` Secret, 서비스와 TLS Ingress를 적용한 후 rollout을 기다린다. 설정 변경 후 다시 실행하면 Secret 변경에 맞춰 Pod가 갱신된다. Ingress는 공개 UI 경로만 연결하며 워커의 `/internal/` 요청은 내부 Service를 사용한다.
 
-check는 오프라인 설정 검사다. build는 두 이미지를 빌드하고 지정 레지스트리에 push한다. 준비된 이미지가 있으면 deploy로 바로 진행한다. deploy는 context에서 런타임과 IngressClass를 확인하고 네임스페이스·RBAC·쿼터·NetworkPolicy, 앱 Secret, 웹·컨트롤러·Service, TLS Ingress를 적용한다. 외부에는 UI 경로만 라우팅하며 워커가 호출하는 /internal/은 내부 Service를 사용한다. deploy 계정에는 해당 리소스의 조회·생성·갱신 권한이 필요하다. 설정 수정 후 같은 파일로 deploy를 다시 실행하면 변경된 Secret을 사용하는 Pod도 갱신된다. 업그레이드에는 새 이미지 태그를 사용하고 DB 마이그레이션 전에 백업한다.
+## PVC 수동 설치
 
-## 설치 검수
+다음 순서를 사용하고 각 `kubectl`에 대상 `--context`를 지정한다.
 
-    python3 scripts/launch.py status
-    python3 scripts/launch.py verify
+1. web·worker 이미지를 각각 Dockerfile의 `web`, `worker` 대상으로 빌드해 클러스터에서 접근 가능한 레지스트리에 올린다. [platform.yaml](../deploy/platform.yaml)을 적용하고 TLS Secret을 준비한다.
+2. `analysis`에 `analysis-config` Secret을 안전한 방법으로 생성한다. 공통 변수 `DATABASE_URL`, `USERS_JSON`, `ADMIN_USERS_JSON`, `PUBLIC_ORIGIN`, `MODEL_URL`, `MODEL_KEY`, `MODEL_ID`, `WORKER_SECRET`, `INTERNAL_URL`, `WORKER_IMAGE`, `RUNTIME_CLASS`와 PVC용 `STORAGE_CLASS`를 설정한다. `MAX_JOBS`는 선택 사항이다. `S3_BUCKET`과 S3 자격 증명은 넣지 않는다. 첫 관리자 해시와 서명 키는 위의 init으로 생성할 수 있다. 파일이나 명령 이력에 평문 비밀번호를 남기지 않는다.
+3. [service.yaml](../deploy/service.yaml)의 web 이미지 세 곳을 같은 준비된 태그로 바꾼 사본을 적용한다. web의 migrate initContainer가 DB 마이그레이션을 실행한다.
+4. [blob-pvc.yaml](../deploy/blob-pvc.yaml)의 용량과 StorageClass를 확인하고 적용한 다음 [blob-pvc-patch.yaml](../deploy/blob-pvc-patch.yaml)을 web Deployment에 적용한다. 예를 들어 `kubectl --context <context> -n analysis patch deployment web --patch-file deploy/blob-pvc-patch.yaml`을 사용한다. 웹 PVC는 RWO이고, 별도의 분석 작업 PVC에는 RWOP 지원이 필요하다. 이 패치는 단일 web 복제본과 Recreate 전략을 사용한다.
+5. TLS Ingress를 직접 구성하여 공개 UI 경로를 web:8080으로 연결하고 `/internal/`은 외부에 노출하지 않는다. 설치 도구가 생성하는 공개 경로는 [launch.py](../scripts/launch.py)의 `ingress`를 참조한다. web과 controller의 rollout, PVC 바인딩 및 HTTPS 접속을 확인한다.
 
-status는 두 Deployment의 rollout과 Ingress 상태를 확인한다. verify는 공개 HTTPS 주소에 실제 사용자로 접속해 검증용 저장공간을 만들고, 동봉한 sales.csv를 업로드한 뒤 다운로드해 바이트를 비교한다. 매번 새 공간을 생성하며 출력된 URL에서 분석 검수를 이어갈 수 있다.
+PVC 구성에서는 `launch.py deploy`를 나중에 실행하지 않는다. 이 도구는 MinIO 설정을 검증하고 서비스 매니페스트를 다시 적용한다. 설정과 배포 변경은 수동 매니페스트에 유지하고 Pod를 갱신한다. PVC 설치의 파일 왕복은 브라우저에서 저장공간 생성 후 파일을 업로드하고 다운로드해 확인한다.
 
-1. 해당 URL에서 sales.csv를 선택하고 **선택 파일로 대화**를 누른다.
-2. “월별 매출을 합산해 표와 선 차트가 있는 보고서를 만들어 줘”를 전송한다. 대기 → 분석 → 결과가 표시되면 모델 연결, 컨트롤러, 샌드박스 Job, 결과 반영까지 동작한 것이다.
-3. 새로고침 후 같은 대화에서 후속 질문을 보내고 보고서를 게시해 다시 연다. 운영 전 실제 모델을 사용한 이 단계에는 모델 사용료가 발생할 수 있다.
+## 검수와 업그레이드
 
-## 분석 에이전트 실행 하네스
+MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소에서 실제 사용자 인증 후 새 저장공간을 만들고 동봉된 `sales.csv`를 업로드·다운로드하여 바이트를 비교한다. 매번 새 공간이 생성된다. 출력된 주소 또는 PVC 설치에서 만든 공간에서 파일을 선택하고 **선택 파일로 대화**를 눌러 월별 매출 표와 선 차트를 요청한다. 결과 확인 후 새로고침하여 후속 질문과 보고서 게시·열기를 확인한다. 이 단계는 실제 모델을 호출하므로 비용이 발생할 수 있다.
 
-| 단계 | 동작과 확인 위치 |
-|---|---|
-| 요청 접수 | 웹이 사용자와 저장공간 소유권을 확인하고 요청을 PostgreSQL에 기록한다. 컨트롤러가 동시 실행 상한 안에서 실행을 할당한다. |
-| 샌드박스 준비 | 컨트롤러가 실행 ID별 Kubernetes Job을 생성한다. 워커는 실행 전용 토큰으로 내부 웹 API에서 입력 파일과 이전 대화 체크포인트를 받는다. 모델 키와 MinIO 키는 웹에 둔다. |
-| 모델·도구 실행 | 워커가 임시 작업 디렉터리에 파일을 복원하고 Pi를 JSON 출력 모드로 실행한다. 모델 요청은 내부 웹 프록시로 전달되며 선택 모델·허용된 패키지·MCP가 요청별 설정으로 적용된다. |
-| 웹 표시 | 텍스트와 도구 이벤트는 대화에 표시된다. 작업 중 변경된 Markdown·이미지·report.json은 미리보기로 전달된다. 선택 질문과 이미지는 WORKSPACE_RESPONSE JSON 규약을 사용한다. |
-| 완료와 재개 | 워커가 파일 변경과 결과를 스테이징하고 컨트롤러가 Job 성공을 확인한 뒤 대화 체크포인트를 반영한다. 다음 요청은 새 Job에서 이어진다. 실패·만료·정리 동작은 [통합·복구 테스트](../README.md#통합-테스트)를 참고한다. |
-
-구현 진입점은 [웹 API](../service/app.py), [Job 컨트롤러](../service/controller.py), [Pi 워커와 산출물 규약](../service/worker.py)이다.
+업그레이드 전 PostgreSQL과 파일 저장소를 함께 백업하고 복원 절차를 확인한다. 웹 initContainer는 DB advisory lock을 잡고 아직 적용되지 않은 `db/`의 번호별 SQL을 `schema_migrations`에 기록하며 적용한다. 기존에 001 SQL을 수동 적용한 DB는 스키마를 확인한 뒤 해당 파일명을 기록하거나 빈 DB에서 시작한다. 새 web·worker 이미지 태그를 함께 배포하고 마이그레이션과 rollout, 파일 왕복 및 분석을 확인한다. PVC 설치에서는 수동 매니페스트와 PVC 패치를 유지한다. 연결 토큰을 복원하려면 `CONNECTION_SECRET`을 사용했다면 그 키도 안전하게 보관한다. 생략 시 `WORKER_SECRET`을 사용하므로 해당 키를 보관한다.
 
 ## 문제가 발생하면
 
@@ -78,25 +81,7 @@ status는 두 Deployment의 rollout과 Ingress 상태를 확인한다. verify는
 
 진단용 kubectl 명령에도 설정 파일의 context를 `--context`로 지정한다. PostgreSQL과 버킷을 함께 백업해야 파일 목록과 실제 파일을 함께 복원할 수 있다.
 
-## 공용 기본값과 개인 연결
-
-관리자는 좌측 **공용 연결 관리**에서 모델, stdio·Streamable HTTP MCP 서버, A2A 에이전트를 등록·수정·삭제한다. 기본 모델은 한 개를 지정할 수 있다. 새 대화에서는 등록된 공용·개인 MCP와 A2A가 모두 활성화된다. 등록한 기본 모델이 없으면 설치 시 MODEL_ID 설정을 사용한다. 설치 환경 변수로 공급한 카탈로그는 배포 설정에서 관리한다.
-
-사용자는 **내 연결**에서 같은 종류의 연결을 개인 계정에 등록한다. 프롬프트 입력창 상단에서 모델과 추론 수준을 직접 선택한다. 새 대화는 공용 기본값을 사용하며, 모델을 변경하거나 추론 수준 옆의 **세부 설정**에서 MCP·A2A를 개별 해제할 수 있다. 메시지를 보내면 선택값이 해당 요청과 대화에 저장된다. 추론 수준은 모델 기본값 또는 낮음·중간·높음이며, 명시한 값은 Chat Completions의 reasoning_effort로 전달한다. 지원 범위는 모델 제공자에 따라 다르다. 각 요청은 제출 당시 선택한 DB 연결 설정을 유지한다.
-
-개인 모델과 A2A는 공개 HTTPS 엔드포인트를 사용한다. 공용 연결에는 관리자가 클러스터 내부 모델 게이트웨이 등의 주소를 지정할 수 있다. MCP 명령은 해당 워커 이미지에 설치되어야 한다. 개인 stdio MCP 토큰은 선택한 사용자의 워커에서 MCP_TOKEN으로 제공한다.
-
-웹 UI에서 입력한 토큰은 DB에 암호화해 저장한다. 최초 등록 전에 안정적인 CONNECTION_SECRET을 analysis-config의 env에 지정할 수 있으며 생략하면 WORKER_SECRET을 사용한다. DB 백업과 함께 해당 키를 보관한다. 키를 변경하려면 기존 연결의 토큰 재등록과 대기 중인 요청 처리를 먼저 계획한다. 설치를 업그레이드할 때 새 이미지와 함께 Ingress의 /settings 경로도 반영해야 한다.
-
-대화 제목은 첫 요청에서 인사말과 요청 표현을 줄이고 핵심 문장을 추출해 생성한다. 채팅 상단의 **제목 수정**으로 바꾸면 대화 목록과 브라우저 탭에도 반영된다.
-
-### 연결 등록 및 테스트
-
-사용자는 **내 연결**, 관리자는 **공용 연결 관리**에서 **연결 추가**를 선택합니다. 팝업에서 모델, MCP 서버 또는 A2A 에이전트 정보를 입력하고 연결 테스트에 성공하면 등록할 수 있습니다. 주소, 모델 ID, 실행 명령, 인수 또는 인증 정보가 바뀌면 다시 테스트합니다. 테스트 결과는 요청한 계정과 개인·공용 범위에 묶이며 10분 동안 한 번 사용할 수 있습니다.
-
-모델 테스트는 짧은 채팅 요청을, A2A 테스트는 실제 메시지를 보냅니다. 제공자의 과금이나 에이전트 동작이 발생할 수 있습니다. stdio MCP 테스트는 워커 이미지에 설치된 명령을 임시 Kubernetes Job에서 시작해 초기화와 도구 목록 조회를 확인합니다. 이 Job에는 사용자 저장공간을 마운트하지 않습니다. 배포 시 DB 마이그레이션 011을 적용하고 웹, 컨트롤러와 워커 이미지를 함께 업데이트하세요.
-
-### 폐쇄망 분석 워커 배포
+## 폐쇄망 분석 워커 배포
 
 인터넷에 접근할 수 있는 빌드 환경 또는 내부 패키지 미러에서 대상 노드 아키텍처용 web·worker 이미지를 준비한다. 두 이미지를 폐쇄망 레지스트리에 반입하고 설치 설정의 `web_image`와 `env.WORKER_IMAGE`를 해당 태그로 지정한다. `env.MODEL_URL`은 웹 서비스에서 접근할 수 있고 도구 호출을 지원하는 내부 모델 서버의 Chat Completions 주소로 설정한다. 설치 시 `build`를 생략하고 `check`와 `deploy`를 실행한다.
 
@@ -106,34 +91,26 @@ status는 두 Deployment의 rollout과 Ingress 상태를 확인한다. verify는
 
     docker run --rm --network none --entrypoint python WORKER_IMAGE -c 'from io import BytesIO; import pyarrow as pa, pyarrow.parquet as pq; stream=BytesIO(); pq.write_table(pa.table({"value":[2,3]}),stream); stream.seek(0); assert sum(pq.read_table(stream)["value"].to_pylist())==5'
 
-### Streamable HTTP MCP 연결
-
-**내 연결** 또는 **공용 연결 관리**에서 **연결 추가 → MCP 서버 → 전송 방식 → Streamable HTTP**를 선택한다. MCP 엔드포인트의 전체 URL과 필요한 경우 Bearer 토큰을 입력하고 테스트한다. 초기화와 도구 목록 조회에 성공한 설정만 등록할 수 있다. 대화의 **세부 설정**에서 사용할 서버를 선택한다.
-
-폐쇄망의 내부 HTTP(S) 서버는 관리자가 공용 연결로 등록한다. 개인 연결은 공개 HTTPS 정책을 따른다. 워커는 웹 서비스의 실행별 중계 주소에 접속하며 웹 서비스가 실제 MCP 서버에 연결한다. 네트워크와 TLS 인증서 신뢰는 웹 서비스에서 MCP 서버까지 확인한다. 기존 stdio 명령과 함께 사용할 수 있다. Streamable HTTP의 JSON 및 SSE 응답을 지원하며, 구형 서버는 전송 방식에서 **HTTP + SSE**를 선택하고 GET 이벤트 스트림 주소를 입력한다. 서버가 알린 같은 출처의 POST 주소로 메시지를 전송한다. OAuth 대화형 로그인 및 토큰 자동 갱신은 지원하지 않는다.
-
-### MCP 인증키와 JSON 편집
-
-키가 없는 서버는 인증키 입력란을 비워 둔다. 원격 서버는 Bearer 또는 지정된 API 키 헤더를, 개인 stdio 서버는 MCP_TOKEN 환경변수를 사용한다. 공용 stdio에는 공유 키를 주입하지 않는다. 원격 서버 접속용 키는 웹 서비스에서 암호화해 저장하고 워커로 전달하지 않는다.
-
-**JSON 보기·편집**에서 서버 한 개의 전송 설정을 편집할 수 있다. 예를 들어 구형 SSE 서버의 설정은 다음과 같다.
-
-    {"type":"sse","url":"https://mcp.internal/sse","authHeader":"X-API-Key","exposure":"direct"}
-
-Streamable HTTP는 type에 http 또는 streamable-http를 사용한다. stdio는 command와 문자열 배열 args를 사용한다. 인증키 값은 JSON 외부의 암호 입력란에서 입력·변경·제거한다. 변경한 설정을 테스트하고 저장한다. 구형 SSE는 연결당 웹 요청 하나를 열어 두므로 웹 서버의 동시 요청 용량에 모델 요청과 MCP POST 요청 여유를 둔다.
-
-### A2A 연결과 JSON 편집
-
-내 연결 또는 공용 연결 관리에서 A2A 에이전트를 추가한다. A2A v0.3 JSON-RPC 엔드포인트의 전체 URL을 입력한다. 단일 응답은 message/send, SSE 스트리밍은 message/stream을 사용한다. 스트리밍에서는 텍스트 결과 조각을 합쳐 Pi 도구에 반환한다. 인증키는 선택 사항이며 Bearer 또는 제공되는 API 키 헤더 중 하나를 선택한다. 폐쇄망 내부 주소는 관리자가 공용 연결로 등록한다.
-
-JSON 보기·편집에서 단일 에이전트 설정을 변경할 수 있다. 기존 연결은 jsonrpc와 Authorization(Bearer)이 기본값이다. 키는 별도 입력란에서 관리한다. 테스트는 선택한 방식으로 상대 에이전트에 짧은 실제 메시지를 보내므로 호출 비용 또는 에이전트 동작이 발생할 수 있다. 연결 설정을 변경하면 다시 테스트한 후 저장한다.
-
-    {"type":"stream","url":"https://agents.internal/rpc","authHeader":"X-API-Key"}
-
-### 대용량 파일
+## 대용량 파일
 
 파일당 1 GiB까지 업로드할 수 있다. 브라우저는 큰 파일을 단독 요청으로 보낸다. 웹은 multipart 파일을 임시 디스크에 스풀하고 PVC에 복사하거나 S3 멀티파트 업로드로 저장한다. 웹 Pod의 임시 디스크에는 동시에 전송하는 대형 파일들의 합계만큼 여유가 필요하다. 설치 도구가 생성하는 Ingress에는 ingress-nginx 본문 크기 1025m와 요청 버퍼링 비활성화 설정이 포함된다. 다른 Ingress나 앞단 프록시에서는 해당 제품의 본문 크기·시간 제한을 설정한다.
 
 분석 Job은 공간 전체를 준비하므로 입력·중간 파일·산출물의 합이 작업 디스크 안에 들어야 한다. 기본 분석 작업 공간은 4 GiB이고 기존 워크스페이스 PVC 용량은 자동 확장되지 않는다. 워커 메모리 기본 한도는 1 GiB이므로 대형 CSV나 Parquet은 배치·행 그룹 단위로 처리한다. 큰 단일 파일의 업로드가 중단되면 해당 파일을 처음부터 다시 보낸다.
 
-실제 경계값 회귀 검사는 전용 빈 DB에 마이그레이션을 적용한 후 저장소 루트에서 `PYTHONPATH=. python tests/large_file.py`로 실행한다. Python과 Pi CLI는 일반 통합 테스트와 같은 환경을 사용한다. 로컬 파일 저장 모드에서는 테스트용 임시 디스크 여유 공간을 6 GiB 이상 확보한다.
+실제 경계값 회귀 검사는 전용 빈 DB에 마이그레이션을 적용한 후 저장소 루트에서 `PYTHONPATH=. python tests/large_file.py`로 실행한다.  로컬 파일 저장 모드에서는 테스트용 임시 디스크 여유 공간을 6 GiB 이상 확보한다.
+
+## 사용자와 연결 관리
+
+`USERS_JSON`은 사용자 ID를 Werkzeug 호환 비밀번호 해시에 매핑한 JSON 객체이고, `ADMIN_USERS_JSON`은 그중 관리자 ID의 배열이다. 추가 계정의 해시는 웹 의존성이 설치된 환경에서 다음 명령으로 생성한다.
+
+```sh
+python -c 'from getpass import getpass; from werkzeug.security import generate_password_hash; print(generate_password_hash(getpass()))'
+```
+
+설정에서 두 JSON 값을 문자열로 저장한다. MinIO 설치는 설정을 수정한 뒤 다시 배포하고, 수동 설치는 Secret을 갱신한 뒤 해당 Deployment를 재시작한다. 사용자별 연결 및 공용 모델·도구 등록 방법은 [사용자 가이드](user-guide.md)에 있다.
+
+기본 모델이 이미지 입력을 지원하면 `MODEL_IMAGE_INPUT=true`를 지정한다. 배포에서 공용 카탈로그를 제공할 때는 [카탈로그 로더](../service/catalog.py)의 `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON`, `A2A_AGENTS_JSON` 형식을 따른다. 추가 pi 패키지는 워커 이미지 빌드 시 Dockerfile의 `PI_NPM_PACKAGES` 인수로 설치한다.
+
+## 개발용 검증 환경
+
+Python 3.11 이상 가상환경에서 `python -m pip install -r requirements.txt`로 웹 의존성을 설치한다. 별도 테스트 PostgreSQL을 준비하고 `DATABASE_URL`을 그 DB로 지정한 뒤 [스키마 및 SQL 검사](../db/README.md)를 실행한다. 권한과 복구 검사는 각각 전용 테스트 DB에서 `PYTHONPATH=. python tests/workspace_access.py`와 `PYTHONPATH=. python tests/recovery.py`로 실행한다. 전체 분석 흐름을 확인하는 `tests/smoke.py`에는 [워커 이미지](../Dockerfile)의 pi CLI와 분석 패키지도 필요하다. 브라우저와 외부 연동 검사의 실행 조건은 [개발 지침](../AGENTS.md)을 참고한다.
