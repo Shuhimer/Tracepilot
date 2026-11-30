@@ -1,6 +1,7 @@
 """Compare published table versions without guessing ambiguous row identities."""
 from decimal import Decimal
 import json
+from .i18n import tr
 
 
 def compare_reports(previous, current):
@@ -16,10 +17,10 @@ def compare_reports(previous, current):
             changes.append((label, before, after, delta))
 
     if previous["title"] != current["title"]:
-        add("제목", previous["title"], current["title"])
+        add(tr("Title"), previous["title"], current["title"])
     if previous.get("chart") != current.get("chart"):
-        add("차트 설정",json.dumps(previous.get("chart"),ensure_ascii=False),json.dumps(current.get("chart"),ensure_ascii=False))
-    for key,label in (("sources","입력 파일 버전"),("method","집계 기준"),("model","모델")):
+        add(tr("Chart settings"),json.dumps(previous.get("chart"),ensure_ascii=False),json.dumps(current.get("chart"),ensure_ascii=False))
+    for key,label in (("sources",tr("Input file versions")),("method",tr("Aggregation method")),("model",tr("Model"))):
         old = (previous.get("basis") or {}).get(key)
         new = (current.get("basis") or {}).get(key)
         if old != new:
@@ -31,7 +32,7 @@ def compare_reports(previous, current):
     old_rows, new_rows = previous["rows"], current["rows"]
     same_columns = previous["columns"] == current["columns"]
     if not same_columns:
-        add("열 구성", " · ".join(previous["columns"]), " · ".join(current["columns"]))
+        add(tr("Columns"), " · ".join(previous["columns"]), " · ".join(current["columns"]))
     def keys(rows):
         return [json.dumps(row[0],ensure_ascii=False) for row in rows]
     old_keys,new_keys = keys(old_rows),keys(new_rows)
@@ -40,7 +41,7 @@ def compare_reports(previous, current):
     new = dict(zip(new_keys,new_rows)) if keyed else dict(enumerate(new_rows))
     for key in dict.fromkeys([*old,*new]):
         a,b=old.get(key),new.get(key)
-        label=str((a or b)[0]) if keyed else f"{key+1}행"
+        label=str((a or b)[0]) if keyed else tr("Row {number}").format(number=key+1)
         if a is None or b is None or not same_columns:
             if a != b or not same_columns:
                 add(label,json.dumps(a,ensure_ascii=False) if a else None,json.dumps(b,ensure_ascii=False) if b else None)

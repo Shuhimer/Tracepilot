@@ -1,4 +1,5 @@
 """Streamable HTTP transport between a run-scoped Pi client and its selected MCP server."""
+from .i18n import tr
 import json
 import os
 import time
@@ -94,9 +95,9 @@ def probe(config,personal):
         headers["MCP-Protocol-Version"]=init["protocolVersion"]
         send("notifications/initialized",None)
         if not isinstance(send("tools/list",{},2)["tools"],list): raise ValueError("Invalid tools")
-        return True,"연결 테스트 성공"
+        return True,tr('Connection test succeeded')
     except (requests.RequestException,TransportError,OSError,ValueError,TypeError,KeyError,AttributeError):
-        return False,"MCP 초기화 또는 도구 목록 조회에 실패했습니다. URL, 인증 정보와 Streamable HTTP 지원 여부를 확인하세요."
+        return False,tr('MCP initialization or tool listing failed. Check the URL, credentials, and Streamable HTTP support.')
     finally:
         if "Mcp-Session-Id" in headers:
             try:

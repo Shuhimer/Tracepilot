@@ -53,10 +53,11 @@ def main():
         extra.write_bytes(b"orphan")
         assert client.get(cleanup,headers=headers("operator")).status_code==404
         browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"),args=["--no-sandbox"])
-        page=browser.new_page(http_credentials={"username":"alice","password":"pw"})
+        page=browser.new_page(http_credentials={"username":"alice","password":"pw"}, locale="ko")
         page.goto(host+loc)
         page.get_by_role("link",name="미참조 파일 정리").click()
         boxes=page.locator('[name=selected]')
+        boxes.first.wait_for()
         assert boxes.count()==2 and not page.locator('button[type=submit]').is_enabled()
         approval=page.get_by_label("선택한 파일 버전을 삭제하는 데 동의합니다.")
         old_box=page.get_by_role("checkbox",name=re.compile(str(old.name)))

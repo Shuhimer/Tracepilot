@@ -3,7 +3,7 @@ export default function register(pi) {
   const agents = JSON.parse(process.env.TRACEPILOT_AGENTS);
   pi.registerTool({
     name: 'a2a_message',
-    label: 'A2A 메시지',
+    label: 'A2A message',
     description: 'Send a text request to one of the selected agents: ' + JSON.stringify(agents),
     parameters: {
       type: 'object',
@@ -21,10 +21,10 @@ export default function register(pi) {
       });
       if (!response.ok) {
         const problem=await response.json().catch(()=>({}));
-        throw new Error(problem.message || 'A2A 요청 실패 (' + response.status + ')');
+        throw new Error(problem.message || 'A2A request failed (' + response.status + ')');
       }
       const {text, state} = await response.json();
-      return {content: [{type: 'text', text: [state, text].filter(Boolean).join('\n') || '빈 응답'}], details: {agent: args.agent}};
+      return {content: [{type: 'text', text: [state, text].filter(Boolean).join('\n') || 'Empty response'}], details: {agent: args.agent}};
     }
   });
 }

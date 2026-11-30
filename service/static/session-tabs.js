@@ -19,7 +19,7 @@
   const previewTitle = preview.querySelector('h2');
   const sideDrop = document.createElement('button');
   sideDrop.className = 'return-preview';
-  sideDrop.textContent = '오른쪽 사이드바';
+  sideDrop.textContent = window.tpText("Right sidebar");
   desk.append(sideDrop);
   let showMobilePreview = false;
 
@@ -205,7 +205,7 @@
       };
       const button = document.createElement('button');
       button.textContent = '×';
-      button.title = tab.title + ' 탭 닫기';
+      button.title = window.tpText("Close tab: {title}").replace("{title}", tab.title);
       button.onclick = () => close(tab.url);
       item.append(link, button);
       row.append(item);
@@ -325,7 +325,7 @@
     pane.className = 'session-pane';pane.dataset.url = url;
     const header = document.createElement('nav');
     header.className = 'group-tabs';
-    header.setAttribute('aria-label', '그룹 대화 탭');
+    header.setAttribute('aria-label', window.tpText("Grouped conversation tabs"));
     const row = document.createElement('div');
     row.className = 'tab-strip';
     bindStrip(row, () => pane.dataset.url);
@@ -405,7 +405,7 @@
       handle.hidden = compact;
       handle.dataset.axis = node.axis;
       handle.setAttribute('aria-orientation', horizontal ? 'vertical' : 'horizontal');
-      handle.setAttribute('aria-label','분할 창 크기');
+      handle.setAttribute('aria-label',window.tpText("Split pane size"));
       for (const [attr, value] of Object.entries({min:15,max:85,now:Math.round(node.ratio*100)})) handle.setAttribute('aria-value'+attr,value);
       function resize(ratio) {
         node.ratio = Math.max(.15,Math.min(.85,ratio));

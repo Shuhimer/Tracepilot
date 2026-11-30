@@ -20,10 +20,10 @@ TEMPLATE = DEPLOY / "minio.example.json"
 
 
 def initial_config(path):
-    user = input("첫 관리자 ID: ").strip()
-    password = getpass.getpass("관리자 비밀번호: ")
-    if not user or not password or password != getpass.getpass("비밀번호 확인: "):
-        raise ValueError("관리자 ID 및 비밀번호 확인이 필요합니다.")
+    user = input("Initial administrator ID: ").strip()
+    password = getpass.getpass("Administrator password: ")
+    if not user or not password or password != getpass.getpass("Confirm password: "):
+        raise ValueError("Administrator ID and matching passwords are required.")
     salt = secrets.token_hex(16)
     digest = hashlib.scrypt(password.encode(), salt=salt.encode(), n=32768, r=8, p=1, maxmem=64 << 20)
     config = json.loads(TEMPLATE.read_text())
@@ -32,7 +32,7 @@ def initial_config(path):
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(config, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
-    print(f"{path} 생성 완료. 빈 설정값을 입력하세요.")
+    print(f"{path} created. Fill in the empty settings.")
 
 
 def validate(config):
@@ -40,26 +40,26 @@ def validate(config):
     env = config["env"]
     for key in required:
         if key != "env" and not str(config.get(key, "")).strip():
-            raise ValueError(f"{key} 값을 입력하세요.")
+            raise ValueError(f"{key} is required.")
     for key in required["env"]:
         if not isinstance(env.get(key), str) or not env[key].strip():
-            raise ValueError(f"env.{key} 값을 입력하세요.")
+            raise ValueError(f"env.{key} is required.")
     origin = urlsplit(env["PUBLIC_ORIGIN"])
     if origin.scheme != "https" or not origin.hostname or origin.username or origin.password or origin.path or origin.query or origin.fragment:
-        raise ValueError("PUBLIC_ORIGIN에는 경로 없는 HTTPS origin을 입력하세요.")
+        raise ValueError("PUBLIC_ORIGIN must be an HTTPS origin without a path.")
     for key, schemes in (("DATABASE_URL", ("postgres", "postgresql")), ("MODEL_URL", ("http", "https")),
                          ("S3_ENDPOINT", ("http", "https")), ("INTERNAL_URL", ("http", "https"))):
         url = urlsplit(env[key])
         if url.scheme not in schemes or not url.hostname:
-            raise ValueError(f"{key}의 URL을 확인하세요.")
+            raise ValueError(f"{key} must be a valid URL.")
     users = json.loads(env["USERS_JSON"])
     admins = json.loads(env["ADMIN_USERS_JSON"])
     if not isinstance(users, dict) or not users or not isinstance(admins, list) or not set(admins)<=users.keys():
-        raise ValueError("사용자 및 관리자 목록을 확인하세요.")
+        raise ValueError("Check the user and administrator lists.")
     if int(env["MAX_JOBS"]) < 1 or len(env["WORKER_SECRET"].encode()) < 32:
-        raise ValueError("MAX_JOBS는 양수, WORKER_SECRET은 32바이트 이상이어야 합니다.")
+        raise ValueError("MAX_JOBS must be positive and WORKER_SECRET must be at least 32 bytes.")
     if not all(isinstance(v, str) for v in env.values()):
-        raise ValueError("env 값은 모두 문자열이어야 합니다.")
+        raise ValueError("All env values must be strings.")
 
 
 def ingress(config):
@@ -81,8 +81,8 @@ def ingress(config):
 def verify(config):
     """Exercise the public HTTPS endpoint, database and object store as a user."""
     origin = config["env"]["PUBLIC_ORIGIN"]
-    user = input("검증용 사용자 ID: ").strip()
-    password = getpass.getpass("비밀번호: ")
+    user = input("Verification user ID: ").strip()
+    password = getpass.getpass("Password: ")
     auth = base64.b64encode(f"{user}:{password}".encode()).decode()
 
     class NoRedirect(HTTPRedirectHandler):
@@ -104,12 +104,12 @@ def verify(config):
 
     with request("/health") as response:
         if response.read() != b"ok":
-            raise ValueError("공개 health 응답을 확인하세요.")
-    name = "설치 검증 " + uuid4().hex[:8]
+            raise ValueError("Check the public health response.")
+    name = "Installation verification " + uuid4().hex[:8]
     with request("/storage", urlencode({"name": name}).encode(), "application/x-www-form-urlencoded") as response:
         location = response.headers.get("Location", "")
         if response.status != 302 or not location.startswith("/storage/"):
-            raise ValueError("저장공간 생성 응답을 확인하세요.")
+            raise ValueError("Check the storage creation response.")
         store = "/storage/" + str(UUID(location.removeprefix("/storage/")))
     sample = (ROOT / "examples/sales/sales.csv").read_bytes()
     boundary = uuid4().hex
@@ -117,17 +117,17 @@ def verify(config):
             f'Content-Type: text/csv\r\n\r\n').encode() + sample + f"\r\n--{boundary}--\r\n".encode()
     with request(store + "/files", body, "multipart/form-data; boundary=" + boundary) as response:
         if response.status != 302:
-            raise ValueError("업로드 응답을 확인하세요.")
+            raise ValueError("Check the upload response.")
     with request(store + "/download?path=sales.csv") as response:
         if response.read() != sample:
-            raise ValueError("다운로드 데이터가 원본과 다릅니다.")
-    print("로그인·저장공간 생성·파일 왕복 검증 완료.", origin + store)
+            raise ValueError("Downloaded data differs from the original.")
+    print("Login, storage creation, and file round-trip verified.", origin + store)
 
 
 def launch(action, config):
     env = config["env"]
     if action == "check":
-        print("설정 형식 확인 완료")
+        print("Configuration format verified.")
         return
     if action == "verify":
         verify(config)
@@ -152,7 +152,7 @@ def launch(action, config):
         result = subprocess.run([*kubectl, "apply", "--server-side", "--field-manager=tracepilot", "-f", "-"],
                                 input=json.dumps(secret), text=True, capture_output=True)
         if result.returncode:
-            raise ValueError("analysis-config Secret 적용 실패. 배포 계정 권한과 필드 소유권을 확인하세요.")
+            raise ValueError("Failed to apply the analysis-config Secret. Check deployment account permissions and field ownership.")
         manifests = (DEPLOY / "service.yaml").read_text()
         manifests = manifests.replace("image: analysis-web:release", "image: " + json.dumps(config["web_image"]))
         revision = hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()
@@ -162,7 +162,7 @@ def launch(action, config):
     for name in ("web", "controller"):
         k("-n", "analysis", "rollout", "status", "deployment/" + name, "--timeout=300s")
     k("-n", "analysis", "get", "ingress", "tracepilot")
-    print("배포 상태 확인 완료. 접속 주소", env["PUBLIC_ORIGIN"])
+    print("Deployment status verified. Access URL:", env["PUBLIC_ORIGIN"])
 
 
 def main():

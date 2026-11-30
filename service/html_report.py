@@ -1,8 +1,14 @@
 """Render an offline HTML report. Pass a JSON object on stdin; HTML goes to stdout."""
 import json
+import os
 import sys
 from html import escape
 from pathlib import Path
+
+try:
+    from .i18n import tr, set_language, get_language
+except ImportError:  # Also supports direct execution as a script.
+    from i18n import tr, set_language, get_language
 
 
 def text(value):
@@ -28,14 +34,15 @@ def render(report):
             body.append("</tbody></table>")
         body.append("</section>")
     if report.get("sources"):
-        body.append("<footer><h2>자료 출처</h2><ul>")
+        body.append(f"<footer><h2>{text(tr('Sources'))}</h2><ul>")
         body.extend(f"<li>{text(source)}</li>" for source in report["sources"])
         body.append("</ul></footer>")
     style = Path(__file__).with_name("static").joinpath("html-report.css").read_text()
-    return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+    return (f'<!doctype html><html lang="{text(get_language())}"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>'
             f'<style>{style}</style></head><body><main class="html-report">{"".join(body)}</main></body></html>')
 
 
 if __name__ == "__main__":
+    set_language(os.environ.get("TRACEPILOT_LANGUAGE", "en"))
     print(render(json.load(sys.stdin)))

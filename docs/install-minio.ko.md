@@ -1,0 +1,118 @@
+# TracePilot 설치와 운영
+
+[English](install-minio.md) | 한국어
+
+이 안내는 저장소 루트에서 실행한다. 기존 Kubernetes, PostgreSQL 및 HTTPS Ingress가 필요하다. PostgreSQL은 사용자 공간의 파일 목록과 대화·작업 상태를 저장하고, 파일 본문은 MinIO 또는 PVC에 저장한다. 설치 방법은 다음 중 하나를 선택한다.
+
+- **MinIO**: `scripts/launch.py`로 설정 검증, 이미지 빌드, 배포 및 검수를 돕는다. 비공개 S3 호환 버킷이 필요하다.
+- **PVC**: Kubernetes 리소스를 직접 적용한다. 웹 파일 저장용 PVC와 분석 작업용 ReadWriteOncePod 지원 CSI StorageClass가 필요하다. 설치 도구의 `deploy`는 MinIO 필수 설정을 요구하므로 PVC 설치에 사용하지 않는다.
+
+## 공통 준비
+
+| 항목 | 준비할 내용 |
+|---|---|
+| 설치 환경 | 소스 체크아웃 또는 압축 해제본, 대상 context에 접근 가능한 kubectl. 도구 사용 시 scrypt 지원 Python 3.9 이상, 이미지 빌드 시 Docker와 레지스트리 로그인 |
+| 데이터베이스 | 전용 PostgreSQL DB와 웹·컨트롤러에서 접근 가능한 URL. DB 사용자는 스키마 마이그레이션에 필요한 테이블·함수·인덱스 생성 및 변경 권한 필요. URL의 비밀번호 특수 문자는 URL 인코딩 |
+| 모델 | 웹에서 접근 가능한 OpenAI Chat Completions 호환 전체 URL, 모델 ID와 API 키 |
+| 클러스터 | 명시적인 kubeconfig context, 설치된 샌드박스 RuntimeClass, NetworkPolicy를 집행하는 CNI. [platform.yaml](../deploy/platform.yaml)의 DNS 정책은 kube-system의 `k8s-app=kube-dns`를 사용하므로 다른 구성은 수정 |
+| 외부 접속 | 전용 DNS 호스트, HTTPS IngressClass, `analysis` 네임스페이스의 인증서 TLS Secret. 필요하면 네임스페이스를 미리 생성. 기존 라우팅도 `/internal/`을 외부에 노출하지 않아야 함 |
+| 이미지 | 노드 아키텍처에 맞는 web·worker 이미지와 버전 태그. `analysis`와 `analysis-runs` 양쪽에서 이미지를 가져올 수 있는 레지스트리 권한 |
+
+배포 계정에는 네임스페이스, RBAC, 쿼터, NetworkPolicy, Secret, Deployment, Service, Ingress 등의 조회·생성·갱신 권한이 필요하다. 브라우저 로그인은 HTTPS Basic 인증이다. 설정 파일과 Kubernetes Secret에는 비밀이 들어가므로 접근을 제한하고 저장소에 커밋하지 않는다.
+
+## MinIO 설치 도구
+
+미리 비공개 버킷과 서비스 계정을 만든다. 웹에 `spaces/*` 객체의 GetObject·PutObject 권한이 필요하다. 소유자가 미참조 파일을 조회·삭제하려면 해당 접두사의 ListBucket과 객체의 DeleteObject 권한도 부여한다.
+
+```sh
+python3 scripts/launch.py init
+```
+
+첫 관리자 ID와 비밀번호를 입력하면 도구가 scrypt 해시와 워커 서명 키를 생성해 `tracepilot.local.json`에 기록한다. 새 파일의 권한은 0600이며 기존 파일은 덮어쓰지 않는다. 다른 경로를 쓰려면 모든 명령에 `--config /path/to/config.json`을 지정한다. 전체 구조와 기본값은 [설정 예시](../deploy/minio.example.json)를 참조한다.
+
+| 설정 | 입력 내용 |
+|---|---|
+| `context`, `ingress_class`, `tls_secret` | 대상 Kubernetes context, IngressClass, `analysis`의 TLS Secret 이름 |
+| `web_image`, `env.WORKER_IMAGE` | 배포할 web·worker 이미지의 레지스트리 주소와 태그 |
+| `env.DATABASE_URL` | PostgreSQL 접속 URL |
+| `env.S3_ENDPOINT`, `env.S3_BUCKET` | MinIO S3 API endpoint와 버킷 이름 |
+| `env.AWS_ACCESS_KEY_ID`, `env.AWS_SECRET_ACCESS_KEY`, `env.AWS_DEFAULT_REGION` | 서비스 계정 자격 증명과 버킷 리전 |
+| `env.MODEL_URL`, `env.MODEL_ID`, `env.MODEL_KEY` | 모델 API 전체 URL, 모델 ID와 키 |
+| `env.PUBLIC_ORIGIN`, `env.RUNTIME_CLASS` | 경로와 끝 슬래시가 없는 서비스 HTTPS origin, 샌드박스 RuntimeClass |
+| `env.INTERNAL_URL`, `env.MAX_JOBS` | 내부 웹 Service URL과 동시 실행 상한. 기본값을 클러스터 DNS와 용량에 맞게 조정 |
+| `env.USERS_JSON`, `env.ADMIN_USERS_JSON`, `env.WORKER_SECRET` | `init`이 생성한 사용자 해시·관리자 목록·서명 키. 추가 계정은 아래 사용자 관리 절차 참고 |
+
+`env` 값은 모두 문자열이다. 다음 명령을 순서대로 실행한다.
+
+```sh
+python3 scripts/launch.py check
+python3 scripts/launch.py build
+python3 scripts/launch.py deploy
+python3 scripts/launch.py status
+```
+
+`check`는 설정 형식만 오프라인으로 검사하며 접속이나 권한은 확인하지 않는다. `build`는 두 Docker 이미지를 빌드해 지정 레지스트리에 push한다. 이미 준비된 이미지라면 `build`를 생략한다. `deploy`는 RuntimeClass와 IngressClass를 확인하고 플랫폼 리소스, `analysis-config` Secret, 서비스와 TLS Ingress를 적용한 후 rollout을 기다린다. 설정 변경 후 다시 실행하면 Secret 변경에 맞춰 Pod가 갱신된다. Ingress는 공개 UI 경로만 연결하며 워커의 `/internal/` 요청은 내부 Service를 사용한다.
+
+## PVC 수동 설치
+
+다음 순서를 사용하고 각 `kubectl`에 대상 `--context`를 지정한다.
+
+1. web·worker 이미지를 각각 Dockerfile의 `web`, `worker` 대상으로 빌드해 클러스터에서 접근 가능한 레지스트리에 올린다. [platform.yaml](../deploy/platform.yaml)을 적용하고 TLS Secret을 준비한다.
+2. `analysis`에 `analysis-config` Secret을 안전한 방법으로 생성한다. 공통 변수 `DATABASE_URL`, `USERS_JSON`, `ADMIN_USERS_JSON`, `PUBLIC_ORIGIN`, `MODEL_URL`, `MODEL_KEY`, `MODEL_ID`, `WORKER_SECRET`, `INTERNAL_URL`, `WORKER_IMAGE`, `RUNTIME_CLASS`와 PVC용 `STORAGE_CLASS`를 설정한다. `MAX_JOBS`는 선택 사항이다. `S3_BUCKET`과 S3 자격 증명은 넣지 않는다. 첫 관리자 해시와 서명 키는 위의 init으로 생성할 수 있다. 파일이나 명령 이력에 평문 비밀번호를 남기지 않는다.
+3. [service.yaml](../deploy/service.yaml)의 web 이미지 세 곳을 같은 준비된 태그로 바꾼 사본을 적용한다. web의 migrate initContainer가 DB 마이그레이션을 실행한다.
+4. [blob-pvc.yaml](../deploy/blob-pvc.yaml)의 용량과 StorageClass를 확인하고 적용한 다음 [blob-pvc-patch.yaml](../deploy/blob-pvc-patch.yaml)을 web Deployment에 적용한다. 예를 들어 `kubectl --context <context> -n analysis patch deployment web --patch-file deploy/blob-pvc-patch.yaml`을 사용한다. 웹 PVC는 RWO이고, 별도의 분석 작업 PVC에는 RWOP 지원이 필요하다. 이 패치는 단일 web 복제본과 Recreate 전략을 사용한다.
+5. TLS Ingress를 직접 구성하여 공개 UI 경로를 web:8080으로 연결하고 `/internal/`은 외부에 노출하지 않는다. 설치 도구가 생성하는 공개 경로는 [launch.py](../scripts/launch.py)의 `ingress`를 참조한다. web과 controller의 rollout, PVC 바인딩 및 HTTPS 접속을 확인한다.
+
+PVC 구성에서는 `launch.py deploy`를 나중에 실행하지 않는다. 이 도구는 MinIO 설정을 검증하고 서비스 매니페스트를 다시 적용한다. 설정과 배포 변경은 수동 매니페스트에 유지하고 Pod를 갱신한다. PVC 설치의 파일 왕복은 브라우저에서 저장공간 생성 후 파일을 업로드하고 다운로드해 확인한다.
+
+## 검수와 업그레이드
+
+MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소에서 실제 사용자 인증 후 새 저장공간을 만들고 동봉된 `sales.csv`를 업로드·다운로드하여 바이트를 비교한다. 매번 새 공간이 생성된다. 출력된 주소 또는 PVC 설치에서 만든 공간에서 파일을 선택하고 **선택 파일로 대화**를 눌러 월별 매출 표와 선 차트를 요청한다. 결과 확인 후 새로고침하여 후속 질문과 보고서 게시·열기를 확인한다. 이 단계는 실제 모델을 호출하므로 비용이 발생할 수 있다.
+
+업그레이드 전 PostgreSQL과 파일 저장소를 함께 백업하고 복원 절차를 확인한다. 웹 initContainer는 DB advisory lock을 잡고 아직 적용되지 않은 `db/`의 번호별 SQL을 `schema_migrations`에 기록하며 적용한다. 기존에 001 SQL을 수동 적용한 DB는 스키마를 확인한 뒤 해당 파일명을 기록하거나 빈 DB에서 시작한다. 새 web·worker 이미지 태그를 함께 배포하고 마이그레이션과 rollout, 파일 왕복 및 분석을 확인한다. PVC 설치에서는 수동 매니페스트와 PVC 패치를 유지한다. 연결 토큰을 복원하려면 `CONNECTION_SECRET`을 사용했다면 그 키도 안전하게 보관한다. 생략 시 `WORKER_SECRET`을 사용하므로 해당 키를 보관한다.
+
+## 문제가 발생하면
+
+| 증상 | 확인할 곳 |
+|---|---|
+| web rollout 실패 | kubectl -n analysis logs deployment/web -c migrate 로 DB 접속·DDL 권한 확인 |
+| ImagePullBackOff | Pod 이벤트에서 이미지 태그, 레지스트리 권한, 노드 아키텍처 확인 |
+| HTTPS 접속·POST 실패 | DNS·인증서·Ingress host, 브라우저 origin과 PUBLIC_ORIGIN 일치 여부 확인 |
+| 파일 업로드 실패 | web 로그, MinIO API endpoint와 버킷 리전·쓰기 권한 확인. Ingress 본문 크기 제한도 업로드 경로에서 최소 1025 MiB로 설정한다(파일 1 GiB와 multipart 부가 정보). |
+| 요청이 대기 중이거나 분석 실패 | controller 로그와 analysis-runs의 Job·Pod 이벤트에서 런타임, 용량, 이미지 및 DNS 확인. 모델 응답 오류는 웹에서 모델 URL 및 키 확인 |
+
+진단용 kubectl 명령에도 설정 파일의 context를 `--context`로 지정한다. PostgreSQL과 버킷을 함께 백업해야 파일 목록과 실제 파일을 함께 복원할 수 있다.
+
+## 폐쇄망 분석 워커 배포
+
+인터넷에 접근할 수 있는 빌드 환경 또는 내부 패키지 미러에서 대상 노드 아키텍처용 web·worker 이미지를 준비한다. 두 이미지를 폐쇄망 레지스트리에 반입하고 설치 설정의 `web_image`와 `env.WORKER_IMAGE`를 해당 태그로 지정한다. `env.MODEL_URL`은 웹 서비스에서 접근할 수 있고 도구 호출을 지원하는 내부 모델 서버의 Chat Completions 주소로 설정한다. 설치 시 `build`를 생략하고 `check`와 `deploy`를 실행한다.
+
+워커 이미지는 파일 서명을 확인하는 `file`, pandas, PyArrow, Excel 리더, Pillow, XML·YAML·PDF·Word·PowerPoint 리더와 Python 표준 라이브러리를 포함한다. Pi는 원본 파일을 열고 로컬에서 Python을 실행하며 오류 출력을 다음 모델 호출에 전달한다. 형식 판별과 분석에는 인터넷 검색이 필요하지 않다. PDF에서 추출할 텍스트가 없거나 전용 포맷이 암호화된 경우 등은 사용할 수 있는 도구와 파일 내용에 따라 분석 범위가 달라진다.
+
+사내 전용 포맷용 리더는 워커 이미지에 추가해 배포할 수 있다. 기본 워커 이미지를 기반으로 `USER root`를 지정하고, 준비된 wheel과 의존성을 복사한 뒤 `python -m pip install --no-index --find-links=/wheels 패키지명`을 실행한다. 마지막에 `USER 10001`로 복귀한다. 이미지를 반입하기 전에 아래 명령으로 외부 네트워크 없이 Python과 주요 파서가 동작하는지 확인할 수 있다.
+
+    docker run --rm --network none --entrypoint python WORKER_IMAGE -c 'from io import BytesIO; import pyarrow as pa, pyarrow.parquet as pq; stream=BytesIO(); pq.write_table(pa.table({"value":[2,3]}),stream); stream.seek(0); assert sum(pq.read_table(stream)["value"].to_pylist())==5'
+
+## 대용량 파일
+
+파일당 1 GiB까지 업로드할 수 있다. 브라우저는 큰 파일을 단독 요청으로 보낸다. 웹은 multipart 파일을 임시 디스크에 스풀하고 PVC에 복사하거나 S3 멀티파트 업로드로 저장한다. 웹 Pod의 임시 디스크에는 동시에 전송하는 대형 파일들의 합계만큼 여유가 필요하다. 설치 도구가 생성하는 Ingress에는 ingress-nginx 본문 크기 1025m와 요청 버퍼링 비활성화 설정이 포함된다. 다른 Ingress나 앞단 프록시에서는 해당 제품의 본문 크기·시간 제한을 설정한다.
+
+분석 Job은 공간 전체를 준비하므로 입력·중간 파일·산출물의 합이 작업 디스크 안에 들어야 한다. 기본 분석 작업 공간은 4 GiB이고 기존 워크스페이스 PVC 용량은 자동 확장되지 않는다. 워커 메모리 기본 한도는 1 GiB이므로 대형 CSV나 Parquet은 배치·행 그룹 단위로 처리한다. 큰 단일 파일의 업로드가 중단되면 해당 파일을 처음부터 다시 보낸다.
+
+실제 경계값 회귀 검사는 전용 빈 DB에 마이그레이션을 적용한 후 저장소 루트에서 `PYTHONPATH=. python tests/large_file.py`로 실행한다.  로컬 파일 저장 모드에서는 테스트용 임시 디스크 여유 공간을 6 GiB 이상 확보한다.
+
+## 사용자와 연결 관리
+
+`USERS_JSON`은 사용자 ID를 Werkzeug 호환 비밀번호 해시에 매핑한 JSON 객체이고, `ADMIN_USERS_JSON`은 그중 관리자 ID의 배열이다. 추가 계정의 해시는 웹 의존성이 설치된 환경에서 다음 명령으로 생성한다.
+
+```sh
+python -c 'from getpass import getpass; from werkzeug.security import generate_password_hash; print(generate_password_hash(getpass()))'
+```
+
+설정에서 두 JSON 값을 문자열로 저장한다. MinIO 설치는 설정을 수정한 뒤 다시 배포하고, 수동 설치는 Secret을 갱신한 뒤 해당 Deployment를 재시작한다. 사용자별 연결 및 공용 모델·도구 등록 방법은 [사용자 가이드](user-guide.ko.md)에 있다.
+
+기본 모델이 이미지 입력을 지원하면 `MODEL_IMAGE_INPUT=true`를 지정한다. 배포에서 공용 카탈로그를 제공할 때는 [카탈로그 로더](../service/catalog.py)의 `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON`, `A2A_AGENTS_JSON` 형식을 따른다. 추가 pi 패키지는 워커 이미지 빌드 시 Dockerfile의 `PI_NPM_PACKAGES` 인수로 설치한다.
+
+## 개발용 검증 환경
+
+Python 3.11 이상 가상환경에서 `python -m pip install -r requirements.txt`로 웹 의존성을 설치한다. 별도 테스트 PostgreSQL을 준비하고 `DATABASE_URL`을 그 DB로 지정한 뒤 [스키마 및 SQL 검사](../db/README.ko.md)를 실행한다. 권한과 복구 검사는 각각 전용 테스트 DB에서 `PYTHONPATH=. python tests/workspace_access.py`와 `PYTHONPATH=. python tests/recovery.py`로 실행한다. 전체 분석 흐름을 확인하는 `tests/smoke.py`에는 [워커 이미지](../Dockerfile)의 pi CLI와 분석 패키지도 필요하다. 브라우저와 외부 연동 검사의 실행 조건은 [개발 지침](../AGENTS.md)을 참고한다.

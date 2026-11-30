@@ -12,7 +12,7 @@ from service.app import db
 
 def new_run(c):
     store = c.execute("INSERT INTO personal_storage(owner_id) VALUES ('recovery') RETURNING id").fetchone()["id"]
-    session = c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES ('recovery',%s) RETURNING id",(store,)).fetchone()["id"]
+    session = c.execute("INSERT INTO analysis_session(owner_id,storage_id,tool_settings) VALUES ('recovery',%s,jsonb_build_object('language','ko')) RETURNING id",(store,)).fetchone()["id"]
     return c.execute("INSERT INTO analysis_run(storage_id,session_id,request_key,prompt,status) VALUES (%s,%s,%s,'test','running') RETURNING id",(store,session,uuid4())).fetchone()["id"]
 
 

@@ -3,8 +3,8 @@
   const input = form.elements.prompt;
   const menu = document.querySelector('#suggestions');
   const commands = {
-    model: '모델 선택', reasoning: '추론 수준 선택', tools: 'MCP · 에이전트 설정',
-    new: '새 대화', help: '명령어 목록'
+    model: window.tpText("Select model"), reasoning: window.tpText("Select reasoning level"), tools: window.tpText("MCP and agent settings"),
+    new: window.tpText("New conversation"), help: window.tpText("Command list")
   };
   const controls = {model: form.elements.model, reasoning: form.elements.reasoning_effort};
   let choices = [], index = 0, sequence = 0;
@@ -22,7 +22,7 @@
     input.focus();
     input.dispatchEvent(new Event('input', {bubbles: true}));
   }
-  function show(items, fallback = '일치하는 항목이 없습니다.') {
+  function show(items, fallback = window.tpText("No matching items.")) {
     choices = items;
     index = 0;
     menu.replaceChildren();
@@ -91,7 +91,7 @@
     const before = input.value.slice(0, input.selectionStart);
     const command = input.value.match(slash);
     if (command) {
-      show(slashChoices(command[1].toLowerCase(), command[2]), '지원하지 않는 명령 또는 값입니다. /help');
+      show(slashChoices(command[1].toLowerCase(), command[2]), window.tpText("Unsupported command or value. /help"));
       return;
     }
     const match = before.match(/(?:^|\s)@("([^"\n]*)|([^@"\s]*))$/u);
@@ -107,10 +107,10 @@
       const name = box.dataset.label;
       const unique = agents.filter(peer => peer.dataset.label === name || peer.value === name).length === 1;
       const ref = unique ? name : box.value;
-      return {label: '에이전트 · ' + box.dataset.display + (unique ? '' : ' · ' + box.value),
+      return {label: window.tpText("Agent · ") + box.dataset.display + (unique ? '' : ' · ' + box.value),
         run: () => insert('@agent:' + JSON.stringify(ref))};
     });
-    show(items, form.dataset.space ? '파일 검색 중…' : '연결된 파일이 없습니다.');
+    show(items, form.dataset.space ? window.tpText("Searching files…") : window.tpText("No connected files."));
     if (!form.dataset.space || query.startsWith('agent:') && match[2] === undefined) return;
     try {
       await new Promise(resolve => setTimeout(resolve, 140));
@@ -122,12 +122,12 @@
       if (ticket !== sequence) return;
       for (const path of paths) {
         const quote = match[2] !== undefined || /[\s"\\]/.test(path) || path.startsWith('agent:');
-        items.push({label: (path.endsWith('/') ? '폴더 · ' : '파일 · ') + path,
+        items.push({label: (path.endsWith('/') ? window.tpText("Folder · ") : window.tpText("File · ")) + path,
           run: () => insert('@' + (quote ? JSON.stringify(path) : path))});
       }
       show(items);
     } catch {
-      if (ticket === sequence) show(items, '파일 목록을 불러오지 못했습니다.');
+      if (ticket === sequence) show(items, window.tpText("Could not load files."));
     }
   }
   form.addEventListener('submit', event => {
@@ -142,7 +142,7 @@
       if (hits.length === 1) hits[0].run();
       else show(hits);
     } else if (Object.hasOwn(commands, name) && !match[2]) execute(name);
-    else show(slashChoices(name || '', undefined), '지원하지 않는 명령입니다. /help');
+    else show(slashChoices(name || '', undefined), window.tpText("Unsupported command. /help"));
   });
   input.addEventListener('input', suggest);
   input.addEventListener('keydown', event => {

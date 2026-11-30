@@ -1,4 +1,5 @@
 """Operator-configured models and worker resources. Only labels reach the browser."""
+from .i18n import tr
 import json
 import os
 from .connections import AUTH_HEADERS,credential
@@ -38,12 +39,12 @@ def choices():
 def available(c,owner):
     labels=choices()
     labels["agent_names"]=labels["agents"].copy()
-    defaults={"model":os.environ.get("MODEL_ID","기본 모델"),"servers":[],"agents":[]}
+    defaults={"model":os.environ.get("MODEL_ID",tr('Default model')),"servers":[],"agents":[]}
     rows=c.execute("""SELECT id,kind,label,is_default,owner_id FROM runtime_connection
         WHERE owner_id IS NULL OR owner_id=%s ORDER BY label,id""",(owner,)).fetchall()
     for row in rows:
         group=row["kind"]
-        labels[group][row["id"]]=row["label"]+(" · 개인" if row["owner_id"] else " · 공용")
+        labels[group][row["id"]]=row["label"]+(tr(' · Personal') if row["owner_id"] else tr(' · Shared'))
         if group=="agents": labels["agent_names"][row["id"]]=row["label"]
         if row["is_default"]:
             if group=="models": defaults["model"]=row["label"]
@@ -77,6 +78,6 @@ def worker_settings(settings):
     key=settings.get("model")
     vision=(entry(settings,models,key).get("image_input") is True if key
             else os.getenv("MODEL_IMAGE_INPUT","").lower()=="true")
-    return {"model":model(settings)[0],"image_input":vision,
+    return {"model":model(settings)[0],"image_input":vision,"language":settings.get("language", "en"),
             "agents":{key:entry(settings,agents,key).get("label",key) for key in settings.get("agents",[])},
             "packages":[packages[key]["path"] for key in settings.get("packages",[])],"servers":mcp}

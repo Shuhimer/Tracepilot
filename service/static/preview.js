@@ -50,9 +50,9 @@ function previewFailed(ticket) {
   loaded='';
   const retry=document.createElement('button');
   retry.type='button';
-  retry.textContent='다시 시도';
+  retry.textContent=window.tpText("Try again");
   retry.onclick=()=>refreshPreviews();
-  content.replaceChildren('미리보기를 불러올 수 없습니다. ',retry);
+  content.replaceChildren(window.tpText("Could not load the preview. "),retry);
 }
 async function refreshPreviews(preferred) {
   if (window !== parent) {
@@ -79,7 +79,7 @@ async function refreshPreviews(preferred) {
     const img=new Image();img.alt=item.textContent;img.onerror=()=>previewFailed(ticket);img.src=loaded;
     content.replaceChildren(img);
   } else {
-    content.textContent='불러오는 중…';
+    content.textContent=window.tpText("Loading…");
     try {
       const r=await fetch(loaded);
       if (!r.ok) throw Error();
@@ -184,7 +184,7 @@ function addReportContext(detail) {
   const note='['+title+' · '+detail+'] ';
   const separator=input.value?'\n':'';
   if (input.value.length+separator.length+note.length>input.maxLength) {
-    content.querySelector('.feedback-status').textContent='메시지 입력 한도에 도달했습니다. 내용을 줄이고 다시 시도하세요.';
+    content.querySelector('.feedback-status').textContent=window.tpText("Message length limit reached. Shorten the content and try again.");
     return;
   }
   input.value+=separator+note;
@@ -202,14 +202,14 @@ function enableReportFeedback() {
   table.parentElement.before(status);
   const columns=[...table.tHead.rows[0].cells].map(cell=>cell.textContent);
   const header=document.createElement('th');
-  header.textContent='대화';
+  header.textContent=window.tpText("Conversation");
   table.tHead.rows[0].append(header);
   for (const row of table.tBodies[0].rows) {
     const button=document.createElement('button');
     button.type='button';
-    button.textContent='행 인용';
+    button.textContent=window.tpText("Quote row");
     const detail=[...row.cells].map((cell,i)=>columns[i]+' '+cell.textContent).join(', ');
-    button.setAttribute('aria-label',row.cells[0].textContent+' 행 인용');
+    button.setAttribute('aria-label',window.tpText("Quote row {row}").replace("{row}", row.cells[0].textContent));
     button.onclick=()=>addReportContext(detail);
     const action=row.insertCell();
     action.className='row-action';
@@ -217,4 +217,4 @@ function enableReportFeedback() {
   }
 }
 
-content.addEventListener('report-point',event=>addReportContext('차트 · '+event.detail));
+content.addEventListener('report-point',event=>addReportContext(window.tpText("Chart · ")+event.detail));

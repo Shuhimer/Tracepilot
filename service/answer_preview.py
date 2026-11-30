@@ -1,4 +1,5 @@
 """Recover reviewable output when a report request produced Markdown only."""
+from .i18n import tr
 import json
 import math
 import re
@@ -6,7 +7,7 @@ import re
 import mistune
 
 parse = mistune.create_markdown(renderer="ast", plugins=["table"])
-REQUEST = re.compile(r"보고서|리포트|차트|그래프|시각화|/report|/chart|\breport\b|\bchart\b|\bgraph\b", re.I)
+REQUEST = re.compile(r"보고서|리포트|차트|그래프|시각화|レポート|報告書|チャート|グラフ|可視化|/report|/chart|\breport\b|\bchart\b|\bgraph\b", re.I)
 
 
 def cell_text(node):
@@ -14,7 +15,7 @@ def cell_text(node):
 
 
 def answer_report(answer, prompt, validate):
-    title = "분석 결과"
+    title = tr('Analysis results')
     for token in parse(answer):
         kind = token["type"]
         if kind == "heading":
@@ -41,6 +42,6 @@ def answer_report(answer, prompt, validate):
             numbers=[float(value.replace(",","")) for value in values]
             if not all(math.isfinite(n) and abs(n)<2**53 for n in numbers): continue
             for row,n in zip(rows,numbers): row[index]=int(n) if n.is_integer() else n
-            doc["chart"]={"type":"line" if re.search("추이|선형|선 차트|line",prompt,re.I) else "bar","x":columns[0],"y":columns[index]}
+            doc["chart"]={"type":"line" if re.search("추이|선형|선 차트|推移|折れ線|line",prompt,re.I) else "bar","x":columns[0],"y":columns[index]}
             break
         return doc

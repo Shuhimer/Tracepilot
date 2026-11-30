@@ -1,12 +1,14 @@
-# PostgreSQL 스키마
+# PostgreSQL schema
 
-웹 Deployment의 initContainer가 저장소의 [마이그레이션 실행기](../service/migrate.py)를 호출합니다. 실행기는 이 디렉터리의 번호가 붙은 SQL을 이름순으로 적용하고 적용한 파일명을 `schema_migrations`에 기록합니다. 스키마 변경 시에는 다음 번호의 SQL 파일을 추가합니다.
+English | [한국어](README.ko.md)
 
-전용 빈 테스트 DB의 `DATABASE_URL`을 설정하고 웹 의존성을 설치한 뒤, 저장소 루트에서 다음을 실행합니다.
+The web Deployment's initContainer calls the repository's [migration runner](../service/migrate.py). It applies numbered SQL files in this directory in name order and records applied filenames in `schema_migrations`. Add a SQL file with the next number when changing the schema.
+
+Set `DATABASE_URL` to a dedicated empty test database and install the web dependencies, then run from the repository root:
 
 ```sh
 python -m service.migrate
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/session.sql
 ```
 
-[큐 검사](tests/session.sql)는 요청 키 중복 처리, 동일 저장공간에서의 동시 실행 제한, 권한과 만료를 확인하고 테스트 트랜잭션을 롤백합니다. 운영 설치와 업그레이드 절차는 [설치 가이드](../docs/install-minio.md)에 있습니다.
+The [queue checks](tests/session.sql) cover duplicate request keys, concurrent execution limits in the same workspace, permissions and expiration, and roll back the test transaction. See the [installation guide](../docs/install-minio.md) for production installation and upgrades.

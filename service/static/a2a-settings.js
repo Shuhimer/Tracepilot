@@ -9,15 +9,15 @@
     const c=JSON.parse(editor.value);
     if(!c || !['jsonrpc','stream'].includes(c.type) || typeof c.url!=='string' ||
        Object.keys(c).some(key=>!['type','url','authHeader','capability','messageArgument'].includes(key))){
-      throw Error('type(jsonrpc 또는 stream)과 url을 확인하세요. 인증키 값은 별도 입력란에 넣으세요.');
+      throw Error(window.tpText("Check type (jsonrpc or stream) and url. Enter the authentication key separately."));
     }
     if(c.authHeader!==undefined && !Array.from(header.options,o=>o.value).includes(c.authHeader)){
-      throw Error('인증 헤더 이름을 확인하세요.');
+      throw Error(window.tpText("Check the authentication header name."));
     }
     for(const key of ['capability','messageArgument']){
-      if(c[key]!==undefined && (typeof c[key]!=='string' || c[key].length>128)) throw Error('Capability와 인수 이름을 확인하세요.');
+      if(c[key]!==undefined && (typeof c[key]!=='string' || c[key].length>128)) throw Error(window.tpText("Check the capability and argument names."));
     }
-    if((c.capability && c.type!=='jsonrpc') || (c.messageArgument && !c.capability)) throw Error('Capability 이름과 단일 응답 방식을 확인하세요.');
+    if((c.capability && c.type!=='jsonrpc') || (c.messageArgument && !c.capability)) throw Error(window.tpText("Check the capability name and single-response transport."));
     return c;
   }
   editor.oninput=()=>{
@@ -38,7 +38,7 @@
     fields.hidden=toJSON;
     for(const input of [transport,url,header,capability,argument]) input.disabled=toJSON;
     panel.hidden=!toJSON;editor.disabled=!toJSON;
-    toggle.textContent=toJSON?'입력 폼으로 돌아가기':'JSON 보기·편집';
+    toggle.textContent=toJSON?window.tpText("Return to form"):window.tpText("View or edit JSON");
     toggle.setAttribute('aria-expanded',String(toJSON));
     (toJSON?editor:toggle).focus();
   };

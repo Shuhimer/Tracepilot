@@ -1,6 +1,6 @@
-{% extends 'base.html' %}{% block title %}전체 저장공간 관리{% endblock %}{% block body %}
-<h1>전체 저장공간 관리</h1>
-<form method="get"><label>소유자 또는 저장공간 이름 <input type="search" name="q" value="{{query}}"></label> <button>검색</button></form>
-<section class="scroll"><table><thead><tr><th>소유자</th><th>저장공간</th><th>파일 수</th><th>파일 용량</th></tr></thead>
+{% extends 'base.html' %}{% block title %}{{ tr('Manage all storage') }}{% endblock %}{% block body %}
+<h1>{{ tr('Manage all storage') }}</h1>
+<form method="get"><label>{{ tr('Owner or storage name ') }}<input type="search" name="q" value="{{query}}"></label> <button>{{ tr('Search') }}</button></form>
+<section class="scroll"><table><thead><tr><th>{{ tr('Owner') }}</th><th>{{ tr('Storage') }}</th><th>{{ tr('Files') }}</th><th>{{ tr('File size') }}</th></tr></thead>
 <tbody>{% for s in stores %}<tr><td>{{s.owner_id}}</td><td><a href="{{url_for('explore',sid=s.id)}}">{{s.name}}</a></td><td>{{s.files}}</td><td>{{s.bytes|filesizeformat(true)}}</td></tr>{% endfor %}</tbody></table>
-{% if not stores %}<p>표시할 저장공간이 없습니다.</p>{% endif %}</section>{% endblock %}
+{% if not stores %}<p>{{ tr('No storage to display.') }}</p>{% endif %}</section>{% endblock %}

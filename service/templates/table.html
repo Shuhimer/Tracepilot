@@ -1,7 +1,7 @@
 <h2>{{report.title}}</h2>{% set chart=chart_view(report) %}
-{% if chart %}{% if chart.error %}<p role="status">차트 미리보기 · {{chart.error}}</p>{% else %}
-<figure class="report-chart"><figcaption>{{chart.label}} 차트{% if chart.missing %} · 결측 {{chart.missing}}행{% endif %}</figcaption>
-<div class="plot" data-spec="{{chart|tojson|forceescape}}" data-library="{{url_for('plotly_asset')}}" aria-label="{{chart.label}} 차트"></div></figure>
+{% if chart %}{% if chart.error %}<p role="status">{{ tr('Chart preview · ') }}{{chart.error}}</p>{% else %}
+<figure class="report-chart"><figcaption>{{ tr('{label} chart').format(label=chart.label) }}{% if chart.missing %}{{ tr(' · {count} missing rows').format(count=chart.missing) }}{% endif %}</figcaption>
+<div class="plot" data-spec="{{chart|tojson|forceescape}}" data-library="{{url_for('plotly_asset')}}" aria-label="{{ tr('{label} chart').format(label=chart.label) }}"></div></figure>
 {% endif %}{% endif %}<div class="scroll"><table{% if chart %} data-chart="template"{% endif %}><thead><tr>{% for col in report.columns %}<th>{{col}}</th>{% endfor %}</tr></thead><tbody>{% for row in report.rows %}<tr>{% for value in row %}<td>{{value if value is not none else ''}}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
-<label>결과 검색 <input class="row-search" type="search"></label> <output class="match-count" aria-live="polite"></output>
+<label>{{ tr('Search results ') }}<input class="row-search" type="search"></label> <output class="match-count" aria-live="polite"></output>
 

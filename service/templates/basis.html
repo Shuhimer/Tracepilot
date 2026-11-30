@@ -1,6 +1,6 @@
-<details><summary>산출 근거</summary>
-{% if report.basis %}<p>집계 기준 · {{report.basis.method or '기록 없음'}}</p><p>실행 모델 · {{report.basis.model}}</p>
-<p>보고서에 명시된 입력 파일 · 실행 시작 시점의 SHA-256</p>
-{% for file in report.basis.sources %}<p>{{file.path}} <code>{{file.sha256}}</code></p>{% else %}<p>기록된 입력 파일이 없습니다.</p>{% endfor %}
-{% if report.basis.files %}<p>실행 중 변경한 파일</p><ul>{% for f in report.basis.files %}<li>{{f.action}} · {{f.path}}</li>{% endfor %}</ul>{% endif %}
-{% else %}<p>이 버전에는 산출 근거가 기록되지 않았습니다.</p>{% endif %}</details>
+<details><summary>{{ tr('Provenance') }}</summary>
+{% if report.basis %}<p>{{ tr('Method · ') }}{{report.basis.method or tr('Not recorded')}}</p><p>{{ tr('Model · ') }}{{report.basis.model}}</p>
+<p>{{ tr('Input files in the report · SHA-256 at run start') }}</p>
+{% for file in report.basis.sources %}<p>{{file.path}} <code>{{file.sha256}}</code></p>{% else %}<p>{{ tr('No input files recorded.') }}</p>{% endfor %}
+{% if report.basis.files %}<p>{{ tr('Files changed during the run') }}</p><ul>{% for f in report.basis.files %}<li>{{ {'수정': tr('Modified'), '생성': tr('Created'), '삭제': tr('Deleted')}.get(f.action, f.action) }} · {{f.path}}</li>{% endfor %}</ul>{% endif %}
+{% else %}<p>{{ tr('No provenance was recorded for this version.') }}</p>{% endif %}</details>

@@ -6,7 +6,7 @@ if (uploadBox) {
   const submit=uploadBox.querySelector('[type=submit]');
   let reading=false;
   function summary() {
-    status.textContent=pending.size+'개 파일 · '+dirs.size+'개 폴더 선택';
+    status.textContent=pending.size+window.tpText(" files · ")+dirs.size+window.tpText(" folders selected");
     submit.disabled=reading || !(pending.size || dirs.size);
   }
   for (const input of uploadBox.querySelectorAll('[type=file]')) {
@@ -40,7 +40,7 @@ if (uploadBox) {
       try {
         if (entries.length) for (const entry of entries) await collect(entry);
         else for (const file of e.dataTransfer.files) pending.set(file.name,file);
-      } catch {status.textContent='폴더를 읽지 못했습니다. 다시 선택하세요.';return;}
+      } catch {status.textContent=window.tpText("Could not read the folder. Select it again.");return;}
       finally {reading=false;submit.disabled=!(pending.size || dirs.size);}
       summary();
     };
@@ -49,7 +49,7 @@ if (uploadBox) {
     e.preventDefault();
     if (reading || !(pending.size || dirs.size)) return;
     for(const [path,file] of pending){
-      if(file.size>1024**3){status.textContent=path+' · 파일당 1 GiB까지 업로드할 수 있습니다.';return;}
+      if(file.size>1024**3){status.textContent=path+window.tpText(" · Each file can be up to 1 GiB.");return;}
     }
     const batches=[];
     let entries=[], bytes=0;
@@ -68,7 +68,7 @@ if (uploadBox) {
     try {
       let response;
       for (const [i,batch] of batches.entries()){
-        status.textContent='업로드 중 · '+(i+1)+' / '+batches.length;
+        status.textContent=window.tpText("Uploading · ")+(i+1)+' / '+batches.length;
         const data=new FormData();
         data.append('folder',uploadBox.elements.folder.value);
         for (const {kind,path,file} of batch){
@@ -78,7 +78,7 @@ if (uploadBox) {
         const chatForm=document.querySelector('#compose');
         response=await fetch(uploadBox.action,{method:'POST',body:data,headers:chatForm?{Accept:'application/json'}:{}});
 
-        if (!response.ok) throw Error(response.status===413?'업로드 요청이 거부되었습니다. 파일당 1 GiB 한도와 Ingress 요청 한도를 확인하세요.':'업로드 실패 · 파일 충돌이나 분석 진행 여부를 확인하세요.');
+        if (!response.ok) throw Error(response.status===413?window.tpText("Upload request rejected. Check the 1 GiB per-file limit and Ingress request limit."):window.tpText("Upload failed · Check for file conflicts or work in progress."));
         if(chatForm){
           const {storage}=await response.json();
           chatForm.dataset.space=storage;
@@ -87,8 +87,8 @@ if (uploadBox) {
         for(const {path,file} of batch) (file?pending:dirs).delete(path);
       }
       if (!uploadBox.closest('dialog')) {location.assign(response.url);return;}
-      status.textContent='업로드 완료 · @로 파일을 찾을 수 있습니다.';
-    } catch(error) {status.textContent=error.message+' 남은 파일 '+pending.size+'개';}
+      status.textContent=window.tpText("Upload complete · Use @ to find files.");
+    } catch(error) {status.textContent=error.message+window.tpText(" Remaining files: {count}").replace("{count}", pending.size);}
     finally {
       reading=false;submit.disabled=!(pending.size || dirs.size);
       for(const input of uploadBox.querySelectorAll('[type=file]')) input.disabled=false;

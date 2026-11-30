@@ -4,6 +4,7 @@ import time
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 from .app import db, token
+from .i18n import tr, set_language
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
 
@@ -56,11 +57,12 @@ def schedule(core,batch,run,probe=False):
 def reconcile(core, batch, rid):
     name = "run-" + str(rid)
     with db() as c:
-        run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, pending_transcript, pending_folders
+        run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, pending_transcript, pending_folders, tool_settings
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
-        reason="실행 중인 Kubernetes Job이 사라졌거나 교체되었습니다."
+        set_language((run["tool_settings"] or {}).get("language", "en"))
+        reason=tr("The running Kubernetes Job disappeared or was replaced.")
         job = None
         try:
             job = batch.read_namespaced_job(name, ns, _request_timeout=10)
@@ -73,7 +75,7 @@ def reconcile(core, batch, rid):
                 except ApiException as create_error:
                     if create_error.status not in (400, 403, 422):
                         raise
-                    reason=f"Kubernetes가 분석 Job 생성을 거부했습니다 (HTTP {create_error.status})."
+                    reason=tr("Kubernetes rejected creation of the analysis Job (HTTP {status}).").format(status=create_error.status)
                     logging.warning("Job admission refused for run %s (HTTP %s)", rid, create_error.status)
                 else:
                     if job is None:
@@ -88,8 +90,8 @@ def reconcile(core, batch, rid):
                     c.execute("UPDATE analysis_run SET job_uid=%s WHERE id=%s", (uid, rid))
                 return
             deadline=any(getattr(x,"reason",None)=="DeadlineExceeded" and x.status=="True" for x in job.status.conditions or [])
-            reason=("분석 Job의 실행 시간이 초과되었습니다." if deadline else
-                    "워커가 분석 결과를 저장하기 전에 종료되었습니다. 관리자는 해당 Job의 상태를 확인하세요.")
+            reason=(tr("The analysis Job timed out.") if deadline else
+                    tr("The worker exited before saving the analysis results. An administrator should check the Job status."))
             success = "Complete" in terminal and bool(run["pending_transcript"]) and not run["access_revoked"]
             c.execute("INSERT INTO job_cleanup VALUES (%s,%s) ON CONFLICT DO NOTHING", (rid, uid))
         else:

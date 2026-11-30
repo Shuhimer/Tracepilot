@@ -1,20 +1,20 @@
 {% extends 'base.html' %}
-{% set titles={'home':'내 워크스페이스','files':'내 파일','chats':'대화','reports':'보고서'} %}
+{% set titles={'home':tr('My workspace'),'files':tr('My files'),'chats':tr('Chats'),'reports':tr('Reports')} %}
 {% block title %}{{titles[view]}}{% endblock %}
 {% block body %}
 <h1>{{titles[view]}}</h1>
 <div class="dashboard{% if view=='home' %} overview{% endif %}">
-{% if view in ('home','chats') %}<section id="pending-questions" class="spaces" {% if not questions %}hidden{% endif %}><h2>내 답변 필요 · {{questions|length}}</h2>
-{% for q in questions %}<a class="item" href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}"><span>{{q.question}}<small>{{q.name}}</small></span><span>답변하기</span></a>{% endfor %}</section>{% endif %}
+{% if view in ('home','chats') %}<section id="pending-questions" class="spaces" {% if not questions %}hidden{% endif %}><h2>{{ tr('Needs my answer · ') }}{{questions|length}}</h2>
+{% for q in questions %}<a class="item" href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}"><span>{{q.question}}<small>{{q.name}}</small></span><span>{{ tr('Answer') }}</span></a>{% endfor %}</section>{% endif %}
 {% if view in ('home','files') %}
-<section class="spaces"><h2>내 저장공간</h2>
-{% if not stores %}<p>저장공간을 만들고 분석할 파일을 올려 보세요.</p>{% endif %}
-<form class="new-space" method="post" action="/storage"><input aria-label="저장공간 이름" name="name" placeholder="저장공간 이름" required maxlength="100"><button>생성</button></form>
-{% for s in stores %}<a class="item" href="{{url_for('explore',sid=s.id)}}">{{s.name}}{{" · 공유됨" if s.role in ("viewer","editor") else ""}}<span aria-hidden="true">›</span></a>{% endfor %}</section>{% endif %}
-{% if view in ('home','chats') %}<section id="session-list"><h2>{{'최근 대화' if view=='home' else '대화 목록'}}</h2>
-{% for s in sessions %}<a class="item" data-status="{{s.status}}" href="{{url_for('conversation',sid=s.id)}}"><span>{{s.topic or '새 대화'}}<small>{{'내 답변 필요' if s.id in pending_sessions else {'running':'실행 중','queued':'대기 중','succeeded':'검토 가능','failed':'실패','canceled':'취소됨'}.get(s.status,'새 대화')}} · {{s.name}} · {{s.expires_at.strftime('%Y-%m-%d')}} 만료</small></span><span aria-hidden="true">›</span></a>
-{% else %}<p>저장공간에서 새 대화를 시작하면 여기에 표시됩니다.</p>{% endfor %}</section>{% endif %}
-{% if view in ('home','reports') %}<section><h2>게시된 보고서</h2>
+<section class="spaces"><h2>{{ tr('My storage') }}</h2>
+{% if not stores %}<p>{{ tr('Create storage and upload files to analyze.') }}</p>{% endif %}
+<form class="new-space" method="post" action="/storage"><input aria-label="{{ tr('Storage name') }}" name="name" placeholder="{{ tr('Storage name') }}" required maxlength="100"><button>{{ tr('Create') }}</button></form>
+{% for s in stores %}<a class="item" href="{{url_for('explore',sid=s.id)}}">{{s.name}}{{tr(" \u00b7 Shared workspace") if s.role in ("viewer","editor") else ""}}<span aria-hidden="true">›</span></a>{% endfor %}</section>{% endif %}
+{% if view in ('home','chats') %}<section id="session-list"><h2>{{tr('Recent chats') if view=='home' else tr('All chats')}}</h2>
+{% for s in sessions %}<a class="item" data-status="{{s.status}}" href="{{url_for('conversation',sid=s.id)}}"><span>{{s.topic or tr('New chat')}}<small>{{tr('Needs my answer') if s.id in pending_sessions else {'running':tr('Running'),'queued':tr('Queued'),'succeeded':tr('Ready to review'),'failed':tr('Failed'),'canceled':tr('Canceled')}.get(s.status,tr('New chat'))}} · {{s.name}} · {{ tr('Expires {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}</small></span><span aria-hidden="true">›</span></a>
+{% else %}<p>{{ tr('Chats started in storage will appear here.') }}</p>{% endfor %}</section>{% endif %}
+{% if view in ('home','reports') %}<section><h2>{{ tr('Published reports') }}</h2>
 {% for p in pubs %}<a class="item" href="{{url_for('published',pid=p.id)}}">{{p.title}}<span aria-hidden="true">›</span></a>
-{% else %}<p>대화에서 분석 결과를 게시하면 여기서 다시 열 수 있습니다.</p>{% endfor %}</section>{% endif %}
+{% else %}<p>{{ tr('Published analysis results will appear here.') }}</p>{% endfor %}</section>{% endif %}
 </div>{% if view in ('home','chats') %}<script src="/static/activity.js" defer></script>{% endif %}{% endblock %}

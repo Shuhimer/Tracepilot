@@ -52,7 +52,7 @@ async function drawReportPlot(node) {
     });
     detach.observe(document.body,{childList:true,subtree:true});
   } catch {
-    node.textContent='차트를 불러올 수 없습니다. 아래 표에서 데이터를 확인하세요.';
+    node.textContent=window.tpText("Could not load the chart. See the table below for the data.");
   }
 }
 function prepareReports(root) {
@@ -69,7 +69,7 @@ for (const input of root.querySelectorAll('.row-search:not([data-ready])')) {
         !cell.classList.contains('row-action') && cell.textContent.toLocaleLowerCase().includes(query));
       row.hidden = Boolean(query) && !matches;
     }
-    count.textContent=query ? [...body.rows].filter(row=>!row.hidden).length+'행 일치' : '';
+    count.textContent=query ? [...body.rows].filter(row=>!row.hidden).length+window.tpText(" rows match") : '';
   };
   input.oninput();
   Array.from(table.tHead.rows[0].cells).forEach((cell, index) => {
@@ -96,7 +96,7 @@ for (const table of root.querySelectorAll('table:not([data-chart])')) {
   const max = Math.max(1,...sample.map(r=>Math.abs(Number(r.cells[1].textContent))));
   const chart = document.createElement('figure');
   const caption = document.createElement('figcaption');
-  caption.textContent = table.tHead.rows[0].cells[1].textContent + ' · 상위 표시 ' + sample.length + '행';
+  caption.textContent = table.tHead.rows[0].cells[1].textContent + window.tpText(" · Showing first ") + sample.length + window.tpText(" rows");
   chart.append(caption);
   for (const row of sample) {
     const line = document.createElement('div');

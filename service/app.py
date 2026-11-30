@@ -1,3 +1,4 @@
+from .i18n import tr, get_language, set_language, init_app
 from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse
 from .model_usage import StreamUsage
 from .file_limits import FILE_LIMIT, IO_CHUNK
@@ -24,6 +25,7 @@ from flask import Flask, Response, abort, g, jsonify, redirect, render_template,
 from werkzeug.security import check_password_hash
 
 app = Flask(__name__)
+init_app(app)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 users = json.loads(os.environ["USERS_JSON"])
 admin_ids = json.loads(os.getenv("ADMIN_USERS_JSON", "[]"))
@@ -42,14 +44,14 @@ def token(run):
 
 @app.before_request
 def authenticate():
-    if request.path == "/health" or request.endpoint == "static":
+    if request.path == "/health" or request.endpoint in {"static", "locale_script"}:
         return
     if request.path.startswith("/internal/"):
         # Every internal handler independently verifies a run-scoped credential.
         return
     auth = request.authorization
     if not auth or auth.type.lower() != "basic" or auth.username not in users or not check_password_hash(users[auth.username], auth.password or ""):
-        return "로그인이 필요합니다", 401, {"WWW-Authenticate": 'Basic realm="Workspace", charset="UTF-8"'}
+        return tr('Login required'), 401, {"WWW-Authenticate": 'Basic realm="Workspace", charset="UTF-8"'}
     g.owner = auth.username
     g.is_admin = auth.username in administrators
     if request.method == "POST" and request.headers.get("Origin") != os.environ["PUBLIC_ORIGIN"]:
@@ -181,9 +183,9 @@ def share_workspace(sid):
         if role!="editor":
             c.execute("""UPDATE analysis_run r SET access_revoked=true,
                 status=CASE WHEN status='queued' THEN 'canceled' ELSE status END,
-                failure_reason='워크스페이스 분석 권한이 회수되었습니다.'
+                failure_reason=%s
                 FROM analysis_session a WHERE r.session_id=a.id AND a.storage_id=%s
-                AND a.owner_id=%s AND r.status IN ('queued','running')""",(sid,member))
+                AND a.owner_id=%s AND r.status IN ('queued','running')""",(tr("Workspace analysis access was revoked."),sid,member))
     return redirect(url_for("explore",sid=sid))
 
 
@@ -294,7 +296,7 @@ def preview(sid):
 def writable(c,sid):
     accessible_storage(c,sid,lock=True,edit=True)
     if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
-        abort(409,description="분석이 끝나면 다시 시도하세요.")
+        abort(409,description=tr('Try again after the analysis finishes.'))
 
 
 def referenced_blobs(c,sid):
@@ -333,7 +335,7 @@ def cleanup_storage(sid):
                     blobs.remove(sid,blob)
                 except (OSError,BotoCoreError,ClientError):
                     app.logger.exception("Workspace object cleanup failed for %s",sid)
-                    return render_template("cleanup.html",store=store,error=f"{removed}개 처리 후 저장소 삭제에 실패했습니다. 목록을 다시 확인하세요."),503
+                    return render_template("cleanup.html",store=store,error=tr("Failed to delete storage after processing {count} items. Check the list again.").format(count=removed)),503
                 c.execute("DELETE FROM workspace_blob_name WHERE storage_id=%s AND blob=%s",(sid,blob))
                 removed+=1
             return redirect(url_for("cleanup_storage",sid=sid,removed=removed,skipped=skipped))
@@ -343,7 +345,7 @@ def cleanup_storage(sid):
             candidates=heapq.nsmallest(101,(o for o in blobs.inventory(sid)
                 if str(o[0]) not in live and str(o[0])>after))
         except (OSError,BotoCoreError,ClientError):
-            return render_template("cleanup.html",store=store,error="저장소 목록을 조회할 수 없습니다. 접근 권한을 확인하세요."),503
+            return render_template("cleanup.html",store=store,error=tr('Unable to list storage. Check your access permissions.')),503
         page=candidates[:100]
         names={r["blob"]:r["path"] for r in c.execute("SELECT blob,path FROM workspace_blob_name WHERE storage_id=%s AND blob=ANY(%s::uuid[])",(sid,[o[0] for o in page]))}
         items=[dict(id=str(blob),path=names.get(blob),size=size,modified=modified,proof=signer.dumps(str(blob))) for blob,size,modified in page]
@@ -360,13 +362,13 @@ def check_destination(c,sid,path,replace=False):
         UNION ALL SELECT 1 FROM workspace_file WHERE storage_id=%s AND
         (starts_with(path,%s) OR starts_with(%s,path||'/') OR (path=%s AND NOT %s)) LIMIT 1""",
         (sid,path,path+"/",sid,path+"/",path,path,replace)).fetchone()
-    if clash: abort(409,description="같은 이름의 파일 또는 폴더가 있습니다.")
+    if clash: abort(409,description=tr('A file or folder with the same name already exists.'))
 
 
 def personal_space(c):
     return c.execute("""INSERT INTO personal_storage(owner_id,name,is_personal_default)
-                VALUES (%s,'개인 대화 파일',true) ON CONFLICT (owner_id) WHERE is_personal_default
-                DO UPDATE SET owner_id=excluded.owner_id RETURNING id""",(g.owner,)).fetchone()
+                VALUES (%s,%s,true) ON CONFLICT (owner_id) WHERE is_personal_default
+                DO UPDATE SET owner_id=excluded.owner_id RETURNING id""",(g.owner,tr('Personal chat files'))).fetchone()
 
 
 @app.post("/storage/personal/files", defaults={"sid":None})
@@ -441,7 +443,7 @@ def manage_file(sid):
         elif action in ("copy","move"):
             path=valid_path(request.form["source"])
             dest=child_path(folder,path.rsplit("/",1)[-1])
-            if dest==path or dest.startswith(path+"/"): abort(409,description="다른 대상 폴더를 선택하세요.")
+            if dest==path or dest.startswith(path+"/"): abort(409,description=tr('Choose a different destination folder.'))
             check_destination(c,sid,dest)
             count=0
             for table,columns in (("workspace_file",",blob,legacy_id,size_bytes"),("workspace_folder","")):
@@ -505,7 +507,7 @@ def test_connection(scope):
         if queued:
             c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",(g.owner,))
             if c.execute("SELECT 1 FROM connection_probe WHERE actor=%s AND status IN ('queued','running') AND expires_at>now()",(g.owner,)).fetchone():
-                return jsonify(message="MCP 테스트가 이미 진행 중입니다."),409
+                return jsonify(message=tr('An MCP test is already in progress.')),409
         row=c.execute("""INSERT INTO connection_probe(actor,scope,kind,config,status) VALUES (%s,%s,%s,%s,%s)
             RETURNING id,status""",(g.owner,scope,kind,Jsonb(config),"queued" if queued else "passed")).fetchone()
     return jsonify(row)
@@ -562,12 +564,12 @@ def manage_connections(scope):
                 config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
                 if not old or not connections.same_config(config,old["config"]):
                     try: proof_id=UUID(request.form.get("proof",""))
-                    except ValueError: abort(400,description="먼저 현재 설정으로 연결 테스트를 완료하세요.")
+                    except ValueError: abort(400,description=tr('First complete a connection test with the current settings.'))
                     proof=c.execute("""DELETE FROM connection_probe WHERE id=%s AND actor=%s AND scope=%s
                         AND kind=%s AND status='passed' AND expires_at>now() RETURNING config""",
                         (proof_id,g.owner,scope,kind)).fetchone()
                     if not proof or not connections.same_config(config,proof["config"]):
-                        abort(400,description="연결 테스트가 만료되었거나 설정이 달라졌습니다. 다시 테스트하세요.")
+                        abort(400,description=tr('The connection test expired or the settings changed. Test again.'))
                 default=owner is None and bool(request.form.get("is_default"))
                 if default and kind=="models":
                     c.execute("UPDATE runtime_connection SET is_default=false WHERE kind='models' AND is_default")
@@ -583,7 +585,7 @@ def manage_connections(scope):
     mode="delete" if request.args.get("remove") else "edit" if row else "add" if request.args.get("new") else "list"
     kind=row["kind"] if row else request.args.get("new","models")
     if kind not in ("models","agents","servers"): abort(404)
-    notice={"created":"연결을 등록했습니다.","saved":"변경 사항을 저장했습니다.","deleted":"연결을 삭제했습니다."}.get(request.args.get("notice"))
+    notice={"created":tr('Connection added.'),"saved":tr('Changes saved.'),"deleted":tr('Connection deleted.')}.get(request.args.get("notice"))
     return render_template("connections.html",scope=scope,entries=rows,group=group,mode=mode,kind=kind,row=row,
                            values={},arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
 
@@ -595,7 +597,7 @@ def selected_tools(c):
     if model and model not in labels["models"]: abort(400)
     effort=request.form.get("reasoning_effort","")
     if effort not in ("","low","medium","high"): abort(400)
-    settings={"model":model,"reasoning_effort":effort}
+    settings={"model":model,"reasoning_effort":effort,"language":get_language()}
     for group in ("packages","servers","agents"):
         available=labels[group]
         selected=set(request.form.getlist(group))
@@ -606,12 +608,20 @@ def selected_tools(c):
     return settings
 
 
+def set_submission_language(c, sid, key):
+    # Keep idempotent retries from changing the settings of an existing run.
+    c.execute("""UPDATE analysis_session SET tool_settings=jsonb_set(tool_settings, '{language}', to_jsonb(%s::text))
+        WHERE id=%s AND owner_id=%s AND expires_at>now()
+        AND NOT EXISTS (SELECT 1 FROM analysis_run WHERE session_id=%s AND request_key=%s)""",
+        (get_language(),sid,g.owner,sid,key))
+
+
 def chat_prompt():
     prompt = request.form["prompt"].strip()
     if not 0 < len(prompt) <= 16000:
         abort(400)
     if re.match(r"^/(?:[a-z-]+(?:\s|$)|$)", prompt, re.I):
-        abort(400, "슬래시 명령은 채팅 입력창의 명령 메뉴에서 실행하세요.")
+        abort(400, tr('Run slash commands from the command menu in the chat input.'))
     return prompt
 
 
@@ -632,6 +642,7 @@ def create_session():
             c.execute("INSERT INTO analysis_session(id,owner_id,storage_id,tool_settings) VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"],Jsonb(selected_tools(c))))
             row=c.execute("SELECT id FROM analysis_session WHERE id=%s AND owner_id=%s AND storage_id=%s AND expires_at>now()",(key,g.owner,store["id"])).fetchone()
             if not row: abort(409)
+            set_submission_language(c,key,key)
             try: c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,key,key,prompt))
             except psycopg.errors.RaiseException: abort(409)
         else:
@@ -824,6 +835,7 @@ def submit(sid):
                 repeated=c.execute("SELECT 1 FROM analysis_run WHERE session_id=%s AND request_key=%s",(sid,key)).fetchone()
                 if not repeated:
                     c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s",(Jsonb(settings),sid))
+            set_submission_language(c,sid,key)
             c.execute("SELECT submit_analysis(%s,%s,%s,%s)", (g.owner,sid,key,prompt))
     except ValueError:
         abort(400)
@@ -844,6 +856,7 @@ def answer_question(sid,rid):
         if (choice and choice not in row["interaction"]["options"]) or len(note)>8000 or not (choice or note): abort(400)
         prompt=row["interaction"]["question"]+"\n"+"\n".join(filter(None,(choice,note)))
         try:
+            set_submission_language(c,sid,rid)
             c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,sid,rid,prompt))
         except psycopg.errors.RaiseException: abort(409)
     return redirect(url_for("conversation",sid=sid))
@@ -910,6 +923,7 @@ def active_run(c, rid):
         WHERE r.id=%s AND status='running' AND NOT r.access_revoked AND a.expires_at>now()""", (rid,)).fetchone()
     if not row:
         abort(404)
+    set_language(row["tool_settings"].get("language", "en"))
     return row
 
 
@@ -1002,8 +1016,8 @@ def result(rid):
         if report is None and answer_preview.REQUEST.search(row["prompt"]) and len(body["answer"].encode())<=500000:
             report=answer_preview.answer_report(body["answer"],row["prompt"],valid_report)
             if not report and not c.execute("SELECT 1 FROM run_preview WHERE run_id=%s AND kind IN ('markdown','image','html')",(rid,)).fetchone():
-                c.execute("""INSERT INTO run_preview(run_id,path,kind,body) VALUES (%s,'응답 보고서.md','markdown',%s)
-                    ON CONFLICT DO NOTHING""",(rid,body["answer"].encode()))
+                c.execute("""INSERT INTO run_preview(run_id,path,kind,body) VALUES (%s,%s,'markdown',%s)
+                    ON CONFLICT DO NOTHING""",(rid,tr('Response report.md'),body["answer"].encode()))
         # Stage results; controller commits the checkpoint only after the Job succeeds.
         meta=interaction_metadata(c,rid,row["storage_id"],body.get("interaction"))
         folders=body.get("folders")
@@ -1051,7 +1065,7 @@ def completions(rid):
         selected=catalog.model(settings)
         budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING model_calls", (rid,)).fetchone()
         if not budget:
-            c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",("모델 호출 한도(40회)에 도달했습니다. 요청을 나눠 주세요.",rid))
+            c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",(tr('The model call limit (40) was reached. Split your request.'),rid))
             return "",429
         number = budget["model_calls"]
         c.execute("""INSERT INTO model_call_usage(run_id,call_number,model_connection,model_id)
@@ -1066,15 +1080,15 @@ def completions(rid):
     usage = StreamUsage()
     try: upstream=connections.post(endpoint,selected[1],headers=headers,json=body,stream=True,timeout=(10,180))
     except (requests.RequestException,OSError):
-        reason="모델 서버에 연결하지 못했습니다. 엔드포인트와 네트워크를 확인하세요."
+        reason=tr('Unable to connect to the model server. Check the endpoint and network.')
     else:
         reason=None
         if not upstream.ok:
             code=upstream.status_code
             upstream.close()
-            hint={401:"인증 정보를 확인하세요.",403:"모델 접근 권한을 확인하세요.",429:"요청 한도나 잔여 사용량을 확인하세요.",
-                  400:"모델의 입력 형식과 컨텍스트 한도를 확인하세요."}
-            reason=f"모델 서버가 HTTP {code}을 반환했습니다. "+hint.get(code,"모델 연결 상태를 확인하세요.")
+            hint={401:tr('Check the credentials.'),403:tr('Check model access permissions.'),429:tr('Check the request limit or remaining usage.'),
+                  400:tr('Check the model input format and context limit.')}
+            reason=tr("The model server returned HTTP {code}. ").format(code=code)+hint.get(code,tr('Check the model connection.'))
     if reason:
         with db() as c: c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",(reason,rid))
         abort(502)

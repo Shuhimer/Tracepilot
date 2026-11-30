@@ -31,7 +31,7 @@ turns.addEventListener('submit', event => {
   const question = event.target;
   if (question.matches('.question') && !question.choice.value && !question.note.value.trim()) {
     event.preventDefault();
-    question.note.setCustomValidity('선택지를 고르거나 답변을 입력하세요.');
+    question.note.setCustomValidity(window.tpText("Choose an option or enter an answer."));
     question.note.reportValidity();
     question.note.setCustomValidity('');
   }
@@ -159,8 +159,8 @@ function updateWorkStatus() {
   status.hidden=!active;
   if (!active) return;
   const tool=[...active.querySelectorAll('.command')].at(-1);
-  const label=active.dataset.state==='queued'?'요청 대기 중':'분석 중';
-  const text=label+(tool?' · '+tool.textContent.trim().split('\n')[0].slice(0,80):'')+' · 다른 화면에서도 작업이 계속됩니다.';
+  const label=active.dataset.state==='queued'?window.tpText("Request queued"):window.tpText("Working");
+  const text=label+(tool?' · '+tool.textContent.trim().split('\n')[0].slice(0,80):'')+window.tpText(" · Work continues when you navigate away.");
   if (status.textContent!==text) status.textContent=text;
 }
 updateWorkStatus();

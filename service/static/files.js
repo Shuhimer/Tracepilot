@@ -21,7 +21,7 @@ function openRow(row) {
   preview.querySelector('h2').textContent=row.dataset.name;
   const img=preview.querySelector('img');
   preview.querySelector('[role=status]').textContent='';
-  img.onerror=()=>{preview.querySelector('[role=status]').textContent='미리보기를 열 수 없습니다.';};
+  img.onerror=()=>{preview.querySelector('[role=status]').textContent=window.tpText("Could not open the preview.");};
   img.alt=row.dataset.name;
   img.src=row.dataset.image;
   preview.querySelector('a').href=row.dataset.open;
@@ -34,7 +34,7 @@ function manage(action) {
   editor.elements.name.disabled=action==='delete';
   editor.elements.name.closest('label').hidden=action==='delete';
   edit.querySelector('h2').textContent=byId(action).textContent;
-  edit.querySelector('p').textContent=action==='delete' ? selected.dataset.name+' 항목과 그 안의 내용을 삭제합니다.' : '';
+  edit.querySelector('p').textContent=action==='delete' ? selected.dataset.name+window.tpText(" and its contents will be deleted.") : '';
   edit.showModal();
   if (action!=='delete') editor.elements.name.select();
 }
@@ -68,7 +68,7 @@ function remember(action) {
   const source=[pane.dataset.folder,selected.dataset.name].filter(Boolean).join('/');
   sessionStorage.setItem(clipboardKey,JSON.stringify({action,source}));
   byId('paste').disabled=false;
-  pane.querySelector('.file-status').textContent=selected.dataset.name+' · '+(action==='copy'?'복사할 항목':'이동할 항목');
+  pane.querySelector('.file-status').textContent=selected.dataset.name+' · '+(action==='copy'?window.tpText("Ready to copy"):window.tpText("Ready to move"));
 }
 function paste() {
   const item=clipboard();

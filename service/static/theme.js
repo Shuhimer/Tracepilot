@@ -65,7 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function updateToggle() {
     layout.toggleAttribute('data-nav-collapsed', collapsed);
     toggle.setAttribute('aria-expanded', String(!collapsed));
-    toggle.title = collapsed ? '탐색 패널 펼치기' : '탐색 패널 접기';
+    toggle.title = collapsed ? window.tpText("Expand navigation panel") : window.tpText("Collapse navigation panel");
     toggle.setAttribute('aria-label', toggle.title);
   }
   updateToggle();

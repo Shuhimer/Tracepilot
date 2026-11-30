@@ -1,4 +1,5 @@
 """Saved connections and transport for user-supplied HTTPS endpoints."""
+from .i18n import tr
 import base64
 import hashlib
 import hmac
@@ -58,7 +59,7 @@ def connection_json_fields(form,kind):
         fields["args"]=json.dumps(cfg.get("args",[]))
         return fields
     except (ValueError,KeyError,TypeError):
-        abort(400,description="JSON의 전송 방식과 필드를 확인하세요. 인증키 값은 별도 입력란을 사용하세요.")
+        abort(400,description=tr('Check the JSON transport and fields. Enter the credential in its separate field.'))
 
 
 def form_config(form, kind, personal, previous):
@@ -71,7 +72,7 @@ def form_config(form, kind, personal, previous):
     if stdio:
         cmd=form.get("command","").strip()
         try: args=form.getlist("argument") if "argument" in form else json.loads(form.get("args","").strip() or "[]")
-        except ValueError: abort(400,description="MCP 인수는 문자열 JSON 배열로 입력하세요.")
+        except ValueError: abort(400,description=tr('Enter MCP arguments as a JSON array of strings.'))
         if not cmd or not isinstance(args,list) or not all(isinstance(a,str) for a in args): abort(400)
         config={"config":{"command":cmd,"args":args,"exposure":"direct"}}
     else:
@@ -81,7 +82,7 @@ def form_config(form, kind, personal, previous):
             valid=target.hostname and (target.port or 443)>0 and not target.username and not target.password
         except ValueError: valid=False
         if not valid or target.scheme not in (("https",) if personal else ("https","http")) or target.fragment:
-            abort(400,description="엔드포인트 주소를 확인하세요. 개인 연결에는 공개 HTTPS 주소를 사용합니다.")
+            abort(400,description=tr('Check the endpoint address. Personal connections require a public HTTPS address.'))
         config={"url":url}
         if kind=="servers": config={"config":{"type":transport,"url":url,"exposure":"direct"}}
         if kind=="agents":
@@ -89,12 +90,12 @@ def form_config(form, kind, personal, previous):
             capability=form.get("capability","").strip()
             argument=form.get("message_argument","").strip()
             if (capability and transport!="jsonrpc") or (argument and not capability) or max(len(capability),len(argument))>128:
-                abort(400,description="Capability 호출에는 단일 응답과 128자 이하의 이름을 사용하세요.")
+                abort(400,description=tr('Capability calls require a single response and a name of at most 128 characters.'))
             if capability: config["capability"]=capability
             if argument: config["message_argument"]=argument
         if kind=="models":
             model=form.get("model_id","").strip()
-            if not model: abort(400,description="모델 ID가 필요합니다.")
+            if not model: abort(400,description=tr('A model ID is required.'))
             config["id"]=model
             if form.get("image_input"): config["image_input"]=True
     if kind=="servers":
@@ -107,14 +108,14 @@ def form_config(form, kind, personal, previous):
         if not stdio and header!="Authorization": config["auth_header"]=header
     token=form.get("token","")
     if kind in ("servers","agents") and ("\n" in token or "\r" in token): abort(400)
-    if token and stdio and not personal: abort(400,description="공용 stdio 명령은 사용자 워커에서 실행되므로 공용 비밀을 전달할 수 없습니다.")
+    if token and stdio and not personal: abort(400,description=tr('Shared stdio commands run in user workers, so shared secrets cannot be passed to them.'))
     if token: config["token"]=cipher().encrypt(token.encode()).decode()
     elif previous.get("token") and not form.get("clear_token"):
         old_target=previous.get("config",previous)
         new_target=config.get("config",config)
         fields=("url","command","args")
         if any(old_target.get(k)!=new_target.get(k) for k in fields) or previous.get("auth_header")!=config.get("auth_header"):
-            abort(400,description="연결 대상이나 인증 헤더를 변경하려면 인증키를 다시 입력하거나 저장된 토큰 제거를 선택하세요.")
+            abort(400,description=tr('To change the destination or authentication header, re-enter the credential or choose to remove the saved token.'))
         config["token"]=previous["token"]
     return config
 
@@ -157,8 +158,8 @@ def test_http(kind,config,personal):
         from .a2a_client import AgentError,send
         try: result=send({**config,"personal":personal},"Connection test. Reply OK.")
         except AgentError as error: return False,str(error)
-        if result["state"]=="auth-required": return False,"상대 에이전트가 추가 인증을 요구합니다."
-        return True,"연결 테스트 성공"
+        if result["state"]=="auth-required": return False,tr('The remote agent requires additional authentication.')
+        return True,tr('Connection test succeeded')
     content="Reply OK."
     if config.get("image_input"):
         pixel="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKUlEQVR4nO3NMQEAAAjDMEA50jHBvlRA07UVbbJ7AAAAAAAAAAAA8NcBn4kAwO7os6MAAAAASUVORK5CYII="
@@ -169,16 +170,16 @@ def test_http(kind,config,personal):
     try:
         with post({"personal":personal},config["url"],json=payload,headers=headers,stream=True,timeout=(5,20)) as upstream:
             if upstream.status_code!=200:
-                return False,f"서비스가 HTTP {upstream.status_code}을 반환했습니다. 주소와 인증 정보를 확인하세요."
+                return False,tr("The service returned HTTP {code}. Check the address and credentials.").format(code=upstream.status_code)
             raw=bytearray()
             for chunk in upstream.iter_content(8192):
                 raw.extend(chunk)
-                if len(raw)>512000: return False,"테스트 응답이 너무 큽니다."
+                if len(raw)>512000: return False,tr('The test response is too large.')
             result=json.loads(raw)
         ok=result["choices"][0]["message"].get("role")=="assistant"
-        if ok: return True,"연결 테스트 성공"
+        if ok: return True,tr('Connection test succeeded')
     except (OSError,requests.RequestException):
-        return False,"연결할 수 없습니다. 네트워크와 서버 주소를 확인하세요."
+        return False,tr('Unable to connect. Check the network and server address.')
     except (KeyError,IndexError,ValueError,TypeError,AttributeError):
         pass
-    return False,"서비스 응답 형식이 연결 유형과 일치하지 않습니다."
+    return False,tr('The service response format does not match the connection type.')

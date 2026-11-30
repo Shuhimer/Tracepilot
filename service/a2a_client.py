@@ -1,4 +1,5 @@
 """A2A v0.3 JSON-RPC client for probes and run-scoped Pi tool calls."""
+from .i18n import tr
 import json
 import time
 from uuid import uuid4
@@ -24,7 +25,7 @@ def send(peer,message):
     streaming=peer.get("transport")=="stream"
     capability=peer.get("capability")
     if capability:
-        if streaming: raise AgentError("Capability 호출은 단일 응답에서 사용할 수 있습니다.")
+        if streaming: raise AgentError(tr('Capability calls require a single response.'))
         argument=peer.get("message_argument")
         message=json.dumps({"capability":capability,"arguments":{argument:message} if argument else {}},ensure_ascii=False)
     identifier=str(uuid4())
@@ -34,11 +35,11 @@ def send(peer,message):
     headers={**auth_headers(peer),"Accept":"text/event-stream" if streaming else "application/json"}
     try:
         with post(peer,peer["url"],json=payload,headers=headers,stream=True,timeout=(5,50)) as response:
-            if response.status_code!=200: raise AgentError(f"A2A 서버가 HTTP {response.status_code}을 반환했습니다.")
+            if response.status_code!=200: raise AgentError(tr("The A2A server returned HTTP {code}.").format(code=response.status_code))
             deadline=time.monotonic()+50
             if streaming:
                 if response.headers.get("Content-Type","").split(";")[0].strip()!="text/event-stream":
-                    raise AgentError("A2A 서버의 SSE 응답을 확인하세요.")
+                    raise AgentError(tr('Check the A2A server SSE response.'))
                 messages=(data for kind,data in events(response,deadline) if kind=="message")
             else:
                 raw=bytearray()
@@ -54,7 +55,7 @@ def send(peer,message):
                 if size>512000: raise ValueError()
                 rpc=json.loads(data)
                 if rpc["jsonrpc"]!="2.0" or rpc["id"]!=identifier: raise ValueError()
-                if "error" in rpc: raise AgentError("A2A 서버가 메시지 요청을 거부했습니다.")
+                if "error" in rpc: raise AgentError(tr('The A2A server rejected the message request.'))
                 result=rpc["result"]
                 if capability and isinstance(result,(dict,list)) and not (isinstance(result,dict) and "kind" in result):
                     return {"text":json.dumps(result,ensure_ascii=False,separators=(",",":"))[:32000],"state":None}
@@ -71,14 +72,14 @@ def send(peer,message):
                 elif kind=="status-update" and streaming: status=result["status"]
                 else: raise ValueError()
                 state=status["state"]
-                if state in ("failed","rejected","canceled"): raise AgentError("상대 에이전트가 작업을 완료하지 못했습니다.")
+                if state in ("failed","rejected","canceled"): raise AgentError(tr('The remote agent could not complete the task.'))
                 if state not in ("submitted","working","completed","input-required","auth-required"): raise ValueError()
                 if not streaming or result.get("final") or state in ("completed","input-required","auth-required"):
                     texts=list(artifacts.values())
                     if status.get("message"): texts.append(parts(status["message"]))
                     return {"text":"\n".join(filter(None,texts))[:32000],"state":state}
-            raise AgentError("A2A 응답이 완료되기 전에 연결이 종료되었습니다.")
+            raise AgentError(tr('The connection closed before the A2A response completed.'))
     except (requests.RequestException,OSError,HTTPError) as exc:
-        raise AgentError("A2A 서버에 연결하지 못했습니다. 주소와 네트워크를 확인하세요.") from exc
+        raise AgentError(tr('Unable to connect to the A2A server. Check the address and network.')) from exc
     except (ValueError,TypeError,KeyError,AttributeError) as exc:
-        raise AgentError("A2A 응답 형식 또는 크기를 확인하세요.") from exc
+        raise AgentError(tr('Check the A2A response format and size.')) from exc

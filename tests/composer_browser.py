@@ -22,8 +22,19 @@ def main():
         filename = "東京 자료/매출 集計.csv"
         assert client.post(f"/storage/{store}/files",headers=headers,data={"file":(BytesIO(b"x"),filename)}).status_code==302
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"),args=["--no-sandbox"])
-        page = browser.new_page(http_credentials={"username":"alice","password":"pw"})
+        page = browser.new_page(http_credentials={"username":"alice","password":"pw"}, locale="ko")
         page.goto(host+"/?space="+store)
+        assert page.locator("html").get_attribute("lang") == "ko"
+        for preference, expected, message in (
+            ("ja", "ja", "メッセージ"), ("en", "en", "Message"), ("auto", "ko", "메시지")
+        ):
+            with page.expect_navigation():
+                page.locator("#ui-language").select_option(preference)
+            assert page.locator("html").get_attribute("lang") == expected
+            page.get_by_role("textbox", name=message, exact=True).wait_for()
+            assert page.evaluate("window.tpText('Message')") == message
+            page.reload()
+            assert page.locator("#ui-language").input_value() == preference
         prompt = page.get_by_role("textbox",name="메시지",exact=True)
         prompt.fill("/model fast")
         prompt.press("Enter")

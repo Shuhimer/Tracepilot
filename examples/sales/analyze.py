@@ -19,10 +19,10 @@ for month, revenue in sorted(monthly.items()):
     rows.append([month, revenue, change, growth])
     previous = revenue
 
-report = {"title": "2026년 1분기 월별 매출 분석", "columns": ["월", "매출(원)", "전월 대비 증감(원)", "전월 대비 증감률"], "rows": rows}
+report = {"title": "Monthly sales analysis for Q1 2026", "columns": ["Month", "Revenue (KRW)", "Change from previous month (KRW)", "Change from previous month (%)"], "rows": rows}
 (root / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 first, last = rows[0], rows[-1]
-print(f"분석 기간 {first[0]} ~ {last[0]} · 총매출 {sum(monthly.values()):,}원")
-print(f"마지막 달 매출 {last[1]:,}원 · 첫 달 대비 {last[1] - first[1]:+,}원")
+print(f"Period {first[0]} to {last[0]} · Total revenue KRW {sum(monthly.values()):,}")
+print(f"Final month revenue KRW {last[1]:,} · Change from first month KRW {last[1] - first[1]:+,}")
 if first[1]:
-    print(f"기간 매출 변화율 {(last[1] / first[1] - 1) * 100:+.1f}%")
+    print(f"Revenue change over period {(last[1] / first[1] - 1) * 100:+.1f}%")

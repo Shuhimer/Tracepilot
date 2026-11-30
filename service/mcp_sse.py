@@ -1,4 +1,5 @@
 """Legacy MCP HTTP+SSE sessions. The web relay owns destination URLs and credentials."""
+from .i18n import tr
 import json
 import os
 import time
@@ -78,9 +79,9 @@ def probe(config,personal):
             if not init["protocolVersion"] or "tools" not in init["capabilities"]: raise ValueError("Missing tools")
             send("notifications/initialized",{})
             if not isinstance(send("tools/list",{},2)["tools"],list): raise ValueError("Invalid tools")
-        return True,"연결 테스트 성공"
+        return True,tr('Connection test succeeded')
     except (OSError,requests.RequestException,HTTPError,ValueError,TypeError,AttributeError,KeyError,StopIteration):
-        return False,"SSE 연결 또는 도구 조회에 실패했습니다. SSE URL과 인증 정보를 확인하세요."
+        return False,tr('SSE connection or tool listing failed. Check the SSE URL and credentials.')
 
 
 def relay(peer,rid,server):

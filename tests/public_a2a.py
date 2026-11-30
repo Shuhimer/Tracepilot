@@ -19,7 +19,7 @@ def summarize():
     content = request.json["messages"][-1]["content"]
     if isinstance(content, list):
         content = "".join(p.get("text","") for p in content)
-    replies = json.loads(content.split("지정한 에이전트들의 실행 결과를 참고해 답하세요.\n")[-1])
+    replies = json.loads(content.split("Use the selected agents' results when answering. Answer in the user’s language.\n")[-1])
     text = replies[0]["text"]
     assert "Immersive Commons community presentations" in text
     count = int(re.search(r'"count":(\d+)', text)[1])
@@ -35,7 +35,7 @@ def main():
     with tempfile.TemporaryDirectory() as blobs, tempfile.TemporaryDirectory() as workspace, sync_playwright() as pw:
         os.environ.update(BLOB_ROOT=blobs, WORKSPACE_ROOT=workspace)
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"), args=["--no-sandbox"])
-        page = browser.new_page(http_credentials={"username":"operator","password":"pw"})
+        page = browser.new_page(http_credentials={"username":"operator","password":"pw"}, locale="ko")
         page.goto(host+"/settings/connections/shared?new=agents")
         page.locator('[name=label]').fill("발표 목록")
         page.locator('[name=url]').fill("https://www.immersivecommons.com/api/a2a")

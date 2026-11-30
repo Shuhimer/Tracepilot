@@ -2,7 +2,7 @@ const argumentList=document.querySelector('#connection-args');
 const addArgument=document.querySelector('#add-argument');
 function labelArguments(){
   [...argumentList.querySelectorAll('input')].forEach((input,index)=>{
-    input.setAttribute('aria-label','실행 인수 '+(index+1));
+    input.setAttribute('aria-label',window.tpText("Command argument ")+(index+1));
   });
 }
 addArgument.onclick=()=>{
@@ -11,7 +11,7 @@ addArgument.onclick=()=>{
   const input=document.createElement('input');
   input.name='argument';
   const remove=document.createElement('button');
-  remove.type='button';remove.dataset.remove='';remove.textContent='제거';
+  remove.type='button';remove.dataset.remove='';remove.textContent=window.tpText("Remove");
   line.append(input,remove);argumentList.append(line);labelArguments();input.focus();
 };
 argumentList.onclick=event=>{
@@ -34,7 +34,7 @@ function showTransport(type=transport.value){
       input.disabled=section.hidden || (fields.hidden && fields.contains(input));
     }
   }
-  document.querySelector('#token-label').textContent=type==='stdio'?'MCP_TOKEN':'인증키 (선택)';
+  document.querySelector('#token-label').textContent=type==='stdio'?'MCP_TOKEN':window.tpText("Authentication key (optional)");
 }
 function config(){
   const value={type:transport.value,exposure:form.elements.exposure.value};
@@ -50,14 +50,14 @@ function config(){
 function parse(){
   const c=JSON.parse(editor.value);
   if(c?.type==='streamable-http') c.type='http';
-  if(!['stdio','http','sse'].includes(c?.type)) throw Error('type은 stdio, http, sse 중 하나입니다.');
+  if(!['stdio','http','sse'].includes(c?.type)) throw Error(window.tpText("type must be stdio, http, or sse."));
   const allowed=['type','exposure',...(c.type==='stdio'?['command','args']:['url','authHeader'])];
-  if(Object.keys(c).some(k=>!allowed.includes(k))) throw Error('지원하지 않는 필드가 있습니다. 인증키는 별도 입력란에 넣으세요.');
+  if(Object.keys(c).some(k=>!allowed.includes(k))) throw Error(window.tpText("Unsupported field. Enter the authentication key separately."));
   const endpoint=c.type==='stdio'?c.command:c.url;
-  if(typeof endpoint!=='string') throw Error('실행 명령 또는 서버 URL을 입력하세요.');
-  if(c.args!==undefined && (!Array.isArray(c.args)||c.args.some(x=>typeof x!=='string'))) throw Error('args는 문자열 배열입니다.');
-  if(c.exposure!==undefined && !['direct','deferred','codemode'].includes(c.exposure)) throw Error('exposure 값을 확인하세요.');
-  if(c.authHeader!==undefined && !Array.from(form.elements.auth_header.options,o=>o.value).includes(c.authHeader)) throw Error('인증 헤더 이름을 확인하세요.');
+  if(typeof endpoint!=='string') throw Error(window.tpText("Enter a command or server URL."));
+  if(c.args!==undefined && (!Array.isArray(c.args)||c.args.some(x=>typeof x!=='string'))) throw Error(window.tpText("args must be an array of strings."));
+  if(c.exposure!==undefined && !['direct','deferred','codemode'].includes(c.exposure)) throw Error(window.tpText("Check the exposure value."));
+  if(c.authHeader!==undefined && !Array.from(form.elements.auth_header.options,o=>o.value).includes(c.authHeader)) throw Error(window.tpText("Check the authentication header name."));
   return c;
 }
 editor.addEventListener('input',()=>{
@@ -88,7 +88,7 @@ toggle.onclick=()=>{
     }
     editor.disabled=true;panel.hidden=true;showTransport();toggle.focus();
   }
-  toggle.textContent=editor.disabled?'JSON 보기·편집':'입력 폼으로 돌아가기';
+  toggle.textContent=editor.disabled?window.tpText("View or edit JSON"):window.tpText("Return to form");
   toggle.setAttribute('aria-expanded',String(!editor.disabled));
 };
 transport.addEventListener('change',()=>showTransport());

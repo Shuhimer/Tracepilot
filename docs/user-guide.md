@@ -1,66 +1,70 @@
-# TracePilot 사용자 가이드
+# TracePilot user guide
 
-TracePilot에서 파일을 워크스페이스에 올리고 대화로 분석한 뒤 결과를 검토하고 공유할 수 있습니다. 화면에 보이는 연결과 기능은 계정 권한과 관리자의 설정에 따라 다릅니다.
+English | [한국어](user-guide.ko.md)
 
-## 첫 분석: 매출 CSV
+Upload files to a TracePilot workspace, analyze them in a conversation, and review and share the results. Available connections and features depend on your account permissions and administrator settings.
 
-1. **내 파일**에서 저장공간 이름을 입력해 생성하고 공간을 엽니다. 기존 개인 공간을 사용해도 됩니다.
-2. 파일 선택 또는 끌어 놓기로 저장소의 예제 파일 `examples/sales/sales.csv`를 업로드합니다. 이 파일은 TracePilot 서버에 자동으로 나타나는 파일이 아니므로, 먼저 사용할 컴퓨터에 준비합니다.
-3. 파일을 선택하고 **선택 파일로 대화**를 누르거나 **이 공간에서 새 대화**를 누릅니다. 입력창에서 `@`를 입력해 파일을 찾아 지정할 수도 있습니다.
-4. 예를 들어 `@sales.csv 파일의 월별 매출 합계와 변화 추이를 분석하고 표와 그래프로 보여줘. 계산 기준도 설명해 줘.`라고 요청합니다. 파일 제안에서 해당 파일을 선택한 다음 전송하세요.
-5. 실행 상태와 답변을 확인합니다. 결과에 표시된 산출물 버튼으로 미리보기를 열고, 수치와 산출 근거를 확인하세요. 같은 대화에서 `매출이 가장 높았던 달과 그 이유를 데이터에서 확인할 수 있는 범위로 설명해 줘`처럼 후속 질문을 할 수 있습니다.
+## First analysis: sales CSV
 
-모델 연결이 없다면 관리자에게 공용 기본 모델을 확인하거나 **내 연결**에서 사용할 모델을 등록하세요.
+1. In **My files**, enter a storage space name, create it, and open it. You can also use an existing personal space.
+2. Upload the repository's example `examples/sales/sales.csv` using file selection or drag and drop. This file does not appear automatically on the TracePilot server; first prepare it on your computer.
+3. Select the file and choose **Chat about selected file**, or choose **New chat in this space**. You can also type `@` in the composer to find and select a file.
+4. For example, ask: `Analyze monthly sales totals and trends in @sales.csv, show a table and chart, and explain the calculation.` Select the file from the suggestions before sending.
+5. Check the run status and answer. Open previews using the output buttons and check the numbers and supporting evidence. You can ask a follow-up in the same conversation, such as which month had the highest sales and what the data can tell you about why.
 
-## 대화와 탭
+If no model is connected, ask your administrator about the shared default model or register a model in **My connections**.
 
-파일이 필요 없는 질문은 좌측 **새 대화**에서 바로 시작할 수 있습니다. 화면 테마는 시스템 설정을 따르며 라이트 또는 다크로 변경할 수 있습니다. [다크 테마 화면](../captures/responsive-audit/07-group-tabs-dark.png)
+## Conversations and tabs
 
-입력창에서 Enter는 전송, Shift+Enter 또는 Alt+Enter는 줄바꿈입니다. `/`를 입력하면 명령 제안이 나타납니다.
+Start questions that need no files with **New chat** on the left. The theme follows the system setting and can be changed to light or dark.
 
-| 명령 | 기능 |
+The interface automatically selects English, Korean, or Japanese based on your browser language, falling back to English for other languages. You can choose a language with the selector; your choice is saved in that browser.
+
+Enter sends a message; Shift+Enter or Alt+Enter inserts a newline. Type `/` for command suggestions.
+
+| Command | Function |
 | --- | --- |
-| `/model` | 모델 선택 |
-| `/reasoning` | 추론 수준 선택 |
-| `/tools` | MCP와 A2A 도구 설정 |
-| `/new` | 새 대화 |
-| `/help` | 명령 목록 |
+| `/model` | Select a model |
+| `/reasoning` | Select a reasoning level |
+| `/tools` | Configure MCP and A2A tools |
+| `/new` | New conversation |
+| `/help` | List commands |
 
-`@`로 파일이나 사용 가능한 에이전트를 찾아 입력할 수 있습니다. 모델과 추론 수준은 입력창 위에서도 선택하며, **도구 설정**에서 사용할 MCP와 A2A 연결을 고릅니다. 에이전트가 질문하면 선택지와 직접 입력을 이용해 답변할 수 있습니다.
+Use `@` to find files or available agents. You can also select the model and reasoning level above the composer and choose MCP and A2A connections in **Tool settings**. When an agent asks a question, answer with the choices or your own text.
 
-상단 `+`로 대화 탭을 추가하고 탭을 끌어 그룹 간 이동하거나 화면 가장자리로 끌어 분할할 수 있습니다. 그룹 가운데로 끌면 병합할 수 있습니다. 탭을 닫아도 대화 자체가 삭제되는 것은 아니며 **대화** 목록에서 유효한 대화를 다시 열 수 있습니다. 좁은 화면에서는 **대화**와 **미리보기** 버튼으로 화면을 전환합니다. 제목은 대화 화면의 **제목 수정**에서 바꿉니다.
+Use `+` at the top to add a conversation tab. Drag tabs between groups or to an edge to split the screen; drag to a group's center to merge. Closing a tab does not delete the conversation: reopen an unexpired conversation from **Chats**. On narrow screens, switch between **Chats** and **Preview**. Change the title using **Edit title** in the conversation.
 
-## 파일과 권한
+## Files and permissions
 
-워크스페이스에서 폴더를 탐색하고 검색하며 파일을 업로드하거나 다운로드할 수 있습니다. 권한이 있으면 폴더 생성, 이름 변경, 복사, 잘라내기, 붙여넣기와 삭제도 가능합니다. 파일과 폴더를 함께 끌어 놓을 수 있고, 업로드와 작업 결과는 각각 파일당 최대 1 GiB입니다. 분석이 실행 중인 공간에서는 충돌 방지를 위해 웹 업로드가 거부될 수 있으므로 작업이 끝난 뒤 다시 시도하세요.
+Browse and search folders and upload or download files in a workspace. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
 
-소유자는 **워크스페이스 공유**에서 기존 사용자 ID에 권한을 부여하거나 **공유 해제**할 수 있습니다.
+Owners can grant permissions to existing user IDs or revoke sharing in **Share workspace**.
 
-| 역할 | 가능한 작업 |
+| Role | Allowed actions |
 | --- | --- |
-| 소유자 | 파일 관리와 분석, 사용자별 공유 권한 관리 |
-| 편집·분석 | 파일 변경과 분석 실행 |
-| 열람 | 파일 조회와 다운로드 |
-| 관리자 | 전체 저장공간 관리 및 공용 연결 관리 |
+| Owner | Manage files and analysis and manage sharing permissions per user |
+| Edit and analyze | Change files and run analyses |
+| View | View and download files |
+| Administrator | Manage all storage spaces and shared connections |
 
-대화와 실행 기록은 대화를 만든 계정에 속합니다. 편집 권한을 회수하거나 열람으로 낮추면 해당 공간의 본인 분석 대화에도 접근할 수 없고, 대기 중 작업은 취소되며 실행 중 작업의 후속 결과 반영이 차단됩니다. 보존 기간 안에 편집 권한을 다시 받으면 이전 대화를 열 수 있습니다. 이미 다운로드하거나 외부 도구로 보낸 데이터는 회수할 수 없습니다.
+Conversations and run histories belong to the account that created them. If edit permission is revoked or reduced to view, you cannot access even your own analysis conversations in that space; queued jobs are canceled and later results from running jobs are prevented from being applied. If edit permission is restored within the retention period, you can reopen the conversations. Data already downloaded or sent to external tools cannot be recalled.
 
-공간 소유자는 **미참조 파일 정리**에서 사용하지 않는 파일 버전을 확인하고 선택해 삭제할 수 있습니다. 확인란에 동의해야 하며, 삭제 직전에 사용 중으로 확인된 버전은 보존됩니다. 분석 중에는 정리가 보류됩니다.
+A space owner can inspect and select unused file versions for deletion under **Clean up unreferenced files**. Confirmation via a checkbox is required; versions found to be in use immediately before deletion are retained. Cleanup is deferred during analysis.
 
-## 연결 설정
+## Connections
 
-**내 연결**에서 개인 모델과 도구를 관리합니다. 관리자는 **공용 연결 관리**에서 모든 사용자가 선택할 수 있는 연결을 관리합니다. 연결 추가 화면에서 유형을 선택하고 필요한 주소, 인증 정보 또는 실행 명령을 입력한 뒤 **연결 테스트**를 통과하고 등록하세요. MCP는 워커의 stdio 명령, 원격 Streamable HTTP 또는 레거시 HTTP + SSE를 사용할 수 있습니다. 개인 원격 MCP는 공개 HTTPS 주소가 필요하며 stdio 명령은 워커 이미지에 설치되어 있어야 합니다. 테스트가 만료되거나 설정을 바꾸면 다시 테스트하세요. 고정 capability를 지정한 A2A 연결은 테스트 시 해당 기능을 실제 호출합니다.
+Manage personal models and tools in **My connections**. Administrators manage connections available to all users in **Manage shared connections**. Choose a type, enter the required address, credentials or command, pass **Test connection**, and register it. MCP supports worker stdio commands, remote Streamable HTTP, and legacy HTTP + SSE. Personal remote MCP requires a public HTTPS address, and stdio commands must be installed in the worker image. Test again if the test expires or the configuration changes. Testing an A2A connection with a fixed capability actually invokes that capability.
 
-## 결과 게시와 보관
+## Publishing and retention
 
-지원되는 보고서가 생성되면 결과를 검토하고 표와 산출 근거, 이전 게시본과의 차이를 확인합니다. 공간 소유자가 **결과 게시**에서 공유할 사용자 ID를 공백으로 구분해 입력하면 지정 사용자와 소유자가 게시 URL을 열 수 있습니다. 게시본에는 표와 산출 근거가 포함됩니다. 같은 대화에서 다시 게시하면 기존 URL의 내용과 공유 대상이 갱신되며, 소유자는 게시 화면에서 이전 버전을 복원하거나 게시를 취소할 수 있습니다.
+When a supported report is generated, review its tables, evidence and differences from the previous publication. In **Publish results**, the space owner enters space-separated user IDs to share with; those users and the owner can open the published URL. The publication includes tables and supporting evidence. Publishing again from the same conversation updates the content and audience at the existing URL. The owner can restore an earlier version or unpublish it from the publishing screen.
 
-대화는 새 분석 요청마다 30일 보관 기간이 갱신됩니다. 단순 열람은 기간을 늘리지 않으며 **대화** 목록에서 만료일을 확인할 수 있습니다. 대화가 만료돼도 워크스페이스 파일과 게시본은 별도로 유지됩니다. 중요한 결과는 만료 전에 게시하거나 필요한 파일을 다운로드하세요.
+Each new analysis request renews the conversation's 30-day retention period. Simply viewing it does not extend it; check expiration in **Chats**. Workspace files and publications remain separately after the conversation expires. Publish important results or download needed files before expiration.
 
-## 문제가 생겼을 때
+## Troubleshooting
 
-- **대기 중 또는 분석 중:** 상태를 확인하고 완료를 기다립니다. 같은 공간에서 실행 중인 작업이 업로드나 정리를 막을 수 있습니다.
-- **실행 실패:** 대화에 표시된 실패 이유를 확인하고 모델 연결, 입력 크기와 파일 접근 권한을 점검한 뒤 다시 요청합니다. 실행이 중단되면 마지막으로 완료된 대화 체크포인트를 바탕으로 이어갈 수 있습니다.
-- **대화가 열리지 않음:** 만료일과 현재 계정, 공유 공간의 편집 권한을 확인합니다. 권한을 다시 받거나 만료된 경우 새 대화를 시작하세요.
-- **연결 테스트 실패:** 주소와 인증 정보, 워커 명령 및 인수를 확인하고 다시 테스트합니다. 해결되지 않으면 관리자에게 문의하세요.
-- **보고서가 열리지 않음:** 올바른 계정으로 접속했는지, 게시자가 해당 사용자 ID를 공유 대상으로 지정했는지 확인합니다. 게시 취소된 보고서는 열 수 없습니다.
+- **Queued or analyzing:** Check the status and wait for completion. A job running in the same space can block uploads or cleanup.
+- **Run failed:** Check the reason in the conversation, then check the model connection, input size and file permissions before retrying. An interrupted run can resume from the last completed conversation checkpoint.
+- **Conversation won't open:** Check its expiration, your account, and edit permission in the shared space. Regain permission or start a new conversation if it has expired.
+- **Connection test failed:** Check the address, credentials, worker command and arguments, then test again. Contact an administrator if it persists.
+- **Report won't open:** Check that you are signed in to the correct account and that the publisher included your user ID. Unpublished reports cannot be opened.

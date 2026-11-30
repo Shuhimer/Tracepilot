@@ -199,7 +199,7 @@ def main():
     host=serve(app)
     client=app.test_client()
     def headers(user):
-        return {"Origin":"https://test","Authorization":"Basic "+base64.b64encode((user+":pw").encode()).decode()}
+        return {"Accept-Language":"ko", "Origin":"https://test","Authorization":"Basic "+base64.b64encode((user+":pw").encode()).decode()}
     alice,bob=headers("alice"),headers("bob")
     assert client.post("/storage",data={"name":"sales"},headers=alice).status_code==302
     with db() as c:
