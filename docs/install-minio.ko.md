@@ -53,6 +53,10 @@ python3 scripts/launch.py status
 
 `check`는 설정 형식만 오프라인으로 검사하며 접속이나 권한은 확인하지 않는다. `build`는 두 Docker 이미지를 빌드해 지정 레지스트리에 push한다. 이미 준비된 이미지라면 `build`를 생략한다. `deploy`는 RuntimeClass와 IngressClass를 확인하고 플랫폼 리소스, `analysis-config` Secret, 서비스와 TLS Ingress를 적용한 후 rollout을 기다린다. 설정 변경 후 다시 실행하면 Secret 변경에 맞춰 Pod가 갱신된다. Ingress는 공개 UI 경로만 연결하며 워커의 `/internal/` 요청은 내부 Service를 사용한다.
 
+### pi 버전 선택
+
+최상위 설정 `pi_version`이 `"latest"`이면 설치 도구가 빌드할 때마다 npm 최신 릴리스를 가져옵니다. 기존 설정 파일에서 생략해도 같습니다. 특정 릴리스로 고정하려면 `"pi_version": "1.7.0"`처럼 입력하세요. 워커 빌드 중 `pi --version`을 실행해 실제 설치 버전을 기록합니다. Docker를 직접 사용할 때는 `--build-arg PI_VERSION=1.7.0`으로 고정하거나, 최신판을 다시 조회하려면 새로운 `--build-arg PI_CACHE_BUST=<릴리스-ID>`를 전달하세요. 배포마다 서로 다른 워커 이미지 태그나 다이제스트를 사용합니다. 폐쇄망 작업은 반입한 이미지 안의 pi를 사용하며, 이전 이미지를 재배포해 롤백할 수 있습니다.
+
 ## PVC 수동 설치
 
 다음 순서를 사용하고 각 `kubectl`에 대상 `--context`를 지정한다.

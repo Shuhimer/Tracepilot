@@ -5,6 +5,7 @@ import getpass
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -39,8 +40,11 @@ def validate(config):
     required = json.loads(TEMPLATE.read_text())
     env = config["env"]
     for key in required:
-        if key != "env" and not str(config.get(key, "")).strip():
+        if key not in ("env", "pi_version") and not str(config.get(key, "")).strip():
             raise ValueError(f"{key} is required.")
+    pi_version = config.get("pi_version", "")
+    if not isinstance(pi_version, str) or (pi_version not in ("", "latest") and not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", pi_version)):
+        raise ValueError("pi_version must be latest or an exact npm version (for example, 1.7.0).")
     for key in required["env"]:
         if not isinstance(env.get(key), str) or not env[key].strip():
             raise ValueError(f"env.{key} is required.")
@@ -134,7 +138,13 @@ def launch(action, config):
         return
     if action == "build":
         for target, image in (("web", config["web_image"]), ("worker", env["WORKER_IMAGE"])):
-            subprocess.run(["docker", "build", "--target", target, "-t", image, str(ROOT)], check=True)
+            command = ["docker", "build", "--target", target, "-t", image]
+            if target == "worker":
+                version = config.get("pi_version", "")
+                command += ["--build-arg", "PI_VERSION=" + (version or "latest")]
+                if version in ("", "latest"):
+                    command += ["--build-arg", "PI_CACHE_BUST=" + uuid4().hex]
+            subprocess.run([*command, str(ROOT)], check=True)
             subprocess.run(["docker", "push", image], check=True)
         return
     kubectl = ["kubectl", "--context", config["context"]]

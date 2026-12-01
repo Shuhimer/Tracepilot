@@ -9,12 +9,17 @@ USER 10001
 CMD ["gunicorn","--bind","0.0.0.0:8080","--workers","2","--threads","8","--timeout","240","service.app:app"]
 
 FROM node:22-bookworm-slim AS worker
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pandas python3-venv python3-openpyxl python3-pil python3-lxml python3-yaml python3-pypdf2 python3-docx file bash ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.6.1
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pandas python3-venv python3-openpyxl python3-pil python3-lxml python3-yaml python3-pypdf2 python3-docx file bash ca-certificates && rm -rf /var/lib/apt/lists/*
 ENV PATH="/opt/analysis-python/bin:${PATH}"
 RUN /usr/bin/python3 -m venv --system-site-packages /opt/analysis-python \
     && python -m pip install --no-cache-dir xlrd==2.0.2 pyarrow==20.0.0 python-pptx==1.0.2 \
     && python -c 'from pandas.compat._optional import import_optional_dependency as check; check("xlrd"); check("openpyxl"); check("pyarrow")'
 RUN python -c 'import PIL, lxml, yaml, PyPDF2, docx, pptx, sqlite3'
+ARG PI_VERSION=latest
+ARG PI_CACHE_BUST=static
+COPY licenses/pi.txt /usr/share/licenses/pi/LICENSE
+COPY scripts/install-pi.sh /usr/local/share/tracepilot/install-pi.sh
+RUN echo "pi build cache key: ${PI_CACHE_BUST}" && sh /usr/local/share/tracepilot/install-pi.sh
 ARG PI_NPM_PACKAGES=[]
 RUN python3 -c 'import json,os,subprocess; packages=json.loads(os.environ["PI_NPM_PACKAGES"]); assert isinstance(packages,list) and all(isinstance(p,str) and not p.startswith("-") for p in packages); packages and subprocess.run(["npm","install","--ignore-scripts","--prefix","/opt/tracepilot","--",*packages],check=True)'
 WORKDIR /app
@@ -22,6 +27,5 @@ COPY service/i18n.py service/file_limits.py service/worker.py service/user_skill
 COPY service/skills service/skills
 COPY service/static/html-report.css service/static/
 COPY service/static/locales/ service/static/locales/
-COPY licenses/pi.txt /usr/share/licenses/pi/LICENSE
 USER 10001
 CMD ["python","-m","service.worker"]

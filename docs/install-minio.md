@@ -53,6 +53,10 @@ python3 scripts/launch.py status
 
 `check` validates configuration format offline; it does not test connectivity or permissions. `build` builds and pushes two Docker images to the configured registry; skip it if images are ready. `deploy` checks the RuntimeClass and IngressClass, applies platform resources, the `analysis-config` Secret, service and TLS Ingress, and waits for rollout. Run it again after configuration changes to refresh Pods for Secret changes. Ingress routes only public UI paths; worker `/internal/` requests use the internal Service.
 
+### Choosing a pi version
+
+Set the top-level `pi_version` to `"latest"` to fetch the current npm release on each installer build. Existing configurations use this default. To pin a release, set `"pi_version": "1.7.0"`. The worker build checks `pi --version` and logs the result. For manual Docker builds, pass `--build-arg PI_VERSION=1.7.0` for a pin or a new `--build-arg PI_CACHE_BUST=<release-id>` to refresh latest. Deploy each worker image with a distinct tag or digest. Air-gapped jobs use the pi bundled in the imported image. To roll back, redeploy the previous image.
+
 ## Manual PVC installation
 
 Follow this order and specify the target `--context` on each `kubectl` command.
