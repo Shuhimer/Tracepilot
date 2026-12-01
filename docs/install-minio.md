@@ -122,3 +122,9 @@ If the default model supports image input, set `MODEL_IMAGE_INPUT=true`. For a s
 ## Development verification environment
 
 Install web dependencies in a Python 3.11+ virtual environment with `python -m pip install -r requirements.txt`. Prepare a separate test PostgreSQL database, point `DATABASE_URL` at it, and run the [schema and SQL checks](../db/README.md). Run permission and recovery checks against dedicated test databases with `PYTHONPATH=. python tests/workspace_access.py` and `PYTHONPATH=. python tests/recovery.py`, respectively. The full analysis flow in `tests/smoke.py` also needs the pi CLI and analysis packages from the [worker image](../Dockerfile). See the [development instructions](../AGENTS.md) for browser and external integration test prerequisites.
+
+For live interactions, build the web and worker images from the same commit and apply migrations before restarting the controller. Each worker starts a local pi RPC process and polls the existing internal web API. PostgreSQL stores pending inputs and conversation checkpoint identifiers. The Kubernetes analysis Job retains its 900-second deadline while it waits for an extension response.
+
+Use a separate migrated test database for each of `tests/live_rpc.py`, `tests/pi_recovery.py`, and `tests/branches.py`. The first two use the worker CLI, local HTTP model fixtures and loopback sockets. They can run without provider credentials or internet access once the dependencies are installed.
+
+Interactive extensions were verified with pi 1.7.0. Request user input from command or tool handlers. A blocking dialog in the initial `session_start` hook runs before this CLI version starts reading RPC input.

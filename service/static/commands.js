@@ -7,7 +7,36 @@
     skills: window.tpText("Skill settings"), new: window.tpText("New conversation"), help: window.tpText("Command list")
   };
   const controls = {model: form.elements.model, reasoning: form.elements.reasoning_effort};
-  let choices = [], index = 0, sequence = 0;
+  let choices = [], index = 0, sequence = 0, runtimeCommands = [];
+  const sid = /^\/sessions\/([a-f0-9-]+)/i.exec(location.pathname)?.[1];
+  let commandSequence=0;
+  async function loadRuntimeCommands() {
+    if (!sid) return;
+    const ticket=++commandSequence;
+    const query = new URLSearchParams({selected:'1'});
+    for (const box of form.querySelectorAll('[name=packages]:checked')) query.append('packages',box.value);
+    try {
+      const response=await fetch('/sessions/'+encodeURIComponent(sid)+'/commands?'+query);
+      if (!response.ok) return;
+      const data = await response.json();
+      if (ticket !== commandSequence) return;
+      runtimeCommands = data.commands || [];
+      if (document.activeElement === input && input.value.startsWith('/')) suggest();
+    } catch { /* Existing commands remain available. */ }
+  }
+  form.addEventListener('change',event=>{if(event.target.name==='packages') loadRuntimeCommands();});
+  window.tpRefreshCommands=loadRuntimeCommands;
+  loadRuntimeCommands();
+  window.tpCommandRoute=text=>{
+    const name=/^\/([^\s]+)/.exec(text.trim())?.[1];
+    if (!name) return '';
+    if (Object.hasOwn(commands,name)) return 'local';
+    return runtimeCommands.find(command=>command.name.replace(/^\//,'')===name)?.source || '';
+  };
+  window.tpRuntimeCommand=text=>{
+    const name=/^\/([^\s]+)/.exec(text.trim())?.[1];
+    return Boolean(name && !Object.hasOwn(commands,name) && runtimeCommands.some(command=>command.name.replace(/^\//,'')===name));
+  };
 
   let fileRequest;
   function hide() {
@@ -83,7 +112,7 @@
       location.assign(form.dataset.space ? '/?space=' + encodeURIComponent(form.dataset.space) : '/');
     }
   }
-  const slash = /^\/([a-z0-9:-]*)(?:\s+([\s\S]*))?$/i;
+  const slash = /^\/([a-z0-9_.:-]*)(?:\s+([\s\S]*))?$/i;
   const skillBoxes = () => [...document.querySelectorAll('#skills-settings [name=skills]:checked')];
   const skillName = name => name === 'skill-creator' ? 'skill-creator' : name.startsWith('skill:') ? name.slice(6) : null;
   const activeSkill = name => skillBoxes().some(box => box.value === skillName(name));
@@ -101,14 +130,19 @@
       label: '/skill-creator　' + creator.dataset.description,
       run: () => { input.select(); replace('/skill:skill-creator '); hide(); }
     });
-    return standard.concat(skills);
+    const runtime = runtimeCommands.filter(command=>{
+      const key=command.name.replace(/^\//,'');
+      return key.toLowerCase().startsWith(name) && !Object.hasOwn(commands,key) && !activeSkill(key);
+    }).map(command=>({label:'/'+command.name.replace(/^\//,'')+'　'+(command.description || ''),
+      run:()=>{input.select();replace('/'+command.name.replace(/^\//,'')+' ');hide();}}));
+    return standard.concat(skills,runtime);
   }
   async function suggest() {
     fileRequest?.abort();
     const ticket = ++sequence;
     const before = input.value.slice(0, input.selectionStart);
     const command = input.value.match(slash);
-    if (command && !(command[2] !== undefined && activeSkill(command[1].toLowerCase()))) {
+    if (command && !(command[2] !== undefined && (activeSkill(command[1].toLowerCase()) || window.tpRuntimeCommand(input.value)))) {
       show(slashChoices(command[1].toLowerCase(), command[2]), window.tpText("Unsupported command or value. /help"));
       return;
     }
@@ -152,13 +186,14 @@
   form.addEventListener('submit', event => {
     if (event.submitter?.hasAttribute('formaction')) return;
     const text = input.value.trim();
-    if (!/^\/(?:[a-z0-9:-]+(?:\s|$)|$)/i.test(text)) return;
+    if (!/^\/(?:[a-z0-9_.:-]+(?:\s|$)|$)/i.test(text)) return;
     const match = text.match(slash);
     if (match && activeSkill(match[1].toLowerCase())) {
       input.value = '/skill:' + skillName(match[1].toLowerCase()) + (match[2] !== undefined ? ' ' + match[2] : '');
       hide();
       return;
     }
+    if (window.tpRuntimeCommand(text)) { hide(); return; }
     event.preventDefault();
     const name = match?.[1].toLowerCase();
     if (Object.hasOwn(controls, name) && match[2]) {
@@ -175,7 +210,7 @@
     if (!choices.length || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
     if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab'].includes(event.key)) return;
     const exact = input.value.trim().match(slash);
-    if (event.key === 'Enter' && exact && exact[2] === undefined && activeSkill(exact[1].toLowerCase())) { hide(); return; }
+    if (event.key === 'Enter' && exact && exact[2] === undefined && (activeSkill(exact[1].toLowerCase()) || window.tpRuntimeCommand(input.value))) { hide(); return; }
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.key === 'Enter' || event.key === 'Tab') choices[index].run();

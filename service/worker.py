@@ -1,13 +1,14 @@
 """Entry point inside a single sandbox; all remote credentials are run-scoped."""
+import base64
 import json
 import hashlib
 from .file_limits import FILE_LIMIT, IO_CHUNK
 from .i18n import tr, set_language, get_language
 import logging
+from .pi_rpc import PiRun, RunFailure
 from .report_schema import valid_report
 from .user_skills import valid_name, validated_skill
 import re
-import time
 import urllib.parse
 import os
 from pathlib import Path
@@ -73,23 +74,45 @@ def package_path(source, target):
     return target/"node_modules"/name
 
 
-def image_arguments(prompt,root,files):
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+MAX_INLINE_IMAGE = 8 * 1024 * 1024
+
+
+def inline_image_type(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def prompt_images(prompt, root, files):
     """Attach only explicitly referenced images from the workspace manifest."""
-    arguments=[]
+    images = []
+    attached = set()
     for match in re.finditer(r'(?:^|\s)@(?:("(?:[^"\\]|\\["\\])*")|([^\s"]+))',prompt):
         name=json.loads(match.group(1),strict=False) if match.group(1) else match.group(2)
         if name not in files or match.group(2) and name.startswith("agent:"):
             continue
-        path=root/name
-        if path.suffix.lower() in {".png",".jpg",".jpeg",".gif",".webp"} and path.stat().st_size<=8*1024*1024:
-            # Pi normalizes Unicode spaces in raw paths before decoding file URLs.
-            argument="@"+path.resolve().as_uri()
-            if argument not in arguments: arguments.append(argument)
-    return arguments
-
-
-class RunFailure(Exception):
-    """Actionable message suitable for the owner of this run."""
+        path = root / name
+        if (path.suffix.lower() not in IMAGE_EXTENSIONS or name in attached
+                or not path.resolve().is_relative_to(root) or not path.is_file()):
+            continue
+        if not 0 < path.stat().st_size <= MAX_INLINE_IMAGE:
+            continue
+        with path.open("rb") as image_file:
+            data = image_file.read(MAX_INLINE_IMAGE + 1)
+        mime_type = inline_image_type(data)
+        if not mime_type or len(data) > MAX_INLINE_IMAGE:
+            continue
+        images.append({"type": "image", "mimeType": mime_type,
+                       "data": base64.b64encode(data).decode("ascii")})
+        attached.add(name)
+    return images
 
 
 BUILTIN_SKILLS = {"workspace-reports", "skill-creator"}
@@ -128,11 +151,15 @@ def selected_skills(runtime, private_dir, prompt):
                             encoding="utf-8")
             path.chmod(0o600)
         arguments.extend(["--skill", str(path)])
+    check_skill_command(prompt, selected)
+    return arguments, selected
+
+
+def check_skill_command(prompt, selected):
     if prompt.startswith("/skill:"):
         name = prompt[len("/skill:"):].split(maxsplit=1)[0] if prompt[len("/skill:"):].strip() else ""
         if name not in selected:
             raise RunFailure(tr("The specified skill is not enabled for this run."))
-    return arguments, selected
 
 
 def delegated_prompt(prompt, agents):
@@ -241,7 +268,6 @@ def main():
         model_config={"id":model_id,"input":["text","image"] if vision else ["text"]}
         if vision:
             model_config["inputLimits"]={"images":{"resize":{"maxBytes":768*1024}}}
-        image_args=image_arguments(task["prompt"],root,original) if vision else []
         models = {"providers":{"service":{"baseUrl":base+"/v1","api":"openai-completions",
                   "apiKey":"$RUN_TOKEN","models":[model_config]}}}
         (agent/"models.json").write_text(json.dumps(models))
@@ -270,49 +296,28 @@ def main():
         )
         response_path = home/"response.json"
         previews={}
-        answer=[]
-        pending=[]
-        last=time.monotonic()
 
         def emit(kind,body):
             if body: call("/event",{"kind":kind,"body":body[:16000]})
 
-        def flush():
-            if pending:
-                emit("text","".join(pending))
-                pending.clear()
+        def update_previews():
+            nonlocal previews
+            previews = sync_previews(root, original, previews)
 
-        prompt = delegated_prompt(task["prompt"], runtime.get("agents", {}))
-        with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills",*skill_args,*extensions,"--session",str(history),
-                              "--model","service/"+model_id,"--append-system-prompt",instruction,*image_args],cwd=root,env={**os.environ,"HOME":tmp,"TRACEPILOT_AGENTS":json.dumps(runtime.get("agents",{})),"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
-                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8") as proc:
-            # Pi interprets positional arguments starting with @ as file attachments.
-            proc.stdin.write(prompt)
-            proc.stdin.close()
-            for line in proc.stdout:
-                event=json.loads(line)
-                kind=event.get("type")
-                if kind=="message_update":
-                    update=event.get("assistantMessageEvent",{})
-                    if update.get("type")=="text_delta":
-                        pending.append(update["delta"])
-                        if time.monotonic()-last>0.35:
-                            flush()
-                            last=time.monotonic()
-                elif kind=="message_end" and event["message"].get("role")=="assistant":
-                    flush()
-                    msg=event["message"]
-                    if msg.get("stopReason")=="error": raise RunFailure(tr("The model response was interrupted. Check the model connection and input limits."))
-                    answer.extend(x["text"] for x in msg.get("content",[]) if x["type"]=="text")
-                elif kind=="tool_execution_start":
-                    flush()
-                    args=event.get("args",{})
-                    emit("tool",event["toolName"]+" "+str(args.get("command") or args.get("path") or ""))
-                elif kind=="tool_execution_end":
-                    previews=sync_previews(root,original,previews)
-                    emit("tool_error" if event.get("isError") else "output","".join(x["text"] for x in event.get("result",{}).get("content",[]) if x["type"]=="text"))
-            flush()
-            if proc.wait(): raise RunFailure(tr("The analysis agent exited unexpectedly. Check the worker CLI and extension settings."))
+        def prepare_prompt(prompt):
+            check_skill_command(prompt, selected_skill_names)
+            images = prompt_images(prompt, root, original) if vision else []
+            return delegated_prompt(prompt, runtime.get("agents", {})), images
+
+        pi = PiRun(call, emit, update_previews, prepare_prompt)
+        history = pi.run(
+            ["pi", "--offline", "--mode", "rpc", "--no-approve", "--no-extensions", "--no-skills",
+             "--no-prompt-templates", *skill_args, *extensions,
+             "--session", str(history), "--model", "service/" + model_id, "--append-system-prompt", instruction],
+            root, {**os.environ, "HOME": tmp, "TRACEPILOT_AGENTS": json.dumps(runtime.get("agents", {})),
+                   "WORKSPACE_RESPONSE": str(response_path), "PI_CODING_AGENT_DIR": str(agent)},
+            task["prompt"], history,
+        )
         sync_previews(root,original,previews)
         current=set()
         generated_images=[]
@@ -366,7 +371,7 @@ def main():
         declared=[item for item in images if isinstance(item,str)] if isinstance(images,list) else []
         interaction["images"]=list(dict.fromkeys(declared+sorted(generated_images)))[:8]
         folders = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_dir() and not p.is_symlink()]
-        call("/result", {"answer":"\n".join(answer).strip() or tr("Analysis complete"),"transcript":history.read_text(),"report":report,"interaction":interaction,"folders":folders})
+        call("/result", {"answer":"\n".join(pi.answer).strip() or tr("Analysis complete"),"transcript":history.read_text(),"report":report,"interaction":interaction,"folders":folders})
 
 
 if __name__ == "__main__":

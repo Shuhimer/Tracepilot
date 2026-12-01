@@ -81,6 +81,7 @@ def main():
             page.locator("#discuss-file").click()
         assert prompt.input_value() == reference + " 파일을 분석해 줘."
         path = client.post("/sessions",headers=headers,data={"storage":store}).location
+        page.route("**/commands?**", lambda route: route.fulfill(json={"commands":[{"name":"example.chart_v2", "description":"Example", "source":"prompt"}]}))
         page.goto(host+path)
         prompt.fill("/reasoning high")
         with page.expect_navigation():
@@ -88,6 +89,43 @@ def main():
         assert page.locator('[name=reasoning_effort]').input_value()=="high"
         with db() as c:
             assert c.execute("SELECT count(*) AS n FROM analysis_run WHERE session_id=%s",(path.split("/")[-1],)).fetchone()["n"]==0
+        sent=[]
+        def live_input(route):
+            sent.append(route.request.post_data_json)
+            route.fulfill(status=500 if len(sent)==1 else 202,json={"status":"pending"})
+        page.route("**/runs/*/input",live_input)
+        page.evaluate("""() => {
+          const turn=document.createElement('div');
+          turn.className='turn'; turn.id='run-123'; turn.dataset.state='running'; turn.dataset.liveReady='1';
+          turn.innerHTML=`<form class="live-ui" data-run="123" data-ui-id="confirm-1" data-method="confirm"><input type="radio" name="value" value="true" checked><button>Answer</button><small role="status"></small></form>`;
+          document.querySelector('#turns').append(turn);
+          updateWorkStatus();
+        }""")
+        prompt.fill("hello live")
+        page.locator("#compose button[type=submit], #compose footer > button").last.click()
+        page.wait_for_function("() => document.querySelector('#live-send-status').textContent.includes('다시')")
+        assert prompt.input_value()=="hello live"
+        page.locator("#compose footer > button").last.click()
+        page.wait_for_function("() => document.querySelector('[name=prompt]').value === ''")
+        assert sent[0]["kind"]=="steer" and sent[0]["text"]=="hello live"
+        assert sent[0]["key"]==sent[1]["key"]
+        page.locator("#live-mode").select_option("follow_up")
+        prompt.fill("follow up")
+        page.locator("#compose footer > button").last.click()
+        page.wait_for_function("() => document.querySelector('[name=prompt]').value === ''")
+        assert sent[2]["kind"]=="follow_up"
+        page.locator(".live-ui button").click()
+        page.wait_for_function("() => !document.querySelector('.live-ui')")
+        assert sent[3]["kind"]=="ui" and sent[3]["value"] is True
+        prompt.fill("/exa")
+        page.get_by_role("option",name="/example.chart_v2　Example").wait_for()
+        prompt.fill("/example.chart_v2 this month")
+        assert page.locator("#suggestions").is_hidden()
+        prompt.press("Enter")
+        page.wait_for_function("() => document.querySelector('[name=prompt]').value === ''")
+        assert sent[4]["text"] == "/example.chart_v2 this month" and sent[4]["kind"] == "follow_up"
+        page.locator("#run-123").evaluate("e => e.remove()")
+        prompt.fill("")
         page.emulate_media(color_scheme="dark")
         page.locator("#theme").select_option("system")
         dark=page.evaluate("getComputedStyle(document.body).backgroundColor")

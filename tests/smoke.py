@@ -421,7 +421,7 @@ def main():
     with db() as c: denied=c.execute("SELECT id FROM claim_analysis()").fetchone()["id"]
     response=client.post(f"/internal/{denied}/v1/chat/completions",headers={"Authorization":"Bearer "+token(denied)},
                          json={"messages":[{"role":"user","content":"DENIED_REQUEST"}]})
-    assert response.status_code==502
+    assert response.status_code==403 and b"fixture-private-body" not in response.data
     controller.tick(None,CompletedJobs())
     failure=client.get(path,headers=alice).data
     assert "모델 서버가 HTTP 403".encode() in failure and b"fixture-private-body" not in failure

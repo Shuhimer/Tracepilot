@@ -4,6 +4,7 @@ import time
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 from .app import db, token
+from .branches import checkpoint_id
 from .i18n import tr, set_language
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
@@ -140,8 +141,8 @@ def reconcile(core, batch, rid):
             c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s",
                       (run["pending_transcript"], run["session_id"]))
         c.execute("DELETE FROM run_preview WHERE run_id=%s AND (kind NOT IN ('markdown','html') OR NOT %s)",(rid,success))
-        c.execute("UPDATE analysis_run SET status=%s,pending_transcript=NULL,pending_folders=NULL WHERE id=%s",
-                  ("succeeded" if success else "failed", rid))
+        c.execute("UPDATE analysis_run SET status=%s,pending_transcript=NULL,pending_folders=NULL,transcript_checkpoint=%s WHERE id=%s",
+                  ("succeeded" if success else "failed", checkpoint_id(run["pending_transcript"]) if success else None, rid))
 
 
 def cleanup_jobs(batch):

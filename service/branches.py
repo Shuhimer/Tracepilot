@@ -1,0 +1,147 @@
+import json
+from uuid import uuid4
+
+from flask import abort, g, jsonify, redirect, request, url_for
+
+from .i18n import tr
+
+
+DELEGATED_RESULT_PREFIX = "\n\nUse the selected agents' results when answering. Answer in the user’s language.\n"
+
+
+def checkpoint_id(transcript):
+    """Pi appends session entries and reloads its last entry as the active leaf."""
+    header, _, body = transcript.rstrip("\n").partition("\n")
+    try:
+        header = json.loads(header)
+        leaf = json.loads(body.rsplit("\n", 1)[-1])
+    except ValueError:
+        return None
+    if (isinstance(header, dict) and header.get("type") == "session"
+            and isinstance(leaf, dict) and isinstance(leaf.get("id"), str)):
+        return leaf["id"]
+    return None
+
+
+def user_text(message):
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(part["text"] for part in content if part.get("type") == "text")
+    return ""
+
+
+def legacy_boundary(entries, runs, target):
+    """Match older print-mode turns to persisted Pi user messages in order."""
+    position = next(i for i, run in enumerate(runs) if run["id"] == target)
+    messages = [(index, entry["message"]) for index, entry in enumerate(entries)
+                if entry.get("type") == "message" and isinstance(entry.get("message"), dict)]
+    users = [(index, user_text(message)) for index, message in messages if message.get("role") == "user"]
+    if len(users) <= position:
+        return None
+    for run, (_, text) in zip(runs[:position + 1], users):
+        prompt = run["prompt"]
+        if text != prompt and not ("@agent:" in prompt and text.startswith(prompt + DELEGATED_RESULT_PREFIX)):
+            return None
+
+    start = users[position][0]
+    stop = users[position + 1][0] if position + 1 < len(users) else len(entries)
+    terminal = [(index, message) for index, message in messages if start < index < stop]
+    if not terminal or terminal[-1][1].get("role") != "assistant":
+        return None
+    end = terminal[-1][0] + 1
+    # Legacy JSONL does not indicate whether changes between turns were written
+    # after the selected answer or while preparing the next prompt.
+    if any(entry.get("type") in {"compaction", "context_edit", "branch_summary"} for entry in entries[end:stop]):
+        return None
+    return end
+
+
+def branch_transcript(transcript, runs, target, branch_id):
+    if not transcript:
+        return None
+    lines = transcript.rstrip("\n").split("\n")
+    try:
+        header = json.loads(lines[0])
+        if not isinstance(header, dict) or header.get("type") != "session" or not isinstance(header.get("id"), str):
+            return None
+        run = next(run for run in runs if run["id"] == target)
+        checkpoint = run["transcript_checkpoint"]
+        if checkpoint is not None:
+            end = next((i for i, line in enumerate(lines[1:], 1) if json.loads(line).get("id") == checkpoint), None)
+        else:
+            entries = [json.loads(line) for line in lines[1:]]
+            # Before per-turn markers, the newest success still owns the stored transcript.
+            end = len(entries) if run == runs[-1] else legacy_boundary(entries, runs, target)
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        return None
+    if end is None:
+        return None
+    header["id"] = str(branch_id)
+    header.pop("parentSession", None)
+    return "\n".join([json.dumps(header), *lines[1:end + 1], ""])
+
+
+def copy_turns(c, sid, runs, checkpoint):
+    # Keep the relative order of historical turns even when created_at ties.
+    ids = sorted(uuid4() for _ in runs)
+    c.execute("""WITH copies AS (
+            SELECT * FROM unnest(%s::uuid[], %s::uuid[]) AS map(original_id, new_id)
+        ), inherited_runs AS (
+            INSERT INTO analysis_run(id,session_id,storage_id,request_key,prompt,status,created_at,
+                answer,report,interaction,transcript_checkpoint,inherited)
+            SELECT copies.new_id,%s,r.storage_id,coalesce(question.new_id,gen_random_uuid()),r.prompt,r.status,
+                r.created_at,r.answer,r.report,r.interaction - 'skill_draft',
+                CASE WHEN r.id=%s THEN %s ELSE r.transcript_checkpoint END,true
+            FROM copies JOIN analysis_run r ON r.id=copies.original_id
+            LEFT JOIN copies question ON question.original_id=r.request_key
+            RETURNING id
+        ), events AS (
+            INSERT INTO chat_event(run_id,kind,body)
+            SELECT copied.id,e.kind,e.body FROM copies JOIN inherited_runs copied ON copied.id=copies.new_id
+            JOIN chat_event e ON e.run_id=copies.original_id ORDER BY e.id
+        ), live_inputs AS (
+            INSERT INTO run_rpc_input(run_id,id,kind,text,fingerprint,expires_at,status)
+            SELECT copied.id,gen_random_uuid(),i.kind,i.text,''::bytea,now(),i.status
+            FROM copies JOIN inherited_runs copied ON copied.id=copies.new_id
+            JOIN run_rpc_input i ON i.run_id=copies.original_id
+            WHERE i.kind IN ('steer','follow_up') AND i.status='accepted' ORDER BY i.sequence
+        )
+        INSERT INTO run_preview(run_id,path,kind,body)
+        SELECT copied.id,p.path,p.kind,p.body FROM copies JOIN inherited_runs copied ON copied.id=copies.new_id
+        JOIN run_preview p ON p.run_id=copies.original_id""", ([run["id"] for run in runs], ids, sid, runs[-1]["id"], checkpoint))
+
+
+def init_app(app, db):
+    @app.post("/runs/<uuid:rid>/branch")
+    def branch_conversation(rid):
+        with db() as c:
+            space = c.execute("""SELECT a.storage_id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+                WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'""", (rid, g.owner)).fetchone()
+            if not space:
+                abort(404)
+            # Recheck authorization after taking the lock shared with workspace revocation.
+            c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE", (space["storage_id"],))
+            source = c.execute("""SELECT a.id,a.storage_id,a.dataset_id,a.tool_settings,a.transcript,a.title
+                FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+                WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'
+                FOR SHARE OF a""", (rid, g.owner)).fetchone()
+            if not source:
+                abort(404)
+            runs = c.execute("""SELECT id,prompt,transcript_checkpoint FROM analysis_run
+                WHERE session_id=%s AND status='succeeded' ORDER BY created_at,id""", (source["id"],)).fetchall()
+            branch_id = uuid4()
+            transcript = branch_transcript(source["transcript"], runs, rid, branch_id)
+            if transcript is None:
+                abort(409, description=tr("The conversation history for this turn is unavailable."))
+            title = tr("Branch of {title}").format(title=source["title"])[:100] if source["title"] else None
+            c.execute("""INSERT INTO analysis_session(id,owner_id,storage_id,dataset_id,tool_settings,transcript,title)
+                SELECT %s,owner_id,storage_id,dataset_id,tool_settings,%s,%s FROM analysis_session WHERE id=%s""",
+                (branch_id, transcript, title, source["id"]))
+            position = next(i for i, run in enumerate(runs) if run["id"] == rid)
+            copy_turns(c, branch_id, runs[:position + 1], checkpoint_id(transcript))
+        url = url_for("conversation", sid=branch_id)
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(url=url), 201
+        return redirect(url, code=303)

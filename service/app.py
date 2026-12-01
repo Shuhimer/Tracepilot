@@ -1,5 +1,5 @@
 from .i18n import tr, get_language, set_language, init_app
-from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse, user_skills
+from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, run_rpc, user_skills
 from .model_usage import StreamUsage
 from .file_limits import FILE_LIMIT, IO_CHUNK
 from io import BytesIO
@@ -36,6 +36,9 @@ administrators = frozenset(admin_ids)
 
 def db():
     return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+
+
+branches.init_app(app, db)
 
 
 def token(run):
@@ -672,18 +675,15 @@ def set_submission_language(c, sid, key):
         (get_language(),sid,g.owner,sid,key))
 
 
-def chat_prompt():
-    prompt = request.form["prompt"].strip()
-    if not 0 < len(prompt) <= 16000:
-        abort(400)
-    if prompt.startswith("/skill:"):
-        match=user_skills.INVOCATION.match(prompt)
-        if not match or not user_skills.valid_name(match.group(1)):
-            abort(400,description=tr('Enter a valid skill name after /skill:.'))
-        return prompt
-    if re.match(r"^/(?:[a-z-]+(?:\s|$)|$)", prompt, re.I):
-        abort(400, tr('Run slash commands from the command menu in the chat input.'))
-    return prompt
+def chat_prompt(c, sid=None):
+    prompt = request.form["prompt"]
+    commands = []
+    if sid and run_rpc.SLASH.match(prompt.strip()) and not prompt.strip().startswith("/skill:"):
+        session = c.execute("""SELECT tool_settings FROM authorized_session WHERE id=%s
+            AND owner_id=%s AND expires_at>now() FOR UPDATE""", (sid,g.owner)).fetchone()
+        if not session: abort(404)
+        commands = run_rpc.commands_for(c,sid,session["tool_settings"].get("packages",[]))
+    return run_rpc.prompt(c,None,prompt,commands=commands)
 
 
 def submit_analysis(c,sid,key,prompt):
@@ -704,7 +704,7 @@ def create_session():
         if reference and not c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND path=%s",(store["id"],reference)).fetchone():
             abort(404)
         if "prompt" in request.form:
-            prompt=chat_prompt()
+            prompt=chat_prompt(c)
             try: key=UUID(request.form["key"])
             except ValueError: abort(400)
             c.execute("INSERT INTO analysis_session(id,owner_id,storage_id,tool_settings) VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"],Jsonb(selected_tools(c))))
@@ -739,7 +739,7 @@ def preview_items(run,rows):
 def preview_content(rid):
     path=valid_path(request.args["path"])
     with db() as c:
-        run=c.execute("""SELECT r.session_id,r.status,r.report,EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AS can_publish FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+        run=c.execute("""SELECT r.session_id,r.status,r.report,NOT r.inherited AND EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AS can_publish FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
             WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND NOT r.cancel_requested AND r.status IN ('running','succeeded')""",(rid,g.owner)).fetchone()
         if not run: abort(404)
         if path=="report.json" and run["status"]=="succeeded" and run["report"]:
@@ -822,7 +822,7 @@ def stage_preview(rid):
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,s.name FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,s.name,a.transcript IS NOT NULL AS has_transcript FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         direction=next((key for key in ("before","after","around") if key in request.args),None)
@@ -841,7 +841,7 @@ def conversation(sid):
             boundary=f" AND (created_at,id) {order} (SELECT created_at,id FROM analysis_run WHERE session_id=%s AND id=%s)"
             params.extend((sid,cursor))
         ordering="ASC" if direction=="after" else "DESC"
-        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,
+        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,
             EXISTS(SELECT FROM analysis_run reply WHERE reply.session_id=r.session_id AND reply.request_key=r.id) AS answered
             FROM analysis_run r WHERE session_id=%s {boundary}
             ORDER BY created_at {ordering},id {ordering} LIMIT %s""",[*params,60 if "active" in request.args else 21]).fetchall()
@@ -861,12 +861,17 @@ def conversation(sid):
             for event in c.execute("SELECT run_id,kind,body FROM chat_event WHERE run_id=ANY(%s::uuid[]) ORDER BY run_id,id",
                                    (run_ids,)):
                 events_by_run.setdefault(event["run_id"],[]).append(event)
+        run_rpc.add_turn_state(c,runs)
         for run in runs:
+            run["can_branch"]=session["has_transcript"] and run["status"]=="succeeded"
             run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))
-            run["events"]=events_by_run.get(run["id"],[])
-            run["events"]=[{"kind":kind,"body":"".join(e["body"] for e in group)} if kind=="text" else
-                           {"kind":kind,"body":"\n".join(e["body"] for e in group)}
-                           for kind,group in groupby(run["events"],key=lambda e:e["kind"])]
+            run["events"]=[]
+            for kind,group in groupby(events_by_run.get(run["id"],[]),key=lambda event:event["kind"]):
+                if kind=="status":
+                    run["events"].extend(group)
+                else:
+                    separator="" if kind=="text" else "\n"
+                    run["events"].append({"kind":kind,"body":separator.join(event["body"] for event in group)})
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session),200,{"X-More-Turns":str(int(more))}
     return render_template("session.html", session=session, more=more, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
@@ -893,6 +898,31 @@ def cancel_run(rid):
     return redirect(url_for("conversation",sid=run["session_id"]))
 
 
+@app.get("/sessions/<uuid:sid>/commands")
+def session_commands(sid):
+    with db() as c:
+        session = c.execute("""SELECT tool_settings FROM authorized_session WHERE id=%s
+            AND owner_id=%s AND expires_at>now()""", (sid,g.owner)).fetchone()
+        if not session: abort(404)
+        packages = session["tool_settings"].get("packages",[])
+        if request.args.get("selected") == "1":
+            packages = request.args.getlist("packages")
+            if len(packages)>len(catalog.packages) or set(packages)-catalog.packages.keys(): abort(400)
+        return jsonify(commands=run_rpc.commands_for(c,sid,packages))
+
+
+@app.post("/runs/<uuid:rid>/input")
+def send_run_input(rid):
+    with db() as c:
+        run = c.execute("""SELECT r.status,r.cancel_requested,r.access_revoked,
+            r.pending_transcript IS NOT NULL AS result_staged,r.tool_settings->'skill_snapshot' AS skills
+            FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>clock_timestamp()
+            FOR NO KEY UPDATE OF r""", (rid,g.owner)).fetchone()
+        if not run: abort(404)
+        return jsonify(run_rpc.submit(c,rid,run,run_rpc.json_object())),202
+
+
 @app.post("/sessions/<uuid:sid>/title")
 def rename_conversation(sid):
     title=request.form.get("title","").strip()
@@ -914,7 +944,6 @@ def session_settings(sid):
 
 @app.post("/sessions/<uuid:sid>")
 def submit(sid):
-    prompt = chat_prompt()
     try:
         with db() as c:
             key=UUID(request.form["key"])
@@ -924,6 +953,7 @@ def submit(sid):
                 repeated=c.execute("SELECT 1 FROM analysis_run WHERE session_id=%s AND request_key=%s",(sid,key)).fetchone()
                 if not repeated:
                     c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s",(Jsonb(settings),sid))
+            prompt = chat_prompt(c,sid)
             set_submission_language(c,sid,key)
             submit_analysis(c,sid,key,prompt)
     except ValueError:
@@ -969,7 +999,7 @@ def publish(rid):
     with db() as c:
         pub = c.execute("""INSERT INTO publication(owner_id,source_session,report,readers)
           SELECT owner_id,a.id,report,%s FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-          WHERE r.id=%s AND owner_id=%s AND EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AND expires_at>now() AND status='succeeded' AND report IS NOT NULL
+          WHERE r.id=%s AND owner_id=%s AND EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AND expires_at>now() AND status='succeeded' AND report IS NOT NULL AND NOT r.inherited
           ON CONFLICT(source_session) DO UPDATE SET report=excluded.report,readers=excluded.readers
           RETURNING id,report""", (readers,rid,g.owner)).fetchone()
         if not pub:
@@ -1004,17 +1034,21 @@ def unpublish(pid):
     return redirect("/")
 
 
-def active_run(c, rid, *, lock=False):
+def active_run(c, rid, *, lock=False, rpc=False):
     if not hmac.compare_digest(request.headers.get("Authorization",""), "Bearer " + token(rid)):
         abort(403)
     row_lock = " FOR NO KEY UPDATE OF r" if lock else ""
-    row = c.execute("""SELECT r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid
+    fields = """r.pending_transcript IS NOT NULL AS result_staged,
+                r.tool_settings->'packages' AS packages,r.tool_settings->>'language' AS language""" if rpc else (
+        "r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid"
+    )
+    row = c.execute(f"""SELECT {fields}
         FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
         WHERE r.id=%s AND status='running' AND NOT r.access_revoked AND NOT r.cancel_requested
-          AND a.expires_at>now()""" + row_lock, (rid,)).fetchone()
+          AND a.expires_at>clock_timestamp()""" + row_lock, (rid,)).fetchone()
     if not row:
         abort(404)
-    set_language(row["tool_settings"].get("language", "en"))
+    set_language((row["language"] if rpc else row["tool_settings"].get("language")) or "en")
     return row
 
 
@@ -1028,6 +1062,48 @@ def job_input(rid):
         if row["dataset_id"]:
             row["legacy_path"]=c.execute("SELECT csv_text FROM dataset WHERE id=%s",(row["dataset_id"],)).fetchone()["csv_text"]
         return jsonify(row)
+
+
+@app.post("/internal/<uuid:rid>/rpc/commands")
+def worker_rpc_commands(rid):
+    with db() as c:
+        row = active_run(c,rid,lock=True,rpc=True)
+        if row["result_staged"]: abort(409)
+        run_rpc.start(c,rid,row["packages"] or [],run_rpc.json_object())
+    return "",204
+
+
+@app.route("/internal/<uuid:rid>/rpc/input",methods=["GET","POST"])
+def worker_rpc_input(rid):
+    with db() as c:
+        active_run(c,rid,lock=True,rpc=True)
+        if request.method == "GET":
+            return jsonify(inputs=run_rpc.pending(c,rid))
+        run_rpc.acknowledge(c,rid,run_rpc.json_object())
+    return "",204
+
+
+@app.post("/internal/<uuid:rid>/rpc/input/settle")
+def worker_rpc_settle(rid):
+    with db() as c:
+        active_run(c,rid,lock=True,rpc=True)
+        return jsonify(closed=run_rpc.settle(c,rid))
+
+
+@app.post("/internal/<uuid:rid>/rpc/ui")
+def worker_rpc_dialog(rid):
+    with db() as c:
+        active_run(c,rid,lock=True,rpc=True)
+        run_rpc.post_dialog(c,rid,run_rpc.json_object())
+    return "",204
+
+
+@app.post("/internal/<uuid:rid>/rpc/ui/close")
+def worker_rpc_close_dialog(rid):
+    with db() as c:
+        active_run(c,rid,lock=True,rpc=True)
+        run_rpc.close_dialog(c,rid,run_rpc.dialog_id(run_rpc.json_object().get("id")))
+    return "",204
 
 
 @app.route("/internal/<uuid:rid>/file",methods=["GET","PUT","DELETE"])
@@ -1062,8 +1138,14 @@ def worker_file(rid):
 def worker_event(rid):
     with db() as c:
         active_run(c,rid,lock=True)
-        event=request.get_json()
-        if event.get("kind") not in ("text","tool","output","tool_error","failure") or not isinstance(event.get("body"),str): abort(400)
+        event=run_rpc.json_object()
+        if event.get("kind") not in ("text","tool","output","tool_error","failure","status","text_reset") or not isinstance(event.get("body"),str): abort(400)
+        if event["kind"]=="text_reset":
+            if not re.fullmatch(r"[0-9]{1,9}",event["body"]): abort(400)
+            c.execute("""DELETE FROM chat_event WHERE id IN (
+                SELECT id FROM chat_event WHERE run_id=%s AND kind='text' ORDER BY id DESC LIMIT %s
+            )""",(rid,int(event["body"])))
+            return "",204
         if event["kind"]=="failure":
             c.execute("UPDATE analysis_run SET failure_reason=COALESCE(failure_reason,%s) WHERE id=%s",(event["body"][:512],rid))
             return "",204
@@ -1165,7 +1247,7 @@ def completions(rid):
         budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING model_calls", (rid,)).fetchone()
         if not budget:
             c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",(tr('The model call limit (40) was reached. Split your request.'),rid))
-            return "",429
+            return jsonify(error={"message":"Run model call budget exhausted."}),400
         number = budget["model_calls"]
         c.execute("""INSERT INTO model_call_usage(run_id,call_number,model_connection,model_id)
                      VALUES (%s,%s,%s,%s)""",(rid,number,settings.get("model") or "default",selected[0]))
@@ -1177,20 +1259,37 @@ def completions(rid):
     endpoint=settings.get("connections",{}).get(settings.get("model"),{})
     headers={"Authorization":"Bearer "+selected[2]} if selected[2] else {}
     usage = StreamUsage()
+    proxy_status = 502
+    proxy_message = "Model gateway unavailable."
     try: upstream=connections.post(endpoint,selected[1],headers=headers,json=body,stream=True,timeout=(10,180))
     except (requests.RequestException,OSError):
         reason=tr('Unable to connect to the model server. Check the endpoint and network.')
     else:
         reason=None
-        if not upstream.ok:
+        if not 200 <= upstream.status_code < 300:
             code=upstream.status_code
-            upstream.close()
+            proxy_status = code if 400 <= code < 600 else 502
+            proxy_message = f"Model server HTTP {proxy_status}."
+            try:
+                if code in (400, 413, 422):
+                    # Classify the response for pi without forwarding private provider data.
+                    sample = next(upstream.iter_content(chunk_size=8192), b"").lower()
+                    if code == 413 or any(marker in sample for marker in (
+                        b"context_length_exceeded", b"maximum context length", b"context window exceeded",
+                        b"exceeds the context window", b"prompt is too long", b"prompt too long",
+                        b"exceeds the available context size", b"too many tokens",
+                    )):
+                        proxy_message = "Input exceeds the context window."
+            except (requests.RequestException, OSError):
+                pass
+            finally:
+                upstream.close()
             hint={401:tr('Check the credentials.'),403:tr('Check model access permissions.'),429:tr('Check the request limit or remaining usage.'),
                   400:tr('Check the model input format and context limit.')}
             reason=tr("The model server returned HTTP {code}. ").format(code=code)+hint.get(code,tr('Check the model connection.'))
     if reason:
         with db() as c: c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s AND status='running' AND NOT cancel_requested",(reason,rid))
-        abort(502)
+        return jsonify(error={"message":proxy_message}),proxy_status
     def chunks():
         try:
             is_stream = "text/event-stream" in upstream.headers.get("Content-Type","").lower()

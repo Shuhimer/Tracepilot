@@ -27,10 +27,57 @@ message.addEventListener('keydown', event => {
     form.requestSubmit();
   }
 });
+const liveMode=document.querySelector('#live-mode-label');
+const liveSendStatus=document.querySelector('#live-send-status');
+let sendingLive=false;
+const liveKeys=new Map();
+function liveRun(){return [...turns.querySelectorAll('.turn[data-state="running"][data-live-ready="1"]')].at(-1);}
+function syncLiveMode(){liveMode.hidden=!liveRun();}
+async function postLive(run, payload){
+  const signature=JSON.stringify([run,payload]);
+  if(!liveKeys.has(signature)) liveKeys.set(signature,crypto.randomUUID());
+  const response=await fetch('/runs/'+encodeURIComponent(run)+'/input', {method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({key:liveKeys.get(signature),...payload})});
+  if(!response.ok) throw Error('input');
+  liveKeys.delete(signature);
+}
+form.addEventListener('submit', async event=>{
+  const run=liveRun();
+  const route=window.tpCommandRoute?.(message.value);
+  if(!run || event.submitter?.hasAttribute('formaction') || route==='local' || route==='extension') return;
+  if(/^\/[a-z0-9_.:-]*(?:\s|$)/i.test(message.value.trim()) && !route && !/^\/skill(?::[a-z0-9-]+|-creator)(?:\s|$)/i.test(message.value.trim())) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  if(sendingLive || !message.value.trim()) return;
+  const text=message.value;
+  let payloadText=text;
+  const creator=/^\/skill-creator(?=\s|$)/i;
+  if (creator.test(text) && document.querySelector('#skills-settings [name=skills][value=skill-creator]:checked')) payloadText=text.replace(creator,'/skill:skill-creator');
+  const kind=document.querySelector('#live-mode').value;
+  sendingLive=true; liveSendStatus.textContent=window.tpText('Sending…');
+  try{
+    await postLive(run.id.slice(4),{kind,text:payloadText});
+    if(message.value===text){message.value='';message.dispatchEvent(new Event('input',{bubbles:true}));}
+    liveSendStatus.textContent=window.tpText('Pending');
+  }catch{liveSendStatus.textContent=window.tpText('Could not send. Try again.');}
+  finally{sendingLive=false;}
+},true);
+async function answerLive(question,canceled=false){
+  const status=question.querySelector('[role=status]');
+  const buttons=question.querySelectorAll('button');
+  buttons.forEach(button=>button.disabled=true);
+  let value=canceled?null:new FormData(question).get('value');
+  if(question.dataset.method==='confirm' && value!==null) value=value==='true';
+  try{await postLive(question.dataset.run,{kind:'ui',ui_id:question.dataset.uiId,value});question.remove();}
+  catch{status.textContent=window.tpText('Could not send. Try again.');buttons.forEach(button=>button.disabled=false);}
+}
+turns.addEventListener('click',event=>{
+  const button=event.target.closest('.cancel-live-ui');
+  if(button) answerLive(button.closest('.live-ui'),true);
+});
 const stoppingRuns=new Set();
 const stopVersions=new Map(), stopErrors=new Set();
 turns.addEventListener('submit', async event => {
   const question = event.target;
+  if (question.matches('.live-ui')) { event.preventDefault(); answerLive(question); return; }
   if (question.matches('.stop-run')) {
     event.preventDefault();
     const turn=question.closest('.turn');
@@ -175,7 +222,24 @@ async function poll(){
         const match=latest.querySelector('[data-seq="'+detail.dataset.seq+'"]');
         if(match) match.open=true;
       }
+      // Keep unfinished dialog entries and focus while refreshing status and Stop.
+      const focused=document.activeElement;
+      for(const oldForm of turn.querySelectorAll('.live-ui')){
+        const newForm=[...latest.querySelectorAll('.live-ui')].find(node=>node.dataset.uiId===oldForm.dataset.uiId);
+        if(!newForm) continue;
+        const oldValues=[...oldForm.querySelectorAll('[name=value]')];
+        const newValues=[...newForm.querySelectorAll('[name=value]')];
+        oldValues.forEach((element,index)=>{if(newValues[index]){newValues[index].value=element.value;newValues[index].checked=element.checked;}});
+        if(oldForm.contains(focused)){
+          const index=oldValues.indexOf(focused);
+          if(index>=0 && newValues[index]) newForm._restoreFocus={element:newValues[index],start:focused.selectionStart,end:focused.selectionEnd};
+        }
+      }
       turn.replaceWith(latest);
+      for(const node of latest.querySelectorAll('.live-ui')) if(node._restoreFocus){
+        const {element,start,end}=node._restoreFocus;element.focus({preventScroll:true});
+        if(start!==null && typeof element.setSelectionRange==='function') element.setSelectionRange(start,end);
+      }
       if(anchor?.node===turn) anchor.node=latest;
       prepareReports(latest);
     }
@@ -186,7 +250,13 @@ async function poll(){
 }
 if(workbench.classList.contains('session-chat')) setTimeout(poll,500);
 
+let previousRuntime;
 function updateWorkStatus() {
+  syncLiveMode();
+  const runtime = [...turns.querySelectorAll('.turn[data-state="queued"], .turn[data-state="running"]')]
+    .map(turn => [turn.id, turn.dataset.liveReady].join('/')).join(',');
+  if (previousRuntime !== undefined && runtime !== previousRuntime) window.tpRefreshCommands?.();
+  previousRuntime = runtime;
   const active=turns.querySelector('.turn[data-state=running], .turn[data-state=queued]');
   const status=document.querySelector('#work-status');
   status.hidden=!active;
@@ -229,6 +299,7 @@ document.querySelector('#open-tools').onclick=()=>{
 };
 function cancelTools(){
   toggles.forEach((input,index)=>{input.checked=previousSelection[index];});
+  window.tpRefreshCommands?.();
 }
 toolDialog.addEventListener('cancel',cancelTools);
 document.querySelector('#cancel-tools').onclick=()=>{cancelTools();toolDialog.close();};

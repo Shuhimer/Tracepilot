@@ -41,6 +41,16 @@ To stop one request, select **Stop** on its chat turn. Queued requests are cance
 
 For a filename with spaces, select it from the `@` suggestions or use straight double quotes around the entire path, for example `@"Monthly sales/April totals.csv"`. Add your instructions after the closing quote.
 
+## While an analysis is running
+
+When **Send as** appears in the composer, choose **Steering** to change direction at the next opportunity, or **Follow-up** to queue work for the agent after its current work. For example, steer a sales analysis with “exclude refunded orders,” then send “create a monthly chart” as a follow-up. The chat shows whether the worker accepted each message. An accepted message can still be interrupted if the run is stopped.
+
+When an extension asks a question, select an option, confirm, or enter your response in the chat. Respond while the analysis is active. A temporary model error may show a retry status. When a conversation approaches the model’s context limit, the agent can summarize older context and continue. You can still read the earlier turns in your chat history.
+
+A saved conversation checkpoint has a 5 MB limit, including embedded image data. If you reach it, start a new chat in the same workspace to continue using its files.
+
+Type `/` to see additional commands discovered from the selected packages. The list becomes available after a worker loads those packages in the conversation. To try another approach from a completed turn, choose **Branch from here**. The new chat starts with the conversation through that turn and uses the current files in the same workspace. Changes to those files are visible to both conversations.
+
 ## Personal skills
 
 A skill is a reusable set of Markdown instructions. For example, you can save a procedure that checks the input columns, calculates monthly sales totals and produces a chart. It belongs to your account and can be used across workspaces.
