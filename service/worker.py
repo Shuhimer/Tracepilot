@@ -6,7 +6,7 @@ from .file_limits import FILE_LIMIT, IO_CHUNK
 from .i18n import tr, set_language, get_language
 import logging
 from .pi_rpc import PiRun, RunFailure
-from .report_schema import valid_report
+from .report_schema import parse_report_json, valid_report
 from .user_skills import valid_name, validated_skill
 import re
 import urllib.parse
@@ -343,8 +343,8 @@ def main():
         if any(f["path"]=="report.json" and f["action"]!="삭제" for f in changed_files):
             # A workspace may already use this name for ordinary data.
             if report_path.stat().st_size <= 500_000:
-                try: candidate=json.loads(report_path.read_bytes())
-                except (UnicodeError,ValueError): candidate=None
+                try: candidate=parse_report_json(report_path.read_bytes())
+                except (UnicodeError, ValueError, RecursionError): candidate=None
                 if valid_report(candidate): report=candidate
         if isinstance(report,dict):
             names=report.pop("sources",[])

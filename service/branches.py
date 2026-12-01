@@ -14,11 +14,15 @@ def checkpoint_id(transcript):
     header, _, body = transcript.rstrip("\n").partition("\n")
     try:
         header = json.loads(header)
+        if not isinstance(header, dict) or header.get("type") != "session" or not isinstance(header.get("id"), str):
+            return None
+        # A handled extension command can complete before pi writes its first entry.
+        if not body:
+            return ""
         leaf = json.loads(body.rsplit("\n", 1)[-1])
     except ValueError:
         return None
-    if (isinstance(header, dict) and header.get("type") == "session"
-            and isinstance(leaf, dict) and isinstance(leaf.get("id"), str)):
+    if isinstance(leaf, dict) and isinstance(leaf.get("id"), str) and leaf["id"]:
         return leaf["id"]
     return None
 
@@ -68,12 +72,17 @@ def branch_transcript(transcript, runs, target, branch_id):
             return None
         run = next(run for run in runs if run["id"] == target)
         checkpoint = run["transcript_checkpoint"]
-        if checkpoint is not None:
+        if checkpoint == "":
+            end = 0
+        elif checkpoint is not None:
             end = next((i for i, line in enumerate(lines[1:], 1) if json.loads(line).get("id") == checkpoint), None)
         else:
             entries = [json.loads(line) for line in lines[1:]]
             # Before per-turn markers, the newest success still owns the stored transcript.
-            end = len(entries) if run == runs[-1] else legacy_boundary(entries, runs, target)
+            if run == runs[-1] and (entries or run["prompt"].startswith("/") and run.get("rpc_run")):
+                end = len(entries)
+            else:
+                end = legacy_boundary(entries, runs, target)
     except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return None
     if end is None:
@@ -129,7 +138,8 @@ def init_app(app, db):
                 FOR SHARE OF a""", (rid, g.owner)).fetchone()
             if not source:
                 abort(404)
-            runs = c.execute("""SELECT id,prompt,transcript_checkpoint FROM analysis_run
+            runs = c.execute("""SELECT id,prompt,transcript_checkpoint,
+                EXISTS (SELECT 1 FROM run_rpc WHERE run_id=analysis_run.id) AS rpc_run FROM analysis_run
                 WHERE session_id=%s AND status='succeeded' ORDER BY created_at,id""", (source["id"],)).fetchall()
             branch_id = uuid4()
             transcript = branch_transcript(source["transcript"], runs, rid, branch_id)

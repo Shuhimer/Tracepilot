@@ -81,8 +81,44 @@ def main():
             page.locator("#discuss-file").click()
         assert prompt.input_value() == reference + " 파일을 분석해 줘."
         path = client.post("/sessions",headers=headers,data={"storage":store}).location
-        page.route("**/commands?**", lambda route: route.fulfill(json={"commands":[{"name":"example.chart_v2", "description":"Example", "source":"prompt"}]}))
+        command_queries=[]
+        def command_discovery(route):
+            from urllib.parse import parse_qs, urlsplit
+            packages = parse_qs(urlsplit(route.request.url).query).get("packages", [])
+            command_queries.append(packages)
+            if not packages and ["외부"] in command_queries:
+                route.fulfill(status=503, json={"message": "temporarily offline"})
+                return
+            commands = [{"name":"example.chart_v2", "description":"Example", "source":"prompt"}]
+            if "외부" in packages:
+                commands.append({"name":"external.report", "description":"외부 보고서", "source":"prompt"})
+            route.fulfill(json={"commands":commands})
+        page.route("**/commands?**", command_discovery)
         page.goto(host+path)
+        page.evaluate("""() => {
+            const box = document.createElement('input');
+            box.type = 'checkbox'; box.name = 'packages'; box.value = '외부';
+            box.setAttribute('form', 'compose'); box.id = 'external-package';
+            document.body.append(box);
+            const unrelated = box.cloneNode(); unrelated.removeAttribute('form');
+            unrelated.id = 'unrelated-package'; unrelated.value = 'unrelated'; unrelated.checked = true;
+            document.body.append(unrelated);
+        }""")
+        prompt.fill('/external')
+        page.locator('#external-package').check()
+        page.wait_for_function("() => window.tpRuntimeCommand('/external.report')")
+        prompt.fill('/external')
+        page.get_by_role('option', name='/external.report　외부 보고서').wait_for()
+        assert command_queries[-1] == ['외부']
+        prompt.fill('/external.report @매출')
+        page.get_by_role('option', name='파일 · ' + filename).wait_for()
+        with page.expect_response(lambda response: "/commands?" in response.url and response.status == 503):
+            page.locator('#external-package').uncheck()
+        page.wait_for_function("() => !window.tpRuntimeCommand('/external.report')")
+        assert command_queries[-1] == []
+        prompt.fill('/external')
+        assert page.get_by_role('option', name='/external.report　외부 보고서').count() == 0
+        command_queries.clear()
         prompt.fill("/reasoning high")
         with page.expect_navigation():
             page.get_by_role("button",name="전송 ↑").click()

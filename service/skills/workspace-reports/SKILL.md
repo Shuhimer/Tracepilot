@@ -11,6 +11,6 @@ For standalone HTML, a static template is available at `../../html_report.py` re
 
 Use as many sections as needed. Summary, sources, section text and tables are optional. The template embeds its stylesheet for offline use. Custom HTML is also supported. The web preview renders static document text and tables and offers the original file for download.
 
-For Markdown, save a .md file. For the interactive table or chart preview, save report.json in the workspace root with title, columns, rows, sources (input paths), and method. Use up to 50 columns and 5000 rows. An optional chart refers to existing columns, e.g. {"type":"bar","x":"Region","y":"Sales"}. Supported types are bar, line, scatter, pie, donut, histogram and box. Use JSON numbers for measured values.
+For Markdown, save a .md file. For the interactive table or chart preview, save report.json in the workspace root with title, columns, rows, sources (input paths), and method. Use up to 50 columns and 5000 rows. An optional chart refers to existing columns, e.g. {"type":"bar","x":"Region","y":"Sales"}. Supported types are bar, line, scatter, pie, donut, histogram and box. Use finite JSON numbers for measured values and null for missing observations.
 
 Write report content in the user's language unless they request another language.

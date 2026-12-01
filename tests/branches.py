@@ -108,6 +108,31 @@ def main():
     finish(client, continuation["id"], "continued", state["transcript"] + history(
         message("u3", "c1", "user", continuation["prompt"]), message("a3", "u3", "assistant", "continued")))
 
+    # Extension-only commands can succeed without model history. Branching here
+    # after a later model turn must still use the empty checkpoint.
+    command_chat = session(storage)
+    cmd = run(storage, command_chat, "/fixture")
+    empty = history(dict(header, id=str(command_chat)))
+    finish(client, cmd, "Command completed", empty)
+    with db() as c:
+        assert c.execute("SELECT transcript_checkpoint FROM analysis_run WHERE id=%s", (cmd,)).fetchone()["transcript_checkpoint"] == ""
+        c.execute("UPDATE analysis_run SET transcript_checkpoint=NULL WHERE id=%s", (cmd,))
+        c.execute("INSERT INTO run_rpc(run_id, package_key, commands) VALUES (%s, 'fixture', '[]')", (cmd,))
+    legacy_command = client.post(f"/runs/{cmd}/branch", headers=alice)
+    assert legacy_command.status_code == 303
+    # A current-format marker identifies this boundary even after another worker appends entries.
+    with db() as c:
+        c.execute("UPDATE analysis_run SET transcript_checkpoint='' WHERE id=%s", (cmd,))
+    later = run(storage, command_chat, "Later prompt")
+    finish(client, later, "Later answer", empty + history(
+        message("user", None, "user", "Later prompt"), message("answer", "user", "assistant", "Later answer")))
+    cmd_branch = client.post(f"/runs/{cmd}/branch", headers=alice)
+    assert cmd_branch.status_code == 303
+    with db() as c:
+        branched = c.execute("SELECT transcript FROM analysis_session WHERE id=%s",
+                             (cmd_branch.location.split("/")[-1],)).fetchone()
+        assert len(branched["transcript"].splitlines()) == 1
+
     # Existing chats without checkpoints can branch when the transcript identifies the turn.
     editor = session(storage, "bob")
     older = run(storage, editor, "Legacy", "succeeded")
@@ -133,6 +158,13 @@ def main():
         c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s", (ambiguous, editor))
     assert [json.loads(line) for line in snapshot.splitlines()[1:]] == legacy_entries[:2]
     assert client.post(f"/runs/{older}/branch", headers=bob).status_code == 409
+    with db() as c:
+        c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s", (history(editor_header), editor))
+    assert client.post(f"/runs/{newer}/branch", headers=bob).status_code == 409
+    # A legacy turn with no checkpoint cannot branch from a header-only history either.
+    with db() as c:
+        c.execute("UPDATE analysis_run SET transcript_checkpoint=NULL WHERE id=%s", (newer,))
+    assert client.post(f"/runs/{newer}/branch", headers=bob).status_code == 409
     with db() as c:
         c.execute("UPDATE analysis_session SET transcript='broken legacy' WHERE id=%s", (editor,))
     assert client.post(f"/runs/{latest}/branch", headers=bob).status_code == 409

@@ -9,12 +9,18 @@
   const controls = {model: form.elements.model, reasoning: form.elements.reasoning_effort};
   let choices = [], index = 0, sequence = 0, runtimeCommands = [];
   const sid = /^\/sessions\/([a-f0-9-]+)/i.exec(location.pathname)?.[1];
-  let commandSequence=0;
+  let commandSequence=0, packageSelection;
   async function loadRuntimeCommands() {
     if (!sid) return;
     const ticket=++commandSequence;
     const query = new URLSearchParams({selected:'1'});
-    for (const box of form.querySelectorAll('[name=packages]:checked')) query.append('packages',box.value);
+    for (const box of form.elements) if (box.name === 'packages' && box.checked) query.append('packages',box.value);
+    const selection = query.toString();
+    if (packageSelection !== undefined && packageSelection !== selection) {
+      runtimeCommands = [];
+      hide();
+    }
+    packageSelection = selection;
     try {
       const response=await fetch('/sessions/'+encodeURIComponent(sid)+'/commands?'+query);
       if (!response.ok) return;
@@ -24,7 +30,7 @@
       if (document.activeElement === input && input.value.startsWith('/')) suggest();
     } catch { /* Existing commands remain available. */ }
   }
-  form.addEventListener('change',event=>{if(event.target.name==='packages') loadRuntimeCommands();});
+  document.addEventListener('change',event=>{if(event.target.form===form && event.target.name==='packages') loadRuntimeCommands();});
   window.tpRefreshCommands=loadRuntimeCommands;
   loadRuntimeCommands();
   window.tpCommandRoute=text=>{

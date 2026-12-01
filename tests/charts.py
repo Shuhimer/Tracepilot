@@ -1,3 +1,5 @@
+from service.answer_preview import answer_report
+from service.report_schema import valid_report
 from service.charts import chart_view
 
 
@@ -20,3 +22,9 @@ assert chart_view({"columns":[],"rows":[]}) is None
 for invalid in (chart("bar",rows=[[1,2],[1,3]]),chart("donut",rows=[[1,-2]]),
                 chart("scatter",rows=[["abc",1]]),chart("line",y="없음"),chart("box",None,rows=[])):
     assert invalid["error"]
+
+
+snippet = '{"title":"Samples","columns":["value"],"rows":[[NaN]]}'
+assert answer_report("```json\n" + snippet + "\n```", "report", valid_report)["rows"] == [[None]]
+assert not valid_report({"title":"Samples","columns":["value"],"rows":[[float("inf")]]})
+assert not valid_report({"title":"Samples","columns":["value"],"rows":[], "chart":{"limit":float("nan")}})

@@ -1,7 +1,20 @@
 """Compare published table versions without guessing ambiguous row identities."""
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import json
 from .i18n import tr
+
+
+def _numeric_delta(before, after):
+    if type(before) not in (int, float) or type(after) not in (int, float):
+        return None
+    before, after = Decimal(str(before)), Decimal(str(after))
+    if not before.is_finite() or not after.is_finite():
+        return None
+    # Align both coefficients and allow an extra digit for a carry.
+    exponent = min(before.as_tuple().exponent, after.as_tuple().exponent)
+    with localcontext() as context:
+        context.prec = max(before.adjusted(), after.adjusted()) - exponent + 2
+        return format(after - before, "+,f")
 
 
 def compare_reports(previous, current):
@@ -34,7 +47,7 @@ def compare_reports(previous, current):
     if not same_columns:
         add(tr("Columns"), " · ".join(previous["columns"]), " · ".join(current["columns"]))
     def keys(rows):
-        return [json.dumps(row[0],ensure_ascii=False) for row in rows]
+        return [(isinstance(row[0], bool), row[0]) for row in rows]
     old_keys,new_keys = keys(old_rows),keys(new_rows)
     keyed = same_columns and all(len(set(k))==len(k) for k in (old_keys,new_keys))
     old = dict(zip(old_keys,old_rows)) if keyed else dict(enumerate(old_rows))
@@ -48,7 +61,5 @@ def compare_reports(previous, current):
             continue
         for column,x,y in zip(current["columns"],a,b):
             if x==y and isinstance(x,bool)==isinstance(y,bool): continue
-            numeric=type(x) in (float,int) and type(y) in (float,int)
-            delta=format(Decimal(str(y))-Decimal(str(x)),"+,f") if numeric else None
-            add(f"{label} · {column}",x,y,delta)
+            add(f"{label} · {column}",x,y,_numeric_delta(x,y))
     return dict(total=total,changes=changes,keyed=keyed)

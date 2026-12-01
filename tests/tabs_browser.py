@@ -1,0 +1,47 @@
+"""Chromium tab docking regression against a dedicated migrated PostgreSQL test DB."""
+import os
+from uuid import uuid4
+
+from playwright.sync_api import expect, sync_playwright
+from smoke import app, db, serve
+
+def main():
+    host = serve(app)
+    os.environ['PUBLIC_ORIGIN'] = host
+    with db() as connection:
+        storage = connection.execute("INSERT INTO personal_storage(owner_id,name) VALUES ('alice','Tabs test') RETURNING id").fetchone()['id']
+        urls = []
+        for title in ('First chat', 'Second chat'):
+            sid = connection.execute('INSERT INTO analysis_session(owner_id,storage_id,title) VALUES (%s,%s,%s) RETURNING id', ('alice', storage, title)).fetchone()['id']
+            run = connection.execute("INSERT INTO analysis_run(session_id,storage_id,request_key,prompt,status,answer) VALUES (%s,%s,%s,%s,'succeeded',%s) RETURNING id", (sid, storage, uuid4(), 'Question', 'Answer')).fetchone()['id']
+            connection.execute("INSERT INTO run_preview(run_id,path,kind,body) VALUES (%s,'result.md','markdown',%s)", (run, b'# Result'))
+            urls.append('/sessions/' + str(sid))
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None, args=['--no-sandbox'])
+        page = browser.new_page(http_credentials={'username': 'alice', 'password': 'pw'}, viewport={'width': 1560, 'height': 900})
+        for url in reversed(urls):
+            page.goto(host + url)
+        target = page.locator('#chat-workbench')
+        box = target.bounding_box()
+        page.locator('.conversation-tabs .tab-strip [data-url="' + urls[1] + '"]').drag_to(target, target_position={'x': int(box['width'] - 15), 'y': int(box['height'] / 2)})
+        expect(page.locator('.session-pane')).to_have_count(2)
+        expect(page.locator('#artifact-panel')).to_be_visible()
+        target = page.locator('.session-pane[data-url="' + urls[0] + '"]')
+        box = target.bounding_box()
+        page.locator('#artifact-panel h2').drag_to(target, target_position={'x': int(box['width'] * .35), 'y': int(box['height'] * .5)})
+        tree = page.evaluate("JSON.parse(sessionStorage.getItem('workspace.tabs.alice')).tree")
+        def preview_branch(node):
+            if isinstance(node, str):
+                return None
+            if '@preview' in (node['a'], node['b']):
+                return node
+            return preview_branch(node['a']) or preview_branch(node['b'])
+        branch = preview_branch(tree)
+        assert branch and branch['axis'] == 'x' and branch['a'] == '@preview', branch
+        browser.close()
+    print('PASS preview center-left docking')
+
+
+if __name__ == '__main__':
+    main()

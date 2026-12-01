@@ -2,7 +2,7 @@
 import os
 
 from smoke import app, serve
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 def main():
@@ -22,7 +22,7 @@ def main():
         page.locator('[name=analysis_timeout_seconds]').fill('120')
         page.locator('[name=probe_timeout_seconds]').fill('30')
         page.get_by_role('button', name='Save settings').click()
-        assert page.get_by_role('status').is_visible()
+        expect(page.get_by_role('status')).to_have_text('System settings saved.')
         page.reload()
         assert page.locator('[name=max_runtimes]').input_value() == '3'
         assert page.locator('[name=analysis_timeout_seconds]').input_value() == '120'
@@ -34,7 +34,7 @@ def main():
         page.get_by_role('button', name='Save settings').click()
         stale.locator('[name=max_runtimes]').fill('5')
         stale.get_by_role('button', name='Save settings').click()
-        assert stale.get_by_role('alert').is_visible()
+        expect(stale.get_by_role('alert')).to_be_visible()
         stale.reload()
         assert stale.locator('[name=max_runtimes]').input_value() == '4'
         page.set_viewport_size({'width': 375, 'height': 700})

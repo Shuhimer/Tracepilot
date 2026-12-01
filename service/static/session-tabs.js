@@ -316,7 +316,7 @@
     element.addEventListener('drop', event => {
       if (!dragging) return;
       event.preventDefault();
-      const url = dragging;endDrag();move(url, getTarget(), side(event));
+      const url = dragging, destination = side(event);endDrag();move(url, getTarget(), destination);
     });
   }
   dropZone(document.querySelector('#chat-workbench'), () => active);

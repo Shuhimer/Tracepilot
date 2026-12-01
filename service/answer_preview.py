@@ -1,6 +1,6 @@
 """Recover reviewable output when a report request produced Markdown only."""
 from .i18n import tr
-import json
+from .report_schema import parse_report_json
 import math
 import re
 
@@ -22,8 +22,8 @@ def answer_report(answer, prompt, validate):
             title = cell_text(token)
         if kind == "block_code" and token.get("attrs", {}).get("info", "").strip() == "json":
             try:
-                doc = json.loads(token["raw"])
-            except ValueError:
+                doc = parse_report_json(token["raw"])
+            except (ValueError, RecursionError):
                 continue
             if validate(doc):
                 return {key:doc[key] for key in ("title","columns","rows","chart") if key in doc and (key!="chart" or isinstance(doc[key],dict))}

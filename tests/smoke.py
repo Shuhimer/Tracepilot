@@ -145,6 +145,7 @@ from pathlib import Path
 sources = ["월별 자료/매출 집계."+ext for ext in ("csv","xls","xlsx")]
 with open(sources[0]) as source:
     columns, *rows = csv.reader(source)
+rows.append(["Missing sample", float("nan")])
 for ext, source in zip(["XLS","XLSX"], sources[1:]):
     layout = json.loads(subprocess.check_output([sys.executable, {str(layout_script)!r}, source]))
     sheet = next(sheet for sheet in layout["sheets"] if sheet["sheet"] == "매출")
@@ -387,6 +388,8 @@ def main():
         assert first["tools"] == followup["tools"]
         assert followup["messages"][:len(first["messages"])] == first["messages"]
         with db() as c:
+            saved = c.execute("SELECT report FROM analysis_run WHERE id=%s", (report_id,)).fetchone()["report"]
+            assert ["Missing sample", None] in saved["rows"]
             for run_id, expected in [(report_id, 0), (rid, 4096)]:
                 calls = c.execute("""SELECT * FROM model_call_usage WHERE run_id=%s
                                      ORDER BY call_number""",(run_id,)).fetchall()
