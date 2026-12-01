@@ -37,6 +37,10 @@ Use `@` to find files or available agents. You can also select the model and rea
 
 Use `+` at the top to add a conversation tab. Drag tabs between groups or to an edge to split the screen; drag to a group's center to merge. Closing a tab does not delete the conversation: reopen an unexpired conversation from **Chats**. On narrow screens, switch between **Chats** and **Preview**. Change the title using **Edit title** in the conversation.
 
+To stop one request, select **Stop** on its chat turn. Queued requests are canceled immediately. A running request shows **Stopping…** while its worker shuts down. Later requests in the same workspace can proceed after shutdown. The next turn uses the last completed checkpoint. A stop discards the unfinished run’s workspace changes. Calls already sent to an external tool may have taken effect.
+
+For a filename with spaces, select it from the `@` suggestions or use straight double quotes around the entire path, for example `@"Monthly sales/April totals.csv"`. Add your instructions after the closing quote.
+
 ## Personal skills
 
 A skill is a reusable set of Markdown instructions. For example, you can save a procedure that checks the input columns, calculates monthly sales totals and produces a chart. It belongs to your account and can be used across workspaces.

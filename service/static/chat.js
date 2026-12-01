@@ -27,8 +27,38 @@ message.addEventListener('keydown', event => {
     form.requestSubmit();
   }
 });
-turns.addEventListener('submit', event => {
+const stoppingRuns=new Set();
+const stopVersions=new Map(), stopErrors=new Set();
+turns.addEventListener('submit', async event => {
   const question = event.target;
+  if (question.matches('.stop-run')) {
+    event.preventDefault();
+    const turn=question.closest('.turn');
+    const button=question.querySelector('button');
+    if (stoppingRuns.has(turn.id)) return;
+    stopVersions.set(turn.id,(stopVersions.get(turn.id)||0)+1);
+    stopErrors.delete(turn.id);
+    stoppingRuns.add(turn.id);
+    button.disabled=true;
+    try {
+      const response=await fetch(question.action,{method:'POST',headers:{'Accept':'application/json'}});
+      if (!response.ok) throw Error('stop');
+      const result=await response.json();
+      turn.dataset.stopping=result.status==='stopping'?'1':'0';
+      const status=question.parentElement.querySelector('small');
+      if(result.status==='stopping') status.textContent=window.tpText('Stopping…');
+      else if(result.status==='canceled') status.textContent=window.tpText('Canceled');
+      else if(result.status==='failed') status.textContent=window.tpText('Run failed');
+      else status.textContent='';
+      question.remove();
+      updateWorkStatus();
+    } catch {
+      button.disabled=false;
+      stopErrors.add(turn.id);
+      question.parentElement.querySelector('small').textContent=window.tpText('Could not stop. Try again.');
+    } finally { stoppingRuns.delete(turn.id); }
+    return;
+  }
   if (question.matches('.question') && !question.choice.value && !question.note.value.trim()) {
     event.preventDefault();
     question.note.setCustomValidity(window.tpText("Choose an option or enter an answer."));
@@ -132,12 +162,15 @@ async function poll(){
   try {
     if(!active.length || loading || newer || document.hidden || document.body.classList.contains('split-host')) return;
     const ticket=navigation;
+    const versions=new Map([...active].map(turn=>[turn.id,stoppingRuns.has(turn.id)?null:(stopVersions.get(turn.id)||0)]));
     const page=await fetchTurns(null,null,active);
     if(ticket!==navigation || loading || newer) return;
     const anchor=anchorTurn();
     for(const turn of active){
       const latest=page.nodes.find(node=>node.id===turn.id);
-      if(!latest || !turn.isConnected) continue;
+      if(!latest || !turn.isConnected || stoppingRuns.has(turn.id) || versions.get(turn.id)!==(stopVersions.get(turn.id)||0)) continue;
+      if(stopErrors.has(turn.id) && latest.querySelector('.stop-run')) latest.querySelector('.run-status small').textContent=window.tpText('Could not stop. Try again.');
+      else stopErrors.delete(turn.id);
       for(const detail of turn.querySelectorAll('details[data-seq][open]')){
         const match=latest.querySelector('[data-seq="'+detail.dataset.seq+'"]');
         if(match) match.open=true;
@@ -159,7 +192,7 @@ function updateWorkStatus() {
   status.hidden=!active;
   if (!active) return;
   const tool=[...active.querySelectorAll('.command')].at(-1);
-  const label=active.dataset.state==='queued'?window.tpText("Request queued"):window.tpText("Working");
+  const label=active.dataset.stopping==='1'?window.tpText("Stopping…"):active.dataset.state==='queued'?window.tpText("Request queued"):window.tpText("Working");
   const text=label+(tool?' · '+tool.textContent.trim().split('\n')[0].slice(0,80):'')+window.tpText(" · Work continues when you navigate away.");
   if (status.textContent!==text) status.textContent=text;
 }

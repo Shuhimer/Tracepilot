@@ -112,14 +112,15 @@
       show(slashChoices(command[1].toLowerCase(), command[2]), window.tpText("Unsupported command or value. /help"));
       return;
     }
-    const match = before.match(/(?:^|\s)@("([^"\n]*)|([^@"\s]*))$/u);
+    const match = before.match(/(?:^|\s)@("((?:[^"\\\n]|\\["\\])*)|([^"\s]*))$/u);
     if (!match) { hide(); return; }
-    const query = match[2] ?? match[3];
+    const quoted = match[2] !== undefined;
+    const query = quoted ? match[2].replace(/\\(["\\])/g, '$1') : match[3];
     const start = before.length - match[1].length - 1;
     const insert = value => { replace(value + ' ', start); hide(); };
     const agents = [...document.querySelectorAll('#tool-dialog [name=agents]:checked')];
     const agentQuery = query.replace(/^agent:/, '').toLowerCase();
-    const items = match[2] !== undefined ? [] : agents.filter(box =>
+    const items = quoted ? [] : agents.filter(box =>
       [box.value, box.dataset.label].some(s => s.toLowerCase().includes(agentQuery))
     ).map(box => {
       const name = box.dataset.label;
@@ -129,7 +130,7 @@
         run: () => insert('@agent:' + JSON.stringify(ref))};
     });
     show(items, form.dataset.space ? window.tpText("Searching files…") : window.tpText("No connected files."));
-    if (!form.dataset.space || query.startsWith('agent:') && match[2] === undefined) return;
+    if (!form.dataset.space || !quoted && query.startsWith('agent:')) return;
     try {
       await new Promise(resolve => setTimeout(resolve, 140));
       if (ticket !== sequence) return;
@@ -139,7 +140,7 @@
       const paths = await response.json();
       if (ticket !== sequence) return;
       for (const path of paths) {
-        const quote = match[2] !== undefined || /[\s"\\]/.test(path) || path.startsWith('agent:');
+        const quote = quoted || /[\s"\\]/.test(path) || path.startsWith('agent:');
         items.push({label: (path.endsWith('/') ? window.tpText("Folder · ") : window.tpText("File · ")) + path,
           run: () => insert('@' + (quote ? JSON.stringify(path) : path))});
       }

@@ -726,7 +726,7 @@ def preview_items(run,rows):
             items.append(dict(label=run["report"]["title"],kind="report",path="report.json",url=url_for("preview_content",rid=rid,path="report.json")))
         for index,image in enumerate((run["interaction"] or {}).get("images",[])):
             items.append(dict(label=image["path"],kind="image",path=image["path"],url=url_for("chat_image",rid=rid,index=index)))
-    if run["status"] in ("running","succeeded"):
+    if run["status"] in ("running","succeeded") and not run["cancel_requested"]:
         for row in rows:
             if items and any(item["path"]==row["path"] for item in items): continue
             items.append(dict(label=row["path"],kind=row["kind"],path=row["path"],url=url_for("preview_content",rid=rid,path=row["path"],v=row["revision"])))
@@ -740,7 +740,7 @@ def preview_content(rid):
     path=valid_path(request.args["path"])
     with db() as c:
         run=c.execute("""SELECT r.session_id,r.status,r.report,EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AS can_publish FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status IN ('running','succeeded')""",(rid,g.owner)).fetchone()
+            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND NOT r.cancel_requested AND r.status IN ('running','succeeded')""",(rid,g.owner)).fetchone()
         if not run: abort(404)
         if path=="report.json" and run["status"]=="succeeded" and run["report"]:
             pub=c.execute("SELECT report,readers FROM publication WHERE source_session=%s AND owner_id=%s",(run["session_id"],g.owner)).fetchone()
@@ -794,7 +794,7 @@ def chat_markdown(value,sid):
 def stage_preview(rid):
     path=valid_path(request.args["path"])
     with db() as c:
-        active_run(c,rid)
+        active_run(c,rid,lock=True)
         data=request.get_data()
         kind=None
         if request.method=="PUT":
@@ -841,7 +841,7 @@ def conversation(sid):
             boundary=f" AND (created_at,id) {order} (SELECT created_at,id FROM analysis_run WHERE session_id=%s AND id=%s)"
             params.extend((sid,cursor))
         ordering="ASC" if direction=="after" else "DESC"
-        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,failure_reason,report,interaction,
+        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,
             EXISTS(SELECT FROM analysis_run reply WHERE reply.session_id=r.session_id AND reply.request_key=r.id) AS answered
             FROM analysis_run r WHERE session_id=%s {boundary}
             ORDER BY created_at {ordering},id {ordering} LIMIT %s""",[*params,60 if "active" in request.args else 21]).fetchall()
@@ -870,6 +870,27 @@ def conversation(sid):
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session),200,{"X-More-Turns":str(int(more))}
     return render_template("session.html", session=session, more=more, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
+
+
+@app.post("/runs/<uuid:rid>/cancel")
+def cancel_run(rid):
+    with db() as c:
+        run = c.execute("""SELECT r.status,r.session_id FROM analysis_run r
+            JOIN authorized_session a ON a.id=r.session_id
+            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now()
+            FOR UPDATE OF r""", (rid,g.owner)).fetchone()
+        if not run:
+            abort(404)
+        status = run["status"]
+        if status == "queued":
+            c.execute("UPDATE analysis_run SET status='canceled',cancel_requested=true WHERE id=%s", (rid,))
+            status = "canceled"
+        elif status == "running":
+            c.execute("UPDATE analysis_run SET cancel_requested=true WHERE id=%s", (rid,))
+            status = "stopping"
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify(status=status)
+    return redirect(url_for("conversation",sid=run["session_id"]))
 
 
 @app.post("/sessions/<uuid:sid>/title")
@@ -983,12 +1004,14 @@ def unpublish(pid):
     return redirect("/")
 
 
-def active_run(c, rid):
+def active_run(c, rid, *, lock=False):
     if not hmac.compare_digest(request.headers.get("Authorization",""), "Bearer " + token(rid)):
         abort(403)
+    row_lock = " FOR NO KEY UPDATE OF r" if lock else ""
     row = c.execute("""SELECT r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid
         FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-        WHERE r.id=%s AND status='running' AND NOT r.access_revoked AND a.expires_at>now()""", (rid,)).fetchone()
+        WHERE r.id=%s AND status='running' AND NOT r.access_revoked AND NOT r.cancel_requested
+          AND a.expires_at>now()""" + row_lock, (rid,)).fetchone()
     if not row:
         abort(404)
     set_language(row["tool_settings"].get("language", "en"))
@@ -1027,6 +1050,8 @@ def worker_file(rid):
             if size>FILE_LIMIT: abort(413)
             from werkzeug.wsgi import LimitedStream
             blobs.put(storage,blob,LimitedStream(request.stream,size))
+        active_run(c,rid,lock=True)
+        if blob is not None:
             c.execute("INSERT INTO workspace_blob_name VALUES (%s,%s,%s)",(storage,blob,path))
         c.execute("""INSERT INTO workspace_change VALUES (%s,%s,%s,%s)
             ON CONFLICT(run_id,path) DO UPDATE SET blob=excluded.blob,size_bytes=excluded.size_bytes""",(rid,path,blob,size))
@@ -1036,7 +1061,7 @@ def worker_file(rid):
 @app.post("/internal/<uuid:rid>/event")
 def worker_event(rid):
     with db() as c:
-        active_run(c,rid)
+        active_run(c,rid,lock=True)
         event=request.get_json()
         if event.get("kind") not in ("text","tool","output","tool_error","failure") or not isinstance(event.get("body"),str): abort(400)
         if event["kind"]=="failure":
@@ -1074,7 +1099,7 @@ def interaction_metadata(c,rid,sid,value):
 @app.post("/internal/<uuid:rid>/result")
 def result(rid):
     with db() as c:
-        row = active_run(c,rid)
+        row = active_run(c,rid,lock=True)
         body = request.get_json()
         report = body.get("report")
         if report is not None and not valid_report(report):
@@ -1121,7 +1146,7 @@ def ask_agent(rid):
     target=body.get("agent")
     message=body.get("message")
     with db() as c:
-        settings=active_run(c,rid)["tool_settings"]
+        settings=active_run(c,rid,lock=True)["tool_settings"]
         if not isinstance(target,str) or target not in settings.get("agents",[]) : abort(403)
         if not isinstance(message,str) or not 0<len(message.strip())<=16000: abort(400)
         if not c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id",(rid,)).fetchone(): abort(429)
@@ -1135,7 +1160,7 @@ def completions(rid):
     import requests
     from flask import Response, stream_with_context
     with db() as c:
-        settings=active_run(c,rid)["tool_settings"]
+        settings=active_run(c,rid,lock=True)["tool_settings"]
         selected=catalog.model(settings)
         budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING model_calls", (rid,)).fetchone()
         if not budget:
@@ -1164,7 +1189,7 @@ def completions(rid):
                   400:tr('Check the model input format and context limit.')}
             reason=tr("The model server returned HTTP {code}. ").format(code=code)+hint.get(code,tr('Check the model connection.'))
     if reason:
-        with db() as c: c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",(reason,rid))
+        with db() as c: c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s AND status='running' AND NOT cancel_requested",(reason,rid))
         abort(502)
     def chunks():
         try:

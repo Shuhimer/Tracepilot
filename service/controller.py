@@ -54,10 +54,31 @@ def schedule(core,batch,run,probe=False):
         "template":{"metadata":{"labels":{"app":"analysis-run"}},"spec":pod}}})
 
 
+def reconcile_cancellation(c, batch, rid, name, job):
+    if job is not None:
+        if not getattr(job.metadata, "deletion_timestamp", None):
+            try:
+                batch.delete_namespaced_job(name, ns, body=client.V1DeleteOptions(
+                    propagation_policy="Foreground",
+                    preconditions=client.V1Preconditions(uid=str(job.metadata.uid)),
+                ), _request_timeout=10)
+            except ApiException as exc:
+                if exc.status not in (404, 409):
+                    raise
+        # Keep the workspace reserved until a subsequent read sees the Job gone.
+        return
+
+    c.execute("DELETE FROM workspace_change WHERE run_id=%s", (rid,))
+    c.execute("DELETE FROM run_preview WHERE run_id=%s", (rid,))
+    c.execute("""UPDATE analysis_run SET status='canceled',answer=NULL,report=NULL,interaction=NULL,
+        pending_transcript=NULL,pending_folders=NULL,failure_reason=NULL WHERE id=%s""", (rid,))
+
+
 def reconcile(core, batch, rid):
     name = "run-" + str(rid)
     with db() as c:
-        run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, pending_transcript, pending_folders, tool_settings
+        run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, cancel_requested,
+            pending_transcript, pending_folders, tool_settings
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
@@ -69,7 +90,7 @@ def reconcile(core, batch, rid):
         except ApiException as exc:
             if exc.status != 404:
                 raise
-            if not run["job_uid"] and not run["access_revoked"]:
+            if not run["cancel_requested"] and not run["job_uid"] and not run["access_revoked"]:
                 try:
                     job = schedule(core, batch, run)
                 except ApiException as create_error:
@@ -83,6 +104,13 @@ def reconcile(core, batch, rid):
                         return
 
         uid = str(job.metadata.uid) if job else None
+        if run["cancel_requested"]:
+            if job and run["job_uid"] not in (None, uid):
+                # The original Job is gone. Its replacement is a different object.
+                job = None
+            reconcile_cancellation(c, batch, rid, name, job)
+            return
+
         if job and run["job_uid"] in (None, uid):
             terminal = {x.type for x in (job.status.conditions if job.status else []) or [] if x.status == "True"}
             if not terminal.intersection({"Complete", "Failed"}):

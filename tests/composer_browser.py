@@ -20,7 +20,12 @@ def main():
         os.environ["BLOB_ROOT"] = blobs
         store = client.post("/storage",headers=headers,data={"name":"테스트"}).location.split("/")[-1]
         filename = "東京 자료/매출 集計.csv"
+        quoted_filename = '東京 자료/참고  "확인" & 메모.txt'
         assert client.post(f"/storage/{store}/files",headers=headers,data={"file":(BytesIO(b"x"),filename)}).status_code==302
+        assert client.post(f"/storage/{store}/files",headers=headers,data={"file":(BytesIO(b"x"),"東京 자료/notes.txt")}).status_code==302
+        folder, _, name = quoted_filename.rpartition("/")
+        assert client.post(f"/storage/{store}/manage",headers=headers,
+            data={"action":"rename","folder":folder,"source":"notes.txt","name":name}).status_code==302
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"),args=["--no-sandbox"])
         page = browser.new_page(http_credentials={"username":"alice","password":"pw"}, locale="ko")
         page.goto(host+"/?space="+store)
@@ -63,9 +68,18 @@ def main():
         page.get_by_role("option", name="파일 · " + filename).wait_for()
         prompt.press("Enter")
         assert prompt.input_value() == '/skill:workspace-reports @"' + filename + '" '
+        reference = '@' + json.dumps(quoted_filename, ensure_ascii=False)
+        prompt.fill('@"참고  \\"확인')
+        page.get_by_role("option", name="파일 · " + quoted_filename).click()
+        assert prompt.input_value() == reference + " "
         prompt.fill("@검토")
         page.get_by_role("option",name="에이전트 · 검토 담당").click()
         assert prompt.input_value()=='@agent:"검토 담당" '
+        page.goto(host+f"/storage/{store}?folder=東京%20자료")
+        page.get_by_role("link", name="📄 " + quoted_filename.split("/")[-1]).click()
+        with page.expect_navigation():
+            page.locator("#discuss-file").click()
+        assert prompt.input_value() == reference + " 파일을 분석해 줘."
         path = client.post("/sessions",headers=headers,data={"storage":store}).location
         page.goto(host+path)
         prompt.fill("/reasoning high")

@@ -20,6 +20,9 @@ from service import controller
 provider = Flask("fixture")
 observed = []
 turn_requests = []
+REFERENCED_FILE = '월별 자료/참고  "확인".txt'
+FILE_SENTINEL = "reference read succeeded"
+REFERENCED_IMAGE = '월별 자료/그림\u3000보기.gif'
 
 legacy_sessions={}
 
@@ -123,11 +126,16 @@ def model():
         call={"index":0,"id":"try_json","type":"function","function":{"name":"bash","arguments":json.dumps({"command":command})}}
         return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
     if latest["role"]=="tool" and "UnicodeDecodeError" in json.dumps(latest):
-
         mention='@"월별 자료/매출 집계.csv"'
         content=next(m["content"] for m in reversed(observed[-1]) if m["role"]=="user")
         assert isinstance(content,list) and any(part.get("type")=="image_url" and part["image_url"]["url"].startswith("data:image/") for part in content)
-        assert mention in (content if isinstance(content,str) else "".join(part.get("text","") for part in content))
+        text="".join(part.get("text","") for part in content)
+        assert mention in text
+        path, _ = json.JSONDecoder().raw_decode(text[text.index('@"월별 자료/참고')+1:])
+        assert path == REFERENCED_FILE
+        call={"index":0,"id":"read_reference","type":"function","function":{"name":"read","arguments":json.dumps({"path":path})}}
+        return Response(event({"role":"assistant","tool_calls":[call]})+event({},"tool_calls")+"data: [DONE]\n\n",mimetype="text/event-stream")
+    if latest["role"]=="tool" and FILE_SENTINEL in json.dumps(latest):
         layout_script=Path(__file__).resolve().parents[1]/"service"/"excel_layout.py"
         command=f"""python - <<'PYTHON'
 import csv, json, os, subprocess, sys
@@ -325,10 +333,17 @@ def main():
                     assert client.post(f"/storage/{store}/files",headers=alice,
                         data={"file":(data,"월별 자료/매출 집계."+ext)}).status_code==302
                 assert client.post(f"/storage/{store}/files",headers=alice,data={"file":(BytesIO(b"month,sales\nJan,10\n"),"월별 자료/매출 집계.csv")}).status_code==302
+                for name, content in [("월별 자료/notes.txt", FILE_SENTINEL.encode()), (REFERENCED_IMAGE, gif)]:
+                    assert client.post(f"/storage/{store}/files",headers=alice,data={"file":(BytesIO(content),name)}).status_code==302
+                folder, _, name = REFERENCED_FILE.rpartition("/")
+                assert manage("rename",folder=folder,source="notes.txt",name=name).status_code==302
                 files = client.get(f"/storage/{store}/search", query_string={"folders":1,"q":"매출 집계"}, headers=alice)
                 assert "월별 자료/매출 집계.xlsx" in files.get_json()
                 assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":'/reasoning high'},headers=alice).status_code==400
-                assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":'@"월별 자료/매출 집계.csv" @"월별 자료/매출 집계.xls" @"월별 자료/매출 집계.xlsx" @icon.gif 매출 합계를 계산해 줘. '+prompt},headers=alice).status_code==302
+                references = ' '.join('@'+json.dumps(name,ensure_ascii=False) for name in (
+                    REFERENCED_FILE, REFERENCED_IMAGE, *("월별 자료/매출 집계."+ext for ext in ("csv","xls","xlsx"))
+                ))
+                assert client.post(path,data={"key":str(uuid.uuid4()),"prompt":references+" 매출 합계를 계산해 줘. "+prompt},headers=alice).status_code==302
             else:
                 anchor=("question-"+str(report_id)).encode()
                 assert anchor in client.get("/",headers=alice).data

@@ -14,7 +14,7 @@ if [ -z "${S3_BUCKET:-}" ]; then
 fi
 k get networkpolicy isolate-runs -n analysis-runs -o name
 k get resourcequota analysis-capacity -n analysis-runs -o name
-for verb in get create patch; do
+for verb in get create patch delete; do
     k auth can-i "$verb" jobs.batch -n analysis-runs --as=system:serviceaccount:analysis:controller
 done
 if [ -z "${S3_BUCKET:-}" ]; then
