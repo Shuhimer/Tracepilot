@@ -1,5 +1,5 @@
 from .i18n import tr, get_language, set_language, init_app
-from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse
+from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse, user_skills
 from .model_usage import StreamUsage
 from .file_limits import FILE_LIMIT, IO_CHUNK
 from io import BytesIO
@@ -97,7 +97,7 @@ def recent_sessions(c):
 
 @app.context_processor
 def page_sidebar():
-    if request.endpoint not in {"explore","admin_storage","published","manage_connections"}: return {}
+    if request.endpoint not in {"explore","admin_storage","published","manage_connections","manage_skills"}: return {}
     with db() as c:
         return {"sidebar_spaces":visible_stores(c),
                 "sessions":recent_sessions(c)}
@@ -590,9 +590,61 @@ def manage_connections(scope):
                            values={},arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
 
 
+@app.route("/settings/skills",methods=["GET","POST"])
+def manage_skills():
+    with db() as c:
+        if request.method=="GET":
+            return render_template("skills.html",skills=user_skills.entries(c,g.owner))
+
+        action=request.form.get("action")
+        name=request.form.get("name")
+        if not user_skills.valid_name(name): abort(400)
+        builtin=c.execute("SELECT 1 FROM builtin_skill WHERE name=%s",(name,)).fetchone() is not None
+        if action=="save":
+            skill=user_skills.validated_skill(dict(request.form))
+            if skill is None:
+                abort(400,description=tr('Enter a valid skill name, description, and Markdown instructions.'))
+            if builtin:
+                abort(409,description=tr('A skill with this name already exists.'))
+            draft=request.form.get("draft")=="1"
+            if request.form.get("edit")=="1" and not draft:
+                updated=c.execute("""UPDATE personal_skill SET description=%s,body=%s WHERE owner_id=%s AND name=%s
+                    RETURNING name""",(skill["description"],skill["body"],g.owner,name)).fetchone()
+                if not updated: abort(404)
+            else:
+                created=c.execute("""INSERT INTO personal_skill(owner_id,name,description,body)
+                    VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING name""",
+                    (g.owner,name,skill["description"],skill["body"])).fetchone()
+                if not created: abort(409,description=tr('A skill with this name already exists.'))
+            if draft and request.form.get("source_session"):
+                try: sid=UUID(request.form["source_session"])
+                except ValueError: abort(400)
+                if not c.execute("""UPDATE authorized_session
+                    SET tool_settings=CASE WHEN tool_settings ? 'skills' AND NOT (tool_settings->'skills') ? %s
+                        THEN jsonb_set(tool_settings,'{skills}',(tool_settings->'skills') || jsonb_build_array(%s::text))
+                        ELSE tool_settings END
+                    WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id""",(name,name,sid,g.owner)).fetchone():
+                    abort(404)
+                return redirect(url_for("conversation",sid=sid))
+        elif action=="toggle":
+            enabled=request.form.get("enabled")=="1"
+            if builtin:
+                c.execute("""INSERT INTO builtin_skill_preference(owner_id,name,enabled) VALUES (%s,%s,%s)
+                    ON CONFLICT(owner_id,name) DO UPDATE SET enabled=excluded.enabled""",(g.owner,name,enabled))
+            elif not c.execute("""UPDATE personal_skill SET enabled=%s WHERE owner_id=%s AND name=%s
+                RETURNING name""",(enabled,g.owner,name)).fetchone(): abort(404)
+        elif action=="delete":
+            if builtin: abort(400)
+            if not c.execute("DELETE FROM personal_skill WHERE owner_id=%s AND name=%s RETURNING name",
+                             (g.owner,name)).fetchone(): abort(404)
+        else:
+            abort(400)
+    return redirect(url_for("manage_skills"))
+
+
 def selected_tools(c):
     c.execute("SELECT pg_advisory_xact_lock_shared(51983419)")
-    labels,_=catalog.available(c,g.owner)
+    labels,defaults=catalog.available(c,g.owner)
     model=request.form.get("model","")
     if model and model not in labels["models"]: abort(400)
     effort=request.form.get("reasoning_effort","")
@@ -605,6 +657,10 @@ def selected_tools(c):
         if group!="packages" and not selected and not request.form.get("tool_selection"):
             selected=set(available)
         settings[group]=sorted(selected)
+    if request.form.get("skills_selection") or request.form.getlist("skills"):
+        selected=set(request.form.getlist("skills"))
+        if any(not user_skills.valid_name(name) for name in selected): abort(400)
+        settings["skills"]=[name for name in defaults["skills"] if name in selected]
     return settings
 
 
@@ -620,9 +676,21 @@ def chat_prompt():
     prompt = request.form["prompt"].strip()
     if not 0 < len(prompt) <= 16000:
         abort(400)
+    if prompt.startswith("/skill:"):
+        match=user_skills.INVOCATION.match(prompt)
+        if not match or not user_skills.valid_name(match.group(1)):
+            abort(400,description=tr('Enter a valid skill name after /skill:.'))
+        return prompt
     if re.match(r"^/(?:[a-z-]+(?:\s|$)|$)", prompt, re.I):
         abort(400, tr('Run slash commands from the command menu in the chat input.'))
     return prompt
+
+
+def submit_analysis(c,sid,key,prompt):
+    try:
+        c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,sid,key,prompt))
+    except psycopg.errors.InvalidParameterValue:
+        abort(400,description=tr('This skill is unavailable.'))
 
 
 @app.post("/sessions")
@@ -643,7 +711,7 @@ def create_session():
             row=c.execute("SELECT id FROM analysis_session WHERE id=%s AND owner_id=%s AND storage_id=%s AND expires_at>now()",(key,g.owner,store["id"])).fetchone()
             if not row: abort(409)
             set_submission_language(c,key,key)
-            try: c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,key,key,prompt))
+            try: submit_analysis(c,key,key,prompt)
             except psycopg.errors.RaiseException: abort(409)
         else:
             row=c.execute("INSERT INTO analysis_session(owner_id,storage_id,tool_settings) VALUES (%s,%s,%s) RETURNING id",(g.owner,store["id"],Jsonb(selected_tools(c)))).fetchone()
@@ -836,7 +904,7 @@ def submit(sid):
                 if not repeated:
                     c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s",(Jsonb(settings),sid))
             set_submission_language(c,sid,key)
-            c.execute("SELECT submit_analysis(%s,%s,%s,%s)", (g.owner,sid,key,prompt))
+            submit_analysis(c,sid,key,prompt)
     except ValueError:
         abort(400)
     except psycopg.errors.RaiseException as exc:
@@ -857,7 +925,7 @@ def answer_question(sid,rid):
         prompt=row["interaction"]["question"]+"\n"+"\n".join(filter(None,(choice,note)))
         try:
             set_submission_language(c,sid,rid)
-            c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,sid,rid,prompt))
+            submit_analysis(c,sid,rid,prompt)
         except psycopg.errors.RaiseException: abort(409)
     return redirect(url_for("conversation",sid=sid))
 
@@ -1019,7 +1087,13 @@ def result(rid):
                 c.execute("""INSERT INTO run_preview(run_id,path,kind,body) VALUES (%s,%s,'markdown',%s)
                     ON CONFLICT DO NOTHING""",(rid,tr('Response report.md'),body["answer"].encode()))
         # Stage results; controller commits the checkpoint only after the Job succeeds.
-        meta=interaction_metadata(c,rid,row["storage_id"],body.get("interaction"))
+        interaction=body.get("interaction")
+        meta=interaction_metadata(c,rid,row["storage_id"],interaction)
+        if isinstance(interaction,dict) and any(
+            skill["name"]=="skill-creator" for skill in row["tool_settings"].get("skill_snapshot",[])
+        ):
+            draft=user_skills.validated_skill(interaction.get("skill_draft"))
+            if draft: meta["skill_draft"]=draft
         folders=body.get("folders")
         if folders is not None:
             if not isinstance(folders,list) or not all(isinstance(f,str) for f in folders): abort(400)

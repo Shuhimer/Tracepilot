@@ -36,6 +36,15 @@ def main():
             page.reload()
             assert page.locator("#ui-language").input_value() == preference
         prompt = page.get_by_role("textbox",name="메시지",exact=True)
+        prompt.fill("/skills")
+        page.locator("#suggestions [role=option]").filter(has_text="/skills").click()
+        assert page.locator("#tool-dialog").is_visible()
+        page.locator("#cancel-tools").click()
+        prompt.fill("/skill-creator")
+        page.locator("#suggestions [role=option]").filter(has_text="/skill-creator").wait_for()
+        prompt.fill("/skill:skill-creator")
+        page.locator("#suggestions [role=option]").filter(has_text="/skill:skill-creator").click()
+        assert prompt.input_value() == "/skill:skill-creator "
         prompt.fill("/model fast")
         prompt.press("Enter")
         assert page.locator('[name=model]').input_value()=="fast"
@@ -50,6 +59,10 @@ def main():
         page.get_by_role("option",name="파일 · "+filename).click()
         assert prompt.input_value()=='@"'+filename+'" '
         assert len(searches)==1
+        prompt.fill("/skill:workspace-reports @매출")
+        page.get_by_role("option", name="파일 · " + filename).wait_for()
+        prompt.press("Enter")
+        assert prompt.input_value() == '/skill:workspace-reports @"' + filename + '" '
         prompt.fill("@검토")
         page.get_by_role("option",name="에이전트 · 검토 담당").click()
         assert prompt.input_value()=='@agent:"검토 담당" '

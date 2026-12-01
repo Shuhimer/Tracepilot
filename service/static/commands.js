@@ -4,7 +4,7 @@
   const menu = document.querySelector('#suggestions');
   const commands = {
     model: window.tpText("Select model"), reasoning: window.tpText("Select reasoning level"), tools: window.tpText("MCP and agent settings"),
-    new: window.tpText("New conversation"), help: window.tpText("Command list")
+    skills: window.tpText("Skill settings"), new: window.tpText("New conversation"), help: window.tpText("Command list")
   };
   const controls = {model: form.elements.model, reasoning: form.elements.reasoning_effort};
   let choices = [], index = 0, sequence = 0;
@@ -74,23 +74,41 @@
     } else if (name === 'tools') {
       clear();
       document.querySelector('#open-tools').click();
+    } else if (name === 'skills') {
+      clear();
+      document.querySelector('#open-tools').click();
+      document.querySelector('#skills-settings').scrollIntoView({block: 'nearest'});
     } else if (name === 'new') {
       clear();
       location.assign(form.dataset.space ? '/?space=' + encodeURIComponent(form.dataset.space) : '/');
     }
   }
-  const slash = /^\/([a-z-]*)(?:\s+(.*))?$/i;
+  const slash = /^\/([a-z0-9:-]*)(?:\s+([\s\S]*))?$/i;
+  const skillBoxes = () => [...document.querySelectorAll('#skills-settings [name=skills]:checked')];
+  const skillName = name => name === 'skill-creator' ? 'skill-creator' : name.startsWith('skill:') ? name.slice(6) : null;
+  const activeSkill = name => skillBoxes().some(box => box.value === skillName(name));
   function slashChoices(name, argument) {
     if (argument !== undefined && Object.hasOwn(controls, name)) return options(name, argument);
-    return Object.entries(commands).filter(([key]) => argument === undefined && key.startsWith(name))
+    if (argument !== undefined) return [];
+    const standard = Object.entries(commands).filter(([key]) => key.startsWith(name))
       .map(([key, label]) => ({label: '/' + key + '　' + label, run: () => execute(key)}));
+    const skills = skillBoxes().filter(box => ('skill:' + box.value).startsWith(name)).map(box => ({
+      label: '/skill:' + box.value + '　' + box.dataset.description,
+      run: () => { input.select(); replace('/skill:' + box.value + ' '); hide(); }
+    }));
+    const creator = skillBoxes().find(box => box.value === 'skill-creator');
+    if (creator && 'skill-creator'.startsWith(name)) skills.push({
+      label: '/skill-creator　' + creator.dataset.description,
+      run: () => { input.select(); replace('/skill:skill-creator '); hide(); }
+    });
+    return standard.concat(skills);
   }
   async function suggest() {
     fileRequest?.abort();
     const ticket = ++sequence;
     const before = input.value.slice(0, input.selectionStart);
     const command = input.value.match(slash);
-    if (command) {
+    if (command && !(command[2] !== undefined && activeSkill(command[1].toLowerCase()))) {
       show(slashChoices(command[1].toLowerCase(), command[2]), window.tpText("Unsupported command or value. /help"));
       return;
     }
@@ -133,9 +151,14 @@
   form.addEventListener('submit', event => {
     if (event.submitter?.hasAttribute('formaction')) return;
     const text = input.value.trim();
-    if (!/^\/(?:[a-z-]+(?:\s|$)|$)/i.test(text)) return;
-    event.preventDefault();
+    if (!/^\/(?:[a-z0-9:-]+(?:\s|$)|$)/i.test(text)) return;
     const match = text.match(slash);
+    if (match && activeSkill(match[1].toLowerCase())) {
+      input.value = '/skill:' + skillName(match[1].toLowerCase()) + (match[2] !== undefined ? ' ' + match[2] : '');
+      hide();
+      return;
+    }
+    event.preventDefault();
     const name = match?.[1].toLowerCase();
     if (Object.hasOwn(controls, name) && match[2]) {
       const hits = options(name, match[2]);
@@ -150,6 +173,8 @@
     if (event.key === 'Escape') { hide(); return; }
     if (!choices.length || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
     if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab'].includes(event.key)) return;
+    const exact = input.value.trim().match(slash);
+    if (event.key === 'Enter' && exact && exact[2] === undefined && activeSkill(exact[1].toLowerCase())) { hide(); return; }
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.key === 'Enter' || event.key === 'Tab') choices[index].run();

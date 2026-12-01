@@ -7,6 +7,10 @@
 <label><input type="checkbox" form="compose" name="{{key}}" value="{{id}}" data-label="{{catalog.agent_names[id] if key=='agents' else label}}" data-display="{{label}}" {% if key not in selected or id in selected[key] %}checked{% endif %}> {{label}}</label>
 {% else %}<small>{{ tr('No connections configured.') }}</small>{% endfor %}
 </fieldset>{% endfor %}
+<fieldset id="skills-settings"><legend>{{ tr('Skills') }}</legend>
+<input type="hidden" form="compose" name="skills_selection" value="explicit">
+{% for name,description in catalog.skills|default({})|dictsort %}<label><input type="checkbox" form="compose" name="skills" value="{{name}}" data-description="{{description}}" {% if name in selected.get('skills', defaults.skills|default([])) %}checked{% endif %}> <strong>{{name}}</strong> · {{description}}</label>{% else %}<small>{{ tr('No enabled skills.') }}</small>{% endfor %}
+<p><a href="/settings/skills">{{ tr('Manage my skills') }}</a></p></fieldset>
 <footer><button type="button" id="cancel-tools">{{ tr('Cancel') }}</button>
 {% if session %}<button type="submit" form="compose" formaction="{{url_for('session_settings',sid=session.id)}}" formnovalidate>{{ tr('Apply') }}</button>
 {% else %}<button type="button" id="apply-tools">{{ tr('Apply') }}</button>{% endif %}</footer>

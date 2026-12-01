@@ -145,3 +145,11 @@ body{font-family:var(--font-ui)}
   .explorer-search input[type=search]{width:0;min-width:0}
   .new-space input{flex:1 1 12rem;min-width:0}
 }
+.skill-card { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: .6rem; }
+.skill-card h2 { margin: 0; font-size: 1.1rem; }
+.skill-card h2 small { font-size: .75rem; }
+.skill-card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.skill-card details { margin-top: .75rem; }
+.skill-editor, .skill-editor label { display: grid; gap: .5rem; }
+.skill-editor { margin: 1rem 0; gap: 1rem; }
+.skill-editor textarea { width: 100%; }

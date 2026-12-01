@@ -210,3 +210,7 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 
 :is(.group-tabs,.conversation-tabs) form button:not([type]){background:transparent;color:var(--muted);border:0}
 :is(.group-tabs,.conversation-tabs) form button:not([type]):hover{background:var(--tab-hover);color:var(--ink)}
+.skill-draft { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: .5rem; }
+.skill-draft form, .skill-draft label { display: grid; gap: .5rem; }
+.skill-draft form { gap: 1rem; }
+.skill-draft textarea { width: 100%; }

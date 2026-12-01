@@ -17,6 +17,7 @@
 {% for key,label,href in [('home',tr('New chat'),url_for('home')),('files',tr('My files'),url_for('home',view='files')),('chats',tr('Chats'),url_for('home',view='chats')),('reports',tr('Reports'),url_for('home',view='reports'))] %}
 <a class="nav-item nav-{{key}}" href="{{href}}"{% if active==key %} aria-current="page"{% endif %}>{{label}}</a>{% endfor %}
 <a href="{{url_for('manage_connections',scope='personal')}}"{% if request.endpoint=='manage_connections' and scope=='personal' %} aria-current="page"{% endif %}>{{ tr('My connections') }}</a>
+<a href="/settings/skills"{% if request.path == '/settings/skills' %} aria-current="page"{% endif %}>{{ tr('My skills') }}</a>
 {% if g.is_admin %}<a href="{{url_for('manage_connections',scope='shared')}}"{% if request.endpoint=='manage_connections' and scope=='shared' %} aria-current="page"{% endif %}>{{ tr('Manage shared connections') }}</a><a class="admin-nav" href="{{url_for('admin_storage')}}"{% if active=='admin' %} aria-current="page"{% endif %}>{{ tr('Manage all storage') }}</a>{% endif %}
 {% if sessions is defined %}<div class="history"><small>{{ tr('Recent chats') }}</small>
 {% for entry in sessions[:40] %}<a {% if session and entry.id==session.id %}aria-current="page"{% endif %} href="{{url_for('conversation',sid=entry.id)}}">{{entry.topic or tr('New chat')}}</a>{% else %}<small>{{ tr('No chats yet') }}</small>{% endfor %}

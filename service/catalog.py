@@ -3,6 +3,7 @@ from .i18n import tr
 import json
 import os
 from .connections import AUTH_HEADERS,credential
+from .user_skills import enabled_labels
 from urllib.parse import urlsplit
 
 models = json.loads(os.getenv("MODELS_JSON", "{}"))
@@ -39,7 +40,8 @@ def choices():
 def available(c,owner):
     labels=choices()
     labels["agent_names"]=labels["agents"].copy()
-    defaults={"model":os.environ.get("MODEL_ID",tr('Default model')),"servers":[],"agents":[]}
+    labels["skills"]=enabled_labels(c,owner)
+    defaults={"model":os.environ.get("MODEL_ID",tr('Default model')),"servers":[],"agents":[],"skills":list(labels["skills"])}
     rows=c.execute("""SELECT id,kind,label,is_default,owner_id FROM runtime_connection
         WHERE owner_id IS NULL OR owner_id=%s ORDER BY label,id""",(owner,)).fetchall()
     for row in rows:
@@ -78,6 +80,11 @@ def worker_settings(settings):
     key=settings.get("model")
     vision=(entry(settings,models,key).get("image_input") is True if key
             else os.getenv("MODEL_IMAGE_INPUT","").lower()=="true")
+    skills=settings.get("skill_snapshot",[{
+        "name":"workspace-reports",
+        "description":"Create downloadable HTML or Markdown reports and interactive report previews in the web workspace.",
+    }])
     return {"model":model(settings)[0],"image_input":vision,"language":settings.get("language", "en"),
             "agents":{key:entry(settings,agents,key).get("label",key) for key in settings.get("agents",[])},
-            "packages":[packages[key]["path"] for key in settings.get("packages",[])],"servers":mcp}
+            "packages":[packages[key]["path"] for key in settings.get("packages",[])],"servers":mcp,
+            "skills":skills}

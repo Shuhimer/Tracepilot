@@ -5,6 +5,7 @@ from .file_limits import FILE_LIMIT, IO_CHUNK
 from .i18n import tr, set_language, get_language
 import logging
 from .report_schema import valid_report
+from .user_skills import valid_name, validated_skill
 import re
 import time
 import urllib.parse
@@ -86,6 +87,49 @@ def image_arguments(prompt,root,files):
 
 class RunFailure(Exception):
     """Actionable message suitable for the owner of this run."""
+
+
+BUILTIN_SKILLS = {"workspace-reports", "skill-creator"}
+
+
+def selected_skills(runtime, private_dir, prompt):
+    """Materialize only run-selected skills, never under the user's workspace."""
+    entries = runtime.get("skills")
+    if entries is None and "skills" not in runtime:
+        entries = [{"name": name} for name in sorted(BUILTIN_SKILLS)]
+    if not isinstance(entries, list):
+        raise RunFailure(tr("The selected skills are invalid."))
+    selected = set()
+    arguments = []
+    builtin_root = Path(__file__).resolve().parent / "skills"
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise RunFailure(tr("The selected skills are invalid."))
+        name = entry.get("name")
+        if not valid_name(name) or name in selected:
+            raise RunFailure(tr("The selected skills are invalid."))
+        selected.add(name)
+        if name in BUILTIN_SKILLS and "body" not in entry:
+            path = builtin_root / name / "SKILL.md"
+        else:
+            skill = validated_skill(entry)
+            if name in BUILTIN_SKILLS or skill is None:
+                raise RunFailure(tr("The selected skills are invalid."))
+            description, body = skill["description"], skill["body"]
+            directory = private_dir / name
+            directory.mkdir(mode=0o700, parents=True)
+            path = directory / "SKILL.md"
+            # JSON strings are valid YAML scalars, including quotes and punctuation.
+            path.write_text("---\nname: " + json.dumps(name) + "\ndescription: "
+                            + json.dumps(description, ensure_ascii=True) + "\n---\n\n" + body,
+                            encoding="utf-8")
+            path.chmod(0o600)
+        arguments.extend(["--skill", str(path)])
+    if prompt.startswith("/skill:"):
+        name = prompt[len("/skill:"):].split(maxsplit=1)[0] if prompt[len("/skill:"):].strip() else ""
+        if name not in selected:
+            raise RunFailure(tr("The specified skill is not enabled for this run."))
+    return arguments, selected
 
 
 def delegated_prompt(prompt, agents):
@@ -206,6 +250,7 @@ def main():
             session_header["cwd"]=str(root)
             history.write_text(json.dumps(session_header)+sep+entries)
         tools_dir=Path(__file__).resolve().parent
+        skill_args, selected_skill_names = selected_skills(runtime, home/"skills", task["prompt"])
         instruction = (
             'The current directory is the user’s personal workspace. @path and @"path with spaces" refer to files or folders in it. '
             'Independently choose file exploration, tools, coding, execution, and verification appropriate to the request. '
@@ -234,7 +279,7 @@ def main():
                 pending.clear()
 
         prompt = delegated_prompt(task["prompt"], runtime.get("agents", {}))
-        with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills","--skill",str(tools_dir/"skills"),*extensions,"--session",str(history),
+        with subprocess.Popen(["pi","--offline","-p","--mode","json","--no-extensions","--no-skills",*skill_args,*extensions,"--session",str(history),
                               "--model","service/"+model_id,"--append-system-prompt",instruction,*image_args],cwd=root,env={**os.environ,"HOME":tmp,"TRACEPILOT_AGENTS":json.dumps(runtime.get("agents",{})),"WORKSPACE_RESPONSE":str(response_path),"PI_CODING_AGENT_DIR":str(agent)},
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8") as proc:
             # Pi interprets positional arguments starting with @ as file attachments.
@@ -300,12 +345,19 @@ def main():
             report["basis"]={"sources":sources,"model":model_id,"files":sorted(changed_files,key=lambda f:f["path"]),
                              "method":method[:4000] if isinstance(method,str) else ""}
         interaction = {}
-        if response_path.is_file() and not response_path.is_symlink() and response_path.stat().st_size <= 16384:
+        # JSON escaping may expand each body byte to six characters.
+        if response_path.is_file() and not response_path.is_symlink() and response_path.stat().st_size <= 512000:
             try:
                 interaction = json.loads(response_path.read_text())
             except (UnicodeError, ValueError):
                 pass
         if not isinstance(interaction,dict): interaction={}
+        draft = validated_skill(interaction.get("skill_draft"))
+        if ("skill-creator" not in selected_skill_names or draft is None
+                or draft["name"] in BUILTIN_SKILLS):
+            interaction.pop("skill_draft", None)
+        else:
+            interaction["skill_draft"] = draft
         images=interaction.get("images")
         declared=[item for item in images if isinstance(item,str)] if isinstance(images,list) else []
         interaction["images"]=list(dict.fromkeys(declared+sorted(generated_images)))[:8]

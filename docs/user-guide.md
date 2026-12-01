@@ -27,12 +27,26 @@ Enter sends a message; Shift+Enter or Alt+Enter inserts a newline. Type `/` for 
 | `/model` | Select a model |
 | `/reasoning` | Select a reasoning level |
 | `/tools` | Configure MCP and A2A tools |
+| `/skills` | Choose the skills available in this chat |
+| `/skill-creator [request]` | Ask the creator to draft a reusable skill |
+| `/skill:<name> [request]` | Invoke an enabled skill with optional instructions |
 | `/new` | New conversation |
 | `/help` | List commands |
 
 Use `@` to find files or available agents. You can also select the model and reasoning level above the composer and choose MCP and A2A connections in **Tool settings**. When an agent asks a question, answer with the choices or your own text.
 
 Use `+` at the top to add a conversation tab. Drag tabs between groups or to an edge to split the screen; drag to a group's center to merge. Closing a tab does not delete the conversation: reopen an unexpired conversation from **Chats**. On narrow screens, switch between **Chats** and **Preview**. Change the title using **Edit title** in the conversation.
+
+## Personal skills
+
+A skill is a reusable set of Markdown instructions. For example, you can save a procedure that checks the input columns, calculates monthly sales totals and produces a chart. It belongs to your account and can be used across workspaces.
+
+1. In the chat, enter `/skill-creator Create a monthly sales review skill from the steps we just used`. You can also ask in your own words. With the creator enabled, the agent can propose a draft when the conversation calls for it.
+2. Open the draft in the response. Review the command name, description and instructions, edit them if needed, and save. You can also create or edit a skill directly in **My skills**. Use a name such as `monthly-sales`; write the description and instructions in your preferred language.
+3. Type `/skill:monthly-sales`, add a request such as `compare this quarter with the previous quarter`, and send. For contextual use, describe the task normally. The agent uses the skill description to decide whether to read its instructions.
+4. Use **My skills** to set account availability. In a chat, use `/skills` or **Tool settings** to select which available skills that conversation can use. Changes apply to new requests. Queued requests keep the skill versions selected at submission.
+
+The built-in `workspace-reports` skill guides report generation. The built-in `skill-creator` drafts skills. Each can be turned off. Personal skills in the web editor contain Markdown instructions; supporting programs or files used by those instructions must already be available to the worker or in the workspace.
 
 ## Files and permissions
 
