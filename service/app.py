@@ -1,5 +1,5 @@
 from .i18n import tr, get_language, set_language, init_app
-from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, run_rpc, user_skills
+from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, run_rpc, system_settings, user_skills
 from .model_usage import StreamUsage
 from .file_limits import FILE_LIMIT, IO_CHUNK
 from io import BytesIO
@@ -39,6 +39,7 @@ def db():
 
 
 branches.init_app(app, db)
+system_settings.init_app(app, db)
 
 
 def token(run):
@@ -100,7 +101,7 @@ def recent_sessions(c):
 
 @app.context_processor
 def page_sidebar():
-    if request.endpoint not in {"explore","admin_storage","published","manage_connections","manage_skills"}: return {}
+    if request.endpoint not in {"explore","admin_storage","published","manage_connections","manage_skills","system_settings_page"}: return {}
     with db() as c:
         return {"sidebar_spaces":visible_stores(c),
                 "sessions":recent_sessions(c)}

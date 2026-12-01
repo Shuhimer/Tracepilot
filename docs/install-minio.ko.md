@@ -121,8 +121,10 @@ python -c 'from getpass import getpass; from werkzeug.security import generate_p
 
 Python 3.11 이상 가상환경에서 `python -m pip install -r requirements.txt`로 웹 의존성을 설치한다. 별도 테스트 PostgreSQL을 준비하고 `DATABASE_URL`을 그 DB로 지정한 뒤 [스키마 및 SQL 검사](../db/README.ko.md)를 실행한다. 권한과 복구 검사는 각각 전용 테스트 DB에서 `PYTHONPATH=. python tests/workspace_access.py`와 `PYTHONPATH=. python tests/recovery.py`로 실행한다. 전체 분석 흐름을 확인하는 `tests/smoke.py`에는 [워커 이미지](../Dockerfile)의 pi CLI와 분석 패키지도 필요하다. 브라우저와 외부 연동 검사의 실행 조건은 [개발 지침](../AGENTS.md)을 참고한다.
 
-실행 중 입력을 지원하려면 같은 커밋에서 웹과 워커 이미지를 빌드하고 컨트롤러 재시작 전에 마이그레이션을 적용하세요. 각 워커는 로컬에서 pi RPC 프로세스를 실행하고 기존 내부 웹 API를 폴링합니다. PostgreSQL에 대기 중인 입력과 대화 체크포인트 식별자를 보관합니다. 확장 기능이 사용자 응답을 기다리는 시간도 Kubernetes 분석 Job의 900초 제한에 포함됩니다.
+실행 중 입력을 지원하려면 같은 커밋에서 웹과 워커 이미지를 빌드하고 컨트롤러 재시작 전에 마이그레이션을 적용하세요. 각 워커는 로컬에서 pi RPC 프로세스를 실행하고 기존 내부 웹 API를 폴링합니다. PostgreSQL에 대기 중인 입력과 대화 체크포인트 식별자를 보관합니다. 확장 기능이 사용자 응답을 기다리는 시간도 Kubernetes 분석 Job에 설정한 제한 시간(기본 900초)에 포함됩니다.
 
 `tests/live_rpc.py`, `tests/pi_recovery.py`, `tests/branches.py`는 각각 별도의 마이그레이션된 테스트 데이터베이스에서 실행하세요. 앞의 두 테스트는 워커 CLI, 로컬 HTTP 모델 픽스처와 루프백 소켓을 사용합니다. 의존성을 설치한 뒤에는 모델 공급자 인증 정보나 인터넷 연결 없이 검증할 수 있습니다.
 
 대화형 확장은 pi 1.7.0으로 검증했습니다. 사용자 입력은 명령이나 도구 핸들러에서 요청하세요. 이 버전에서 최초 `session_start` 훅은 CLI가 RPC 입력을 읽기 전에 실행되므로 여기서 사용자 응답을 기다리면 진행이 막힙니다.
+
+마이그레이션 021이 시스템 설정을 PostgreSQL에 저장할 테이블을 생성합니다. 관리자가 처음 저장하기 전에는 전체 런타임 한도로 `MAX_JOBS` 값(기본 8)을 사용합니다. 분석과 MCP stdio 테스트의 초기 제한 시간은 각각 900초와 60초입니다. 설정이 실제 배정에 반영되도록 웹과 컨트롤러를 함께 업데이트하세요.

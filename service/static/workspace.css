@@ -93,3 +93,11 @@ button[type=submit]:enabled:hover,form button:not([type]):enabled:hover{backgrou
 .scroll{max-inline-size:100%}
 dt,dd,td,th{overflow-wrap:anywhere}
 td, .file-status{font-variant-numeric:tabular-nums}
+
+.system-settings{max-width:760px}
+.system-settings h2{font-size:1.15rem;margin:0 0 8px}
+.system-settings section p{margin:0 0 16px}
+.system-counts{display:flex;flex-wrap:wrap;gap:16px 36px;margin:0}
+.system-counts div{min-width:110px}.system-counts dt,.system-field small{color:var(--muted);font-size:.87rem}.system-counts dd{font-size:1.3rem;font-weight:600;margin:0}
+.system-field{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:18px 0}.system-field label{font-weight:600}.system-field input{width:12rem}.system-field small{max-width:100%}
+.settings-notice,.settings-error{padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:4px}.settings-error{border-left-color:#c33}

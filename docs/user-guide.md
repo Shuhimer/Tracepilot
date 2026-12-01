@@ -83,6 +83,12 @@ A space owner can inspect and select unused file versions for deletion under **C
 
 Manage personal models and tools in **My connections**. Administrators manage connections available to all users in **Manage shared connections**. Choose a type, enter the required address, credentials or command, pass **Test connection**, and register it. MCP supports worker stdio commands, remote Streamable HTTP, and legacy HTTP + SSE. Personal remote MCP requires a public HTTPS address, and stdio commands must be installed in the worker image. Test again if the test expires or the configuration changes. Testing an A2A connection with a fixed capability actually invokes that capability.
 
+## Administrator system settings
+
+Open **System settings** in the sidebar to see the current number of running analyses, running MCP stdio connection tests, and queued jobs. **Maximum concurrent runtimes** sets their combined limit across all users. For example, with a limit of four, three analyses and one running connection test fill all four slots. Additional jobs wait for a slot. Lowering the limit lets existing jobs finish. Set it to zero to pause new starts during maintenance, then raise it to resume.
+
+Set the analysis and probe deadlines independently, in seconds. Longer analysis deadlines allow more time for large files and for users to answer extension dialogs. Shorter probe deadlines release capacity sooner when a test command stalls. Saved deadlines apply when new Kubernetes Jobs are created. If another administrator saves first, review the current values before saving again.
+
 ## Publishing and retention
 
 When a supported report is generated, review its tables, evidence and differences from the previous publication. In **Publish results**, the space owner enters space-separated user IDs to share with; those users and the owner can open the published URL. The publication includes tables and supporting evidence. Publishing again from the same conversation updates the content and audience at the existing URL. The owner can restore an earlier version or unpublish it from the publishing screen.

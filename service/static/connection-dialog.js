@@ -37,8 +37,8 @@
       }
       const probe=await response.json();
       let state=probe.status;
-      const deadline=Date.now()+120000;
-      while(['queued','running'].includes(state) && attempt===generation && Date.now()<deadline){
+      // The server expires the proof, including time spent waiting for a runtime slot.
+      while(['queued','running'].includes(state) && attempt===generation){
         tell(state==='queued'?window.tpText("Waiting for a test worker…"):window.tpText("Checking the MCP tool list…"));
         await new Promise(resolve=>setTimeout(resolve,1500));
         const poll=await fetch(dialog.dataset.test+'/'+encodeURIComponent(probe.id));

@@ -1,0 +1,20 @@
+{% extends 'base.html' %}{% block title %}{{ tr('System settings') }}{% endblock %}{% block body %}
+<div class="system-settings">
+<h1>{{ tr('System settings') }}</h1>
+<p>{{ tr('Manage runtime capacity and deadlines for all users.') }}</p>
+{% if saved %}<p class="settings-notice" role="status">{{ tr('System settings saved.') }}</p>{% endif %}
+{% if error %}<p class="settings-error" role="alert">{{ error }}</p>{% endif %}
+<section aria-labelledby="capacity-heading">
+<h2 id="capacity-heading">{{ tr('Runtime capacity') }}</h2>
+<p>{{ tr('Analysis jobs and MCP stdio connection tests share the same runtime slots.') }}</p>
+<dl class="system-counts"><div><dt>{{ tr('Running analyses') }}</dt><dd>{{ counts.analyses }}</dd></div><div><dt>{{ tr('Running connection tests') }}</dt><dd>{{ counts.probes }}</dd></div><div><dt>{{ tr('Queued jobs') }}</dt><dd>{{ counts.queued }}</dd></div></dl>
+</section>
+<form method="post" class="system-settings-form">
+<input type="hidden" name="revision" value="{{ revision }}">
+<section aria-labelledby="limits-heading"><h2 id="limits-heading">{{ tr('Runtime limits') }}</h2>
+<p>{{ tr('Deadlines apply when a job is created. Changing a deadline does not change existing jobs.') }}</p>
+{% for key, label, help in [('max_runtimes', 'Maximum concurrent runtimes', 'Set to 0 to pause new jobs while running jobs finish. Increase the limit to resume.'), ('analysis_timeout_seconds', 'Analysis deadline (seconds)', 'Time allowed for a new analysis job.'), ('probe_timeout_seconds', 'MCP test deadline (seconds)', 'Applies to MCP stdio connection tests that start a sandbox.')] %}
+<div class="system-field"><label for="{{ key }}">{{ tr(label) }}</label><input id="{{ key }}" name="{{ key }}" type="number" required step="1" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" value="{{ values[key] }}" aria-describedby="{{ key }}-help"><small id="{{ key }}-help">{{ tr(help) }} {{ tr('Allowed range:') }} {{ limits[key][0] }}–{{ limits[key][1] }}</small></div>
+{% endfor %}
+<button type="submit">{{ tr('Save settings') }}</button></section></form>
+</div>{% endblock %}

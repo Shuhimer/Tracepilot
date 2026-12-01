@@ -6,6 +6,7 @@ from kubernetes.client.exceptions import ApiException
 from .app import db, token
 from .branches import checkpoint_id
 from .i18n import tr, set_language
+from .system_settings import RUNTIME_ADMISSION_LOCK, current_settings
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
 
@@ -18,7 +19,7 @@ def ensure(create, body):
             raise
 
 
-def schedule(core,batch,run,probe=False):
+def schedule(core,batch,run,probe=False,*,timeout_seconds=None):
     rid = str(run["id"])
     name = ("probe-" if probe else "run-")+rid
     if probe or os.getenv("S3_BUCKET"):
@@ -50,7 +51,9 @@ def schedule(core,batch,run,probe=False):
         "securityContext":{"runAsNonRoot":True,"runAsUser":10001,"fsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},
         "containers":[container],"volumes":[{"name":"workspace",**volume},
                                            {"name":"tmp","emptyDir":{"sizeLimit":"512Mi"}}]}
-    return ensure(batch.create_namespaced_job,{"metadata":{"name":name},"spec":{"backoffLimit":0,"activeDeadlineSeconds":60 if probe else 900,
+    if timeout_seconds is None:
+        timeout_seconds = 60 if probe else 900
+    return ensure(batch.create_namespaced_job,{"metadata":{"name":name},"spec":{"backoffLimit":0,"activeDeadlineSeconds":timeout_seconds,
         **({"ttlSecondsAfterFinished":180} if probe else {}),
         "template":{"metadata":{"labels":{"app":"analysis-run"}},"spec":pod}}})
 
@@ -93,7 +96,7 @@ def reconcile(core, batch, rid):
                 raise
             if not run["cancel_requested"] and not run["job_uid"] and not run["access_revoked"]:
                 try:
-                    job = schedule(core, batch, run)
+                    job = schedule(core, batch, run, timeout_seconds=current_settings(c)["analysis_timeout_seconds"])
                 except ApiException as create_error:
                     if create_error.status not in (400, 403, 422):
                         raise
@@ -165,36 +168,80 @@ def cleanup_jobs(batch):
             c.execute("DELETE FROM job_cleanup WHERE run_id=%s", (row["run_id"],))
 
 
-def check_probes(core,batch,capacity):
+def reconcile_probe(core, batch, pid):
     with db() as c:
-        c.execute("DELETE FROM connection_probe WHERE expires_at<=now()")
-        pending=c.execute("""SELECT id,status FROM connection_probe WHERE kind='servers' AND status IN ('queued','running')
-            ORDER BY status DESC,expires_at FOR UPDATE SKIP LOCKED""").fetchall()
-        occupied=sum(row["status"]=="running" for row in pending)
-        for row in pending:
-            if row["status"]=="queued" and occupied>=capacity: continue
-            try:
-                if row["status"]=="queued":
-                    schedule(core,batch,row,probe=True)
-                    status="running"
-                    occupied+=1
+        probe = c.execute("""SELECT id, job_uid, expires_at<=now() AS expired
+            FROM connection_probe WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (pid,)).fetchone()
+        if not probe:
+            return
+        job = None
+        try:
+            job = batch.read_namespaced_job("probe-" + str(pid), ns, _request_timeout=5)
+        except ApiException as error:
+            if error.status != 404:
+                raise
+            if not probe["job_uid"] and not probe["expired"]:
+                try:
+                    job = schedule(core, batch, probe, probe=True,
+                                   timeout_seconds=current_settings(c)["probe_timeout_seconds"])
+                except ApiException as create_error:
+                    if create_error.status not in (400, 403, 404, 422):
+                        raise
                 else:
-                    job=batch.read_namespaced_job("probe-"+str(row["id"]),ns,_request_timeout=5)
-                    conditions={v.type for v in (job.status.conditions or []) if v.status=="True"}
-                    if not conditions.intersection({"Failed","Complete"}): continue
-                    status="passed" if "Complete" in conditions else "failed"
-            except ApiException as error:
-                if error.status not in (400,403,404,422): raise
-                status="failed"
-            c.execute("UPDATE connection_probe SET status=%s WHERE id=%s",(status,row["id"]))
+                    if job is None:
+                        # Creation conflicted with an existing Job. Read it on the next pass.
+                        return
+        status = "failed"
+        if job is not None:
+            uid = str(job.metadata.uid)
+            if probe["job_uid"] in (None, uid):
+                conditions = {v.type for v in (job.status.conditions if job.status else []) or [] if v.status == "True"}
+                if not conditions.intersection({"Failed", "Complete"}):
+                    if not probe["job_uid"]:
+                        c.execute("UPDATE connection_probe SET job_uid=%s WHERE id=%s", (uid, pid))
+                    return
+                if "Complete" in conditions:
+                    status = "passed"
+        c.execute("UPDATE connection_probe SET status=%s WHERE id=%s", (status, pid))
+
+
+def reconcile_probes(core, batch, probes):
+    for probe in probes:
+        try:
+            reconcile_probe(core, batch, probe["id"])
+        except Exception:
+            logging.exception("Could not reconcile probe %s", probe["id"])
+
+
+def check_probes(core, batch, capacity=None):
+    with db() as c:
+        running = c.execute("SELECT id FROM connection_probe WHERE kind='servers' AND status='running'").fetchall()
+    reconcile_probes(core, batch, running)
+    with db() as c:
+        c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
+        c.execute("DELETE FROM connection_probe WHERE expires_at<=now() AND status<>'running'")
+        max_runtimes = current_settings(c)["max_runtimes"]
+        analyses = c.execute("SELECT count(*) AS n FROM analysis_run WHERE status='running'").fetchone()["n"]
+        probes = c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind='servers' AND status='running'").fetchone()["n"]
+        probe_capacity = max_runtimes - analyses
+        if capacity is not None:
+            probe_capacity = min(probe_capacity, capacity)
+        if probe_capacity <= probes:
+            return
+        # Commit reservations before calling Kubernetes so another controller sees them.
+        admitted = c.execute("""UPDATE connection_probe SET status='running' WHERE id IN (
+            SELECT id FROM connection_probe WHERE kind='servers' AND status='queued' AND expires_at>now()
+            ORDER BY expires_at,id LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING id""",
+            (probe_capacity - probes,)).fetchall()
+    reconcile_probes(core, batch, admitted)
 
 
 def tick(core,batch):
     with db() as c:
-        c.execute("SELECT pg_advisory_xact_lock(51983417)")
+        c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
         running = c.execute("SELECT id FROM analysis_run WHERE status='running'").fetchall()
-        probing=c.execute("SELECT count(*) AS n FROM connection_probe WHERE status='running' AND expires_at>now()").fetchone()["n"]
-        if len(running)+probing<int(os.environ.get("MAX_JOBS","8")):
+        probing=c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind='servers' AND status='running'").fetchone()["n"]
+        if len(running) + probing < current_settings(c)["max_runtimes"]:
             running += c.execute("SELECT id FROM claim_analysis()").fetchall()
     for run in running:
         try:
@@ -202,7 +249,7 @@ def tick(core,batch):
         except Exception:
             logging.exception("Could not reconcile run %s", run["id"])
     cleanup_jobs(batch)
-    check_probes(core,batch,max(0,int(os.environ.get("MAX_JOBS","8"))-len(running)))
+    check_probes(core,batch)
     with db() as c:
         c.execute("DELETE FROM analysis_session a WHERE expires_at<=now() AND NOT EXISTS(SELECT FROM analysis_run r WHERE r.session_id=a.id AND status='running')")
 

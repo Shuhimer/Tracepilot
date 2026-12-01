@@ -12,13 +12,13 @@
 <details class="space-switch"><summary><small>{{ tr('Workspace') }}</small><strong>{{current.name if current else tr('Connect workspace')}} ⌄</strong></summary>
 <div><a href="/">{{ tr('Start a personal chat') }}</a>{% for space in nav_spaces %}<a href="{{url_for('home',space=space.id)}}">{{space.name}}{{tr(" \u00b7 Shared workspace") if space.role in ('viewer','editor') else ''}}</a>{% endfor %}<a href="/?view=files">{{ tr('Manage workspaces') }}</a></div></details>
 {% endif %}
-{% set active = view|default({'home':'home','explore':'files','conversation':'chats','published':'reports','admin_storage':'admin'}.get(request.endpoint,'')) %}
+{% set active = view|default({'home':'home','explore':'files','conversation':'chats','published':'reports','admin_storage':'admin','system_settings_page':'system'}.get(request.endpoint,'')) %}
 {% if request.endpoint=='explore' and g.is_admin and g.owner!=store.owner_id %}{% set active='admin' %}{% endif %}
 {% for key,label,href in [('home',tr('New chat'),url_for('home')),('files',tr('My files'),url_for('home',view='files')),('chats',tr('Chats'),url_for('home',view='chats')),('reports',tr('Reports'),url_for('home',view='reports'))] %}
 <a class="nav-item nav-{{key}}" href="{{href}}"{% if active==key %} aria-current="page"{% endif %}>{{label}}</a>{% endfor %}
 <a href="{{url_for('manage_connections',scope='personal')}}"{% if request.endpoint=='manage_connections' and scope=='personal' %} aria-current="page"{% endif %}>{{ tr('My connections') }}</a>
 <a href="/settings/skills"{% if request.path == '/settings/skills' %} aria-current="page"{% endif %}>{{ tr('My skills') }}</a>
-{% if g.is_admin %}<a href="{{url_for('manage_connections',scope='shared')}}"{% if request.endpoint=='manage_connections' and scope=='shared' %} aria-current="page"{% endif %}>{{ tr('Manage shared connections') }}</a><a class="admin-nav" href="{{url_for('admin_storage')}}"{% if active=='admin' %} aria-current="page"{% endif %}>{{ tr('Manage all storage') }}</a>{% endif %}
+{% if g.is_admin %}<a href="{{url_for('manage_connections',scope='shared')}}"{% if request.endpoint=='manage_connections' and scope=='shared' %} aria-current="page"{% endif %}>{{ tr('Manage shared connections') }}</a><a class="admin-nav" href="{{url_for('admin_storage')}}"{% if active=='admin' %} aria-current="page"{% endif %}>{{ tr('Manage all storage') }}</a><a href="{{url_for('system_settings_page')}}"{% if active=='system' %} aria-current="page"{% endif %}>{{ tr('System settings') }}</a>{% endif %}
 {% if sessions is defined %}<div class="history"><small>{{ tr('Recent chats') }}</small>
 {% for entry in sessions[:40] %}<a {% if session and entry.id==session.id %}aria-current="page"{% endif %} href="{{url_for('conversation',sid=entry.id)}}">{{entry.topic or tr('New chat')}}</a>{% else %}<small>{{ tr('No chats yet') }}</small>{% endfor %}
 {% for q in questions|default([]) %}<a href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}">{{ tr('Answer needed · ') }}{{q.question}}</a>{% endfor %}</div>{% endif %}
