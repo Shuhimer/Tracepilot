@@ -368,6 +368,8 @@ def main():
             import subprocess,sys
             subprocess.run([sys.executable,"-m","service.worker"],check=True)
             if prompt=="FIRST_REQUEST":
+                table = client.get(f"/runs/{rid}/preview?path=report.json", headers=alice)
+                assert table.status_code == 200 and b"<td>Missing sample</td><td></td>" in table.data
                 preview=f"/runs/{rid}/preview?path=summary.md"
                 assert b"<h1>Summary</h1>" in client.get(preview,headers=alice).data
                 assert client.get(preview,headers=bob).status_code==404

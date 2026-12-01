@@ -8,7 +8,7 @@ from .charts import chart_view
 import re
 import mistune
 import nh3
-from .report_schema import valid_report
+from .report_schema import parse_report_json, valid_report
 from itertools import groupby
 from urllib.parse import urlsplit, unquote
 import hashlib
@@ -759,7 +759,7 @@ def preview_content(rid):
             content=nh3.clean(data.decode("utf-8"),tags=tags,attributes={},clean_content_tags={"script","style","head","svg","iframe","template"})
             return render_template("html_preview.html",content=content,rid=rid,path=path)
         if row["kind"]=="image": return image_response(data)
-        if row["kind"]=="report": return render_template("table.html",report=json.loads(data))
+        if row["kind"]=="report": return render_template("table.html",report=parse_report_json(data))
         return render_template("markdown.html",content=markdown_preview(data.decode("utf-8")))
 
 
@@ -801,8 +801,8 @@ def stage_preview(rid):
         if request.method=="PUT":
             if path=="report.json" and len(data)<=500000:
                 try:
-                    if valid_report(json.loads(data)): kind="report"
-                except (UnicodeError,ValueError): pass
+                    if valid_report(parse_report_json(data)): kind="report"
+                except (UnicodeError, ValueError, RecursionError): pass
             elif path.lower().endswith((".html",".htm")) and len(data)<=500000:
                 try:
                     if data.decode("utf-8").strip(): kind="html"
