@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 /.pytest_cache/
 /captures/*
+!/captures/workspace-overview.png
 !/captures/responsive-audit/
 /captures/responsive-audit/*
 !/captures/responsive-audit/06-group-tabs-light.png

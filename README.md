@@ -1,25 +1,47 @@
 # TracePilot
 
-English | [한국어](README.ko.md)
+TracePilot is a self-hosted web workspace for data analysis with a coding agent. Upload a folder, ask a question about its files, and watch the agent write and run code in a Kubernetes sandbox. Review the resulting chart, table, or document beside the conversation, then ask a follow-up using the same files.
 
-The UI also supports Japanese; it detects the browser language and provides a language selector.
+[Architecture](#architecture) · [Installation guide](docs/install-minio.md) · [User guide](docs/user-guide.md) · [한국어 README](README.ko.md)
 
-TracePilot is a workspace for teams to analyze files on the web and share results. Upload files or folders and request an analysis in a conversation: a Kubernetes job reads the files and runs code. Review charts and documents alongside the conversation, then publish completed table and chart reports to selected users.
+![TracePilot workspace with chat history on the left, a sales analysis conversation in the center, and a report preview on the right](captures/workspace-overview.png)
 
-| Goal | Start here |
-|---|---|
-| Install the source from GitHub on Kubernetes and verify login | [Installation and operations guide](docs/install-minio.md) |
-| Upload files, run a first analysis, preview and share a report | [User guide](docs/user-guide.md) |
-| Modify service features and choose relevant checks | [Development instructions and role harness](AGENTS.md) |
+## Try a sales analysis
 
-## How it works
+Upload the [sample sales CSV](examples/sales/sales.csv) to a workspace. Select the file with `@` in the chat and try this prompt.
 
-1. The web service authenticates users and checks workspace permissions. Analysis requests enter a PostgreSQL queue.
-2. The controller creates a Kubernetes Job for each run. Requests in the same workspace run sequentially; multiple workspaces run concurrently up to the configured limit.
-3. The worker prepares files in a local working directory and restores the conversation history. pi analyzes them using the model and configured tools; progress and outputs are visible in the web UI.
-4. Changed files and conversation history from successful runs are saved. A new analysis request extends the session by 30 days. Workspace files and published reports are retained separately from sessions.
+> Using @sales.csv, chart total revenue by month in KRW. Show the monthly totals in a table and explain which channel contributed most to growth from January to March.
 
-Deployment requires PostgreSQL, file storage (an S3-compatible bucket or PVC), a model endpoint supporting tool calls, web and worker images, and Kubernetes for isolated jobs. The installer configures S3; the installation guide covers manual PVC deployment.
+The sample contains two sales channels over three months. A quick check on the result is **KRW 1,200,000 in January and KRW 1,650,000 in March**. Open the chart beside the answer and ask for a breakdown by channel. Workspace owners can publish the finished report to selected users. [First analysis walkthrough](docs/user-guide.md#first-analysis-sales-csv)
+
+## Working in TracePilot
+
+- **Files and conversations.** Upload files and folders together to personal or shared workspaces. Reopen a chat or branch from a completed turn to try a different analysis. Each new analysis request renews the chat’s 30-day retention period. Workspace files and published reports have a separate lifetime.
+- **Agent controls.** Choose a model and reasoning level, steer a running analysis, answer a question from an extension, or queue a follow-up. Reuse a procedure as a skill and connect tools or other agents through MCP and A2A.
+- **Results in context.** Preview charts, HTML reports, Markdown, and images. Drag conversation tabs into split panes to compare sessions. The shared preview follows the focused conversation.
+
+The interface supports English, Korean, and Japanese, with light, dark, and system themes.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Browser["Browser workspace"] <-->|HTTPS| Web["Web service"]
+    Web <-->|Queue, metadata and history| DB[("PostgreSQL")]
+    Web <-->|Workspace files| Storage[("S3-compatible bucket or PVC")]
+    Web <-->|Model calls| Model["Model endpoint"]
+    Controller["Job controller"] <-->|Claim and reconcile runs| DB
+    Controller -->|Create Job| Worker["Sandboxed worker · pi and Python"]
+    Worker <-->|Run-scoped internal API| Web
+```
+
+The web service checks workspace permissions and queues each request in PostgreSQL. The controller starts one Kubernetes Job per admitted run. Runs in the same workspace execute in sequence, while separate workspaces can run concurrently up to the administrator’s limit.
+
+The worker restores the last completed conversation checkpoint and downloads the workspace files into a local directory. It sends progress and previews back to the web service as it works. After the Job succeeds, the controller commits the new file manifest and conversation checkpoint. Closing the browser leaves the run active.
+
+## Deploy
+
+You need Kubernetes with a sandbox RuntimeClass and a CNI that enforces NetworkPolicy, PostgreSQL, a tool-calling model with an OpenAI Chat Completions-compatible endpoint, and storage for workspace files. The installer supports MinIO and other S3-compatible storage. The installation guide also covers a manual PVC deployment, image builds, HTTPS ingress, and a file round-trip check. [Installation and operations guide](docs/install-minio.md)
 
 ## Repository
 
