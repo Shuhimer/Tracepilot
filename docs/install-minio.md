@@ -22,7 +22,9 @@ The deployment account needs permission to view, create and update namespaces, R
 
 ## MinIO installer
 
-Create a private bucket and service account in advance. Web needs GetObject and PutObject permissions on `spaces/*` objects. To let owners inspect and delete unreferenced files, also grant ListBucket on that prefix and DeleteObject on its objects.
+Create a private bucket and service account in advance. Web needs GetObject and PutObject permissions on `spaces/*` objects. For administrator workspace deletion and owner cleanup of unreferenced files, also grant ListBucket on that prefix and DeleteObject on its objects. With bucket versioning, reclamation of older object versions follows the bucket lifecycle policy.
+
+For PVC-backed runtimes, reapply the run-manager Role in `deploy/platform.yaml` when upgrading to migration 022. The controller needs the PVC delete verb in the run namespace to release the deleted workspace’s dedicated claim. The StorageClass reclaim policy determines what happens to its underlying volume.
 
 ```sh
 python3 scripts/launch.py init

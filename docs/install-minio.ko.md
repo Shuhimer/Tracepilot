@@ -22,7 +22,9 @@
 
 ## MinIO 설치 도구
 
-미리 비공개 버킷과 서비스 계정을 만든다. 웹에 `spaces/*` 객체의 GetObject·PutObject 권한이 필요하다. 소유자가 미참조 파일을 조회·삭제하려면 해당 접두사의 ListBucket과 객체의 DeleteObject 권한도 부여한다.
+미리 비공개 버킷과 서비스 계정을 만든다. 웹에 `spaces/*` 객체의 GetObject·PutObject 권한이 필요하다. 관리자가 워크스페이스를 삭제하거나 소유자가 미참조 파일을 정리하려면 해당 접두사의 ListBucket과 객체의 DeleteObject 권한도 부여한다. 버킷 버전 관리가 켜져 있으면 이전 객체 버전의 실제 정리는 버킷 수명 주기 정책을 따른다.
+
+PVC 방식 런타임에서 마이그레이션 022로 업그레이드할 때는 `deploy/platform.yaml`의 run-manager Role도 다시 적용한다. 삭제한 공간의 전용 PVC를 정리하려면 컨트롤러에 실행 네임스페이스의 PVC delete 권한이 필요하다. 실제 볼륨 회수는 StorageClass의 reclaim policy를 따른다.
 
 ```sh
 python3 scripts/launch.py init

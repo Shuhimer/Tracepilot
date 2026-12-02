@@ -77,6 +77,8 @@ Owners can grant permissions to existing user IDs or revoke sharing in **Share w
 | View | View and download files |
 | Administrator | Manage all storage spaces and shared connections |
 
+Administrators can delete a workspace in **Manage all storage**. Check its owner and enter the workspace name to confirm. Deletion removes files, conversations, access grants and linked publications. Wait for queued or running work to finish first. If object storage is unavailable, the workspace closes and **Retry cleanup** remains available in the list. Reports whose source conversations had already expired before migration 022 may have no workspace link.
+
 Conversations and run histories belong to the account that created them. If edit permission is revoked or reduced to view, you cannot access even your own analysis conversations in that space; queued jobs are canceled and later results from running jobs are prevented from being applied. If edit permission is restored within the retention period, you can reopen the conversations. Data already downloaded or sent to external tools cannot be recalled.
 
 A space owner can inspect and select unused file versions for deletion under **Clean up unreferenced files**. Confirmation via a checkbox is required; versions found to be in use immediately before deletion are retained. Cleanup is deferred during analysis.

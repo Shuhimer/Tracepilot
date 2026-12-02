@@ -154,11 +154,12 @@ def visible_stores(c):
                         WHERE a.member_id=%s ORDER BY s.name,s.id""",(g.owner,)).fetchall()
 
 
-def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=False):
+def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=False,read_lock=False):
     if lock:
         c.execute("SELECT id FROM personal_storage WHERE id=%s FOR NO KEY UPDATE",(sid,))
+    row_lock=" FOR KEY SHARE OF s" if read_lock else ""
     row=c.execute("""SELECT s.*,a.role FROM personal_storage s LEFT JOIN workspace_access a
-                     ON a.storage_id=s.id AND a.member_id=%s WHERE s.id=%s""",(g.owner,sid)).fetchone()
+                     ON a.storage_id=s.id AND a.member_id=%s WHERE s.id=%s"""+row_lock,(g.owner,sid)).fetchone()
     if not row: abort(404)
     role=row["role"]
     if owner_only:
@@ -199,11 +200,13 @@ def admin_storage():
     query=request.args.get("q","").strip()
     if "\x00" in query: abort(400)
     with db() as c:
-        stores=c.execute("""SELECT s.id,s.name,s.owner_id,count(f.path) AS files,
-            coalesce(sum(f.size_bytes),0) AS bytes FROM personal_storage s
-            LEFT JOIN workspace_file f ON f.storage_id=s.id
-            WHERE strpos(lower(s.name),lower(%s))>0 OR strpos(lower(s.owner_id),lower(%s))>0
-            GROUP BY s.id ORDER BY s.owner_id,s.name,s.id""",(query,query)).fetchall()
+        stores=c.execute("""SELECT * FROM (
+            SELECT s.id,s.name,s.owner_id,count(f.path) AS files,
+                coalesce(sum(f.size_bytes),0) AS bytes,false AS deletion_pending
+            FROM personal_storage s LEFT JOIN workspace_file f ON f.storage_id=s.id GROUP BY s.id
+            UNION ALL SELECT id,name,owner_id,0,0,true FROM workspace_deletion
+            ) stores WHERE strpos(lower(name),lower(%s))>0 OR strpos(lower(owner_id),lower(%s))>0
+            ORDER BY owner_id,name,id""",(query,query)).fetchall()
     return render_template("admin_storage.html",stores=stores,query=query)
 
 
@@ -211,6 +214,48 @@ def admin_storage():
 def rename_storage(sid):
     if not g.is_admin: abort(403)
     return rename_workspace(sid, owner_only=False)
+
+
+@app.post("/admin/storage/<uuid:sid>/delete")
+def delete_storage(sid):
+    if not g.is_admin: abort(403)
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    name=request.form.get("confirm_name")
+    busy=tr("This workspace is busy. Try again after the analysis or other changes finish.")
+    try:
+        with db() as c:
+            store=c.execute("SELECT name,owner_id FROM personal_storage WHERE id=%s FOR UPDATE NOWAIT",(sid,)).fetchone()
+            if store:
+                if store["name"]!=name:
+                    abort(400,description=tr("Enter the exact workspace name to confirm deletion."))
+                if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status IN ('queued','running') LIMIT 1",(sid,)).fetchone():
+                    abort(409,description=busy)
+                # Existing chat submissions lock the session before checking workspace access.
+                c.execute("SELECT id FROM analysis_session WHERE storage_id=%s FOR UPDATE NOWAIT",(sid,))
+                c.execute("INSERT INTO workspace_deletion VALUES (%s,%s,%s)",(sid,store["name"],store["owner_id"]))
+                if not os.getenv("S3_BUCKET"):
+                    c.execute("INSERT INTO workspace_pvc_cleanup VALUES (%s)",(sid,))
+                c.execute("DELETE FROM personal_storage WHERE id=%s",(sid,))
+    except psycopg.errors.LockNotAvailable:
+        abort(409,description=busy)
+
+    # Commit the manifest deletion before removing objects. Keep the marker if any
+    # object removal or commit fails, so another request can retry safely.
+    try:
+        with db() as c:
+            pending=c.execute("SELECT name FROM workspace_deletion WHERE id=%s FOR UPDATE",(sid,)).fetchone()
+            if pending:
+                if pending["name"]!=name:
+                    abort(400,description=tr("Enter the exact workspace name to confirm deletion."))
+                blobs.remove_workspace(sid)
+                c.execute("DELETE FROM workspace_deletion WHERE id=%s",(sid,))
+            elif not store:
+                abort(404)
+    except (OSError,BotoCoreError,ClientError):
+        app.logger.exception("Workspace deletion object cleanup failed for %s",sid)
+        abort(503,description=tr("Workspace access has ended. Retry file cleanup from the storage list."))
+    return redirect(url_for("admin_storage"))
 
 
 @app.post("/storage/<uuid:sid>/rename")
@@ -282,7 +327,7 @@ def file_response(opened,*,name=None,image=False):
 def download(sid):
     path=valid_path(request.args["path"])
     with db() as c:
-        accessible_storage(c,sid)
+        accessible_storage(c,sid,read_lock=True)
         return file_response(open_workspace_file(c,sid,path),name=PurePosixPath(path).name)
 
 
@@ -303,7 +348,7 @@ def image_response(data):
 @app.get("/storage/<uuid:sid>/image")
 def preview(sid):
     with db() as c:
-        accessible_storage(c,sid)
+        accessible_storage(c,sid,read_lock=True)
         return file_response(open_workspace_file(c,sid,valid_path(request.args["path"])),image=True)
 
 
@@ -996,7 +1041,9 @@ def answer_question(sid,rid):
 def chat_image(rid,index):
     with db() as c:
         row=c.execute("""SELECT r.storage_id,r.interaction FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
-            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'""",(rid,g.owner)).fetchone()
+            JOIN personal_storage s ON s.id=a.storage_id
+            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'
+            FOR KEY SHARE OF s""",(rid,g.owner)).fetchone()
         images=(row["interaction"] or {}).get("images",[]) if row else []
         if index>=len(images): abort(404)
         return file_response(blobs.open_blob(row["storage_id"],images[index]["blob"]),image=True)
@@ -1008,10 +1055,12 @@ def publish(rid):
     if set(readers) - users.keys():
         abort(400)
     with db() as c:
-        pub = c.execute("""INSERT INTO publication(owner_id,source_session,report,readers)
-          SELECT owner_id,a.id,report,%s FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-          WHERE r.id=%s AND owner_id=%s AND EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AND expires_at>now() AND status='succeeded' AND report IS NOT NULL AND NOT r.inherited
-          ON CONFLICT(source_session) DO UPDATE SET report=excluded.report,readers=excluded.readers
+        pub = c.execute("""INSERT INTO publication(owner_id,source_session,report,readers,storage_id)
+          SELECT a.owner_id,a.id,r.report,%s,s.id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+          JOIN personal_storage s ON s.id=a.storage_id AND s.owner_id=a.owner_id
+          WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded' AND r.report IS NOT NULL AND NOT r.inherited
+          FOR KEY SHARE OF s
+          ON CONFLICT(source_session) DO UPDATE SET report=excluded.report,readers=excluded.readers,storage_id=excluded.storage_id
           RETURNING id,report""", (readers,rid,g.owner)).fetchone()
         if not pub:
             abort(404)
@@ -1122,7 +1171,9 @@ def worker_file(rid):
     path=valid_path(request.args["path"])
     with db() as c:
         storage=active_run(c,rid)["storage_id"]
-        if request.method=="GET": return file_response(open_workspace_file(c,storage,path))
+        if request.method=="GET":
+            if not c.execute("SELECT id FROM personal_storage WHERE id=%s FOR KEY SHARE",(storage,)).fetchone(): abort(404)
+            return file_response(open_workspace_file(c,storage,path))
         # A slow staging write can outlive the running status observed above.
         # Hold the same storage lock used for cleanup until its manifest commits.
         c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE",(storage,))

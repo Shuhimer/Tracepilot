@@ -10,7 +10,7 @@
 {% set nav_spaces=sidebar_spaces if sidebar_spaces is defined else stores %}
 {% if nav_spaces is defined %}
 <details class="space-switch"><summary><small>{{ tr('Workspace') }}</small><strong>{{current.name if current else tr('Connect workspace')}}</strong></summary>
-<div><a href="/">{{ tr('Start a personal chat') }}</a>{% for space in nav_spaces %}<a href="{{url_for('home',space=space.id)}}">{{space.name}}{{tr(" \u00b7 Shared workspace") if space.role in ('viewer','editor') else ''}}</a>{% endfor %}<a href="/?view=files#workspace-name">{{ tr('Create workspace') }}</a><a href="/?view=files">{{ tr('Manage workspaces') }}</a></div></details>
+<div class="space-switch-menu"><div class="space-switch-list">{% for space in nav_spaces %}<a class="space-switch-option" href="{{url_for('home',space=space.id)}}"{% if current and space.id|string == current.id|string %} aria-current="true"{% endif %}><span class="space-switch-name">{{space.name}}</span>{% if space.role in ('viewer','editor') %}<small>{{ tr('Shared by {owner}').format(owner=space.owner_id) }}</small>{% endif %}</a>{% else %}<p class="space-switch-empty">{{ tr('No workspaces yet') }}</p>{% endfor %}</div><div class="space-switch-actions"><a href="/?view=files#workspace-name"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#home"></use></svg>{{ tr('Create workspace') }}</a></div></div></details>
 {% endif %}
 {% set active = view|default({'home':'home','explore':'files','conversation':'chats','published':'reports','admin_storage':'admin','system_settings_page':'system'}.get(request.endpoint,'')) %}
 {% if request.endpoint=='explore' and g.is_admin and g.owner!=store.owner_id %}{% set active='admin' %}{% endif %}

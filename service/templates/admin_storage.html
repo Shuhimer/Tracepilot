@@ -1,6 +1,22 @@
-{% extends 'base.html' %}{% block title %}{{ tr('Manage all storage') }}{% endblock %}{% block body %}
+{% extends 'base.html' %}
+{% block title %}{{ tr('Manage all storage') }}{% endblock %}
+{% block body %}
 <div class="management-page admin-storage"><h1>{{ tr('Manage all storage') }}</h1>
 <form method="get" class="storage-search"><label>{{ tr('Owner or storage name ') }}<input type="search" name="q" value="{{query}}"></label> <button>{{ tr('Search') }}</button></form>
-<section class="scroll"><table><thead><tr><th>{{ tr('Owner') }}</th><th>{{ tr('Storage') }}</th><th>{{ tr('Files') }}</th><th>{{ tr('File size') }}</th></tr></thead>
-<tbody>{% for s in stores %}<tr><td>{{s.owner_id}}</td><td><a href="{{url_for('explore',sid=s.id)}}">{{s.name}}</a></td><td>{{s.files}}</td><td>{{s.bytes|filesizeformat(true)}}</td></tr>{% endfor %}</tbody></table>
-{% if not stores %}<p>{{ tr('No storage to display.') }}</p>{% endif %}</section></div>{% endblock %}
+<section class="scroll"><table><thead><tr>
+<th>{{ tr('Owner') }}</th><th>{{ tr('Workspace') }}</th><th>{{ tr('Files') }}</th><th>{{ tr('File size') }}</th><th>{{ tr('Actions') }}</th></tr></thead>
+<tbody>{% for s in stores %}<tr>
+<td data-label="{{ tr('Owner') }}">{{s.owner_id}}</td>
+<td data-label="{{ tr('Workspace') }}">{% if s.deletion_pending %}{{s.name}} <small>{{ tr('Cleanup pending') }}</small>{% else %}<a href="{{url_for('explore',sid=s.id)}}">{{s.name}}</a>{% endif %}</td>
+<td data-label="{{ tr('Files') }}">{{ '—' if s.deletion_pending else s.files }}</td><td data-label="{{ tr('File size') }}">{{ '—' if s.deletion_pending else s.bytes|filesizeformat(true) }}</td>
+<td><button type="button" class="workspace-remove" aria-haspopup="dialog"
+ data-pending="{{1 if s.deletion_pending else 0}}" data-url="{{url_for('delete_storage',sid=s.id)}}" data-name="{{s.name}}" data-owner="{{s.owner_id}}">{{ tr('Retry cleanup') if s.deletion_pending else tr('Delete') }}</button></td>
+</tr>{% endfor %}</tbody></table>
+{% if not stores %}<p>{{ tr('No storage to display.') }}</p>{% endif %}</section>
+<dialog id="delete-workspace" aria-labelledby="delete-workspace-title">
+<h2 id="delete-workspace-title">{{ tr('Delete workspace') }}</h2>
+<p data-impact>{{ tr('This permanently removes workspace files, chats, sharing permissions and linked published reports.') }}</p>
+<dl><dt>{{ tr('Workspace') }}</dt><dd data-field="name"></dd><dt>{{ tr('Owner') }}</dt><dd data-field="owner"></dd></dl>
+<form method="post"><label>{{ tr('Enter the workspace name to confirm') }}<input name="confirm_name" required autocomplete="off" spellcheck="false"></label>
+<p role="alert"></p><footer><button type="button" data-cancel>{{ tr('Cancel') }}</button><button type="submit" disabled>{{ tr('Delete workspace') }}</button></footer></form></dialog>
+</div><script src="/static/admin-storage.js" defer></script>{% endblock %}

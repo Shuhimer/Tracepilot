@@ -168,6 +168,22 @@ def cleanup_jobs(batch):
             c.execute("DELETE FROM job_cleanup WHERE run_id=%s", (row["run_id"],))
 
 
+def cleanup_workspace_pvcs(core):
+    with db() as c:
+        pending = c.execute("SELECT storage_id FROM workspace_pvc_cleanup").fetchall()
+    for row in pending:
+        storage = row["storage_id"]
+        name = "data-" + str(storage)
+        try:
+            core.delete_namespaced_persistent_volume_claim(name, ns, _request_timeout=10)
+        except ApiException as exc:
+            if exc.status != 404:
+                logging.warning("Workspace PVC cleanup pending for %s (HTTP %s)", name, exc.status)
+                continue
+        with db() as c:
+            c.execute("DELETE FROM workspace_pvc_cleanup WHERE storage_id=%s", (storage,))
+
+
 def reconcile_probe(core, batch, pid):
     with db() as c:
         probe = c.execute("""SELECT id, job_uid, expires_at<=now() AS expired
@@ -249,6 +265,7 @@ def tick(core,batch):
         except Exception:
             logging.exception("Could not reconcile run %s", run["id"])
     cleanup_jobs(batch)
+    cleanup_workspace_pvcs(core)
     check_probes(core,batch)
     with db() as c:
         c.execute("DELETE FROM analysis_session a WHERE expires_at<=now() AND NOT EXISTS(SELECT FROM analysis_run r WHERE r.session_id=a.id AND status='running')")

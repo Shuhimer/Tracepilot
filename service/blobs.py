@@ -76,3 +76,9 @@ def remove(storage, blob):
         s3().delete_object(Bucket=os.environ["S3_BUCKET"], Key=key)
     else:
         (Path(os.environ["BLOB_ROOT"]) / key).unlink(missing_ok=True)
+
+
+def remove_workspace(storage):
+    """Remove live and unreferenced objects for a deleted workspace."""
+    for blob, _, _ in inventory(storage):
+        remove(storage, blob)

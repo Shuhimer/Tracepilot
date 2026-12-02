@@ -23,6 +23,17 @@
 .app-nav .admin-nav {border:0;margin-top:0}
 .app-nav>a[href*="shared"]:has(.shell-icon) {margin-top:12px}
 .app-nav .space-switch summary {position:relative;padding-right:30px}
+.space-switch summary::-webkit-details-marker {display:none}
+.space-switch summary:focus-visible,.space-switch a:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.app-nav .space-switch>div {max-height:none;overflow:visible;padding:0 4px 4px}
+.space-switch-list {max-height:min(40vh, 320px);overflow:auto;overscroll-behavior:contain}
+.app-nav .space-switch-option {padding:8px 10px;color:var(--ink);line-height:1.3;overflow-wrap:anywhere}
+.app-nav .space-switch-option[aria-current] {background:var(--selected);color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
+.space-switch-name {font-weight:600}
+.space-switch-option small {font-weight:400}
+.space-switch-empty {margin:0;padding:8px 10px;color:var(--muted);font-size:var(--text-label)}
+.space-switch-actions {border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+.app-nav .space-switch-actions a {padding:8px 10px;font-size:var(--text-control)}
 .space-switch summary::after {content:"";position:absolute;right:13px;top:50%;border:solid var(--muted);border-width:0 1.5px 1.5px 0;padding:2.5px;transform:rotate(45deg)}
 .space-switch[open] summary::after {transform:rotate(225deg)}
 #content .chat-heading>a {display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--muted);overflow-wrap:anywhere}
@@ -35,3 +46,5 @@
   .header-pref {padding-inline-start:0;border:0}
   .header-pref .shell-icon {display:none}
 }
+.app-nav .space-switch-actions a {display:flex;align-items:center;gap:.5rem;font-weight:400;color:var(--muted)}
+.space-switch-actions .shell-icon {width:14px;height:14px}
