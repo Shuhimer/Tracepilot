@@ -2,7 +2,7 @@
 {% set titles={'home':tr('My workspace'),'files':tr('My files'),'chats':tr('Chats'),'reports':tr('Reports')} %}
 {% block title %}{{titles[view]}}{% endblock %}
 {% block body %}
-<h1>{{titles[view]}}</h1>
+<div class="management-page dashboard-page"><h1>{{titles[view]}}</h1>
 <div class="dashboard{% if view=='home' %} overview{% endif %}">
 {% if view in ('home','chats') %}<section id="pending-questions" class="spaces" {% if not questions %}hidden{% endif %}><h2>{{ tr('Needs my answer · ') }}{{questions|length}}</h2>
 {% for q in questions %}<a class="item" href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}"><span>{{q.question}}<small>{{q.name}}</small></span><span>{{ tr('Answer') }}</span></a>{% endfor %}</section>{% endif %}
@@ -17,4 +17,4 @@
 {% if view in ('home','reports') %}<section><h2>{{ tr('Published reports') }}</h2>
 {% for p in pubs %}<a class="item" href="{{url_for('published',pid=p.id)}}">{{p.title}}<span aria-hidden="true">›</span></a>
 {% else %}<p>{{ tr('Published analysis results will appear here.') }}</p>{% endfor %}</section>{% endif %}
-</div>{% if view in ('home','chats') %}<script src="/static/activity.js" defer></script>{% endif %}{% endblock %}
+</div></div>{% if view in ('home','chats') %}<script src="/static/activity.js" defer></script>{% endif %}{% endblock %}

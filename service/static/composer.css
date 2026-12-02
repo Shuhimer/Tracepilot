@@ -1,0 +1,147 @@
+.composer-dock {
+  container: composer / inline-size;
+}
+
+#chat-workbench #compose {
+  padding: 8px;
+}
+
+#compose .prompt-options {
+  padding: 0 4px 8px;
+}
+
+#compose .message-entry {
+  min-width: 0;
+  border: 1px solid var(--input-line);
+  border-radius: 10px;
+  background: var(--input);
+}
+
+#compose .message-entry:focus-within {
+  border-color: var(--accent);
+}
+
+#chat-workbench #compose textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 12px 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  min-height: calc(1lh + 14px);
+}
+
+#chat-workbench #compose textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+#compose .message-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px 6px;
+}
+
+#compose .message-delivery {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+#compose #live-mode {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  font-size: .875rem;
+}
+
+#compose #live-mode[hidden] {
+  display: none;
+}
+
+#compose .message-actions button,
+#compose #live-mode {
+  min-height: 36px;
+}
+
+#compose .message-actions button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+#compose .message-actions svg {
+  flex: none;
+}
+
+#compose #show-upload {
+  margin-inline-start: 0;
+  padding-inline: 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+#compose #show-upload:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+#compose #send-message {
+  font-weight: 650;
+}
+
+#compose .compose-feedback {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  padding-inline: 4px;
+  color: var(--muted);
+}
+
+#compose .compose-feedback small:not(:empty) {
+  margin-block-start: 4px;
+}
+
+#chat-workbench #compose #compose-keys {
+  display: block;
+}
+
+@container composer (max-width: 25rem) {
+  #compose:has(#live-mode:not([hidden])) #show-upload span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  #compose #show-upload {
+    min-width: 36px;
+  }
+
+  #chat-workbench #compose #compose-keys {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  #compose .message-actions button,
+  #compose #live-mode {
+    min-height: 44px;
+  }
+
+  #compose #show-upload {
+    min-width: 44px;
+  }
+}

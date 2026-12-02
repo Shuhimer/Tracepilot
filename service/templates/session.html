@@ -1,12 +1,13 @@
 {% extends 'base.html' %}{% block title %}{{session.title if session and session.title else tr('New chat')}} · {{ tr('Chat') }}{% endblock %}{% block body %}
 <link rel="stylesheet" href="/static/chat.css">
+<link rel="stylesheet" href="/static/composer.css">
 <nav class="conversation-tabs" aria-label="{{ tr('Open chats') }}" data-owner="{{g.owner}}" data-url="{{url_for('conversation',sid=session.id) if session else request.full_path.rstrip('?')}}" data-title="{{session.title if session and session.title else tr('New chat')}}">
 <div class="tab-strip"></div>
 <form method="post" action="{{url_for('create_session')}}">{% if current %}<input type="hidden" name="storage" value="{{current.id}}">{% endif %}<button title="{{ tr('Open a new chat tab') }}" aria-label="{{ tr('Open a new chat tab') }}">+</button></form>
 </nav><div id="pane-desk" hidden></div>
 <header class="chat-heading"><div><h1>{{session.title if session and session.title else tr('New chat')}}</h1>
 {% if session %}<button type="button" id="edit-title">{{ tr('Edit title') }}</button>{% endif %}</div>
-{% if current %}<a href="/storage/{{current.id}}">{{current.name}} ↗</a>{% endif %}</header>
+{% if current %}<a href="/storage/{{current.id}}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg>{{current.name}}</a>{% endif %}</header>
 {% if session %}<dialog id="title-dialog" aria-labelledby="title-label">
 <form method="post" action="{{url_for('rename_conversation',sid=session.id)}}"><label id="title-label">{{ tr('Chat title ') }}<input name="title" value="{{session.title or ''}}" maxlength="100" required autofocus></label>
 <footer><button type="button" id="cancel-title">{{ tr('Cancel') }}</button><button>{{ tr('Save') }}</button></footer></form></dialog>{% endif %}
@@ -25,9 +26,31 @@
 {% if catalog.packages %}<details><summary>{{ tr('Extension packages') }}</summary>{% for id,label in catalog.packages.items() %}<label><input type="checkbox" name="packages" value="{{id}}" {% if id in selected.get('packages',[]) %}checked{% endif %}>{{label}}</label>{% endfor %}</details>{% endif %}
 </div><div id="suggestions" role="listbox" hidden aria-label="{{ tr('Input suggestions') }}"></div><input type="hidden" name="key" value="{{key}}">
 {%- set reference = request.args.get("reference", "")[:1024] -%}
-<label><textarea aria-label="{{ tr('Message') }}" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="{{ tr('Enter a message · / commands · @ files and agents') }}" maxlength="16000">{% if not runs and reference %}{{ tr('Analyze this file: {file}').format(file='@"' ~ reference|replace('\\', '\\\\')|replace('"', '\\"') ~ '"') }}{% endif %}</textarea></label><footer><div class="compose-tools"><label id="live-mode-label" hidden>{{ tr('Send as ') }}<select id="live-mode"><option value="steer">{{ tr('Steering') }}</option><option value="follow_up">{{ tr('Follow-up') }}</option></select></label><button type="button" id="show-upload">{{ tr('Add files') }}</button></div><small id="compose-keys">{{ tr('Enter to send · Shift+Enter or Alt+Enter for a new line') }}</small><small id="live-send-status" role="status"></small><button>{{ tr('Send ↑') }}</button></footer></form></div></div>
+<div class="message-entry">
+<textarea aria-label="{{ tr('Message') }}" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="{{ tr('Enter a message · / commands · @ files and agents') }}" maxlength="16000">{% if not runs and reference %}{{ tr('Analyze this file: {file}').format(file='@"' ~ reference|replace('\\', '\\\\')|replace('"', '\\"') ~ '"') }}{% endif %}</textarea>
+<footer class="message-actions">
+  <button type="button" id="show-upload" aria-haspopup="dialog" aria-label="{{ tr('Upload files') }}" title="{{ tr('Add to workspace') }}">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M4 16v4h16v-4"/></svg>
+    <span>{{ tr('Upload files') }}</span>
+  </button>
+  <div class="message-delivery">
+    <select id="live-mode" aria-label="{{ tr('Message delivery') }}" hidden>
+      <option value="steer">{{ tr('Steer current run') }}</option>
+      <option value="follow_up">{{ tr('Queue follow-up') }}</option>
+    </select>
+    <button type="submit" id="send-message">{{ tr('Send') }}
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+    </button>
+  </div>
+</footer>
+</div>
+<div class="compose-feedback">
+  <small id="compose-keys">{{ tr('Enter to send · Shift+Enter or Alt+Enter for a new line') }}</small>
+  <small id="live-send-status" role="status"></small>
+</div>
+</form></div></div>
 {% include 'runtime_settings.html' %}
-<dialog id="chat-upload"><h2>{{ tr('Add to workspace') }}</h2>{% set store=current %}{% include 'upload.html' %}<button type="button" id="dismiss-upload">{{ tr('Close') }}</button></dialog>
+<dialog id="chat-upload" aria-labelledby="chat-upload-heading"><h2 id="chat-upload-heading">{{ tr('Add to workspace') }}</h2>{% set store=current %}{% include 'upload.html' %}<button type="button" id="dismiss-upload">{{ tr('Close') }}</button></dialog>
 <div id="preview-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="artifact-panel" aria-label="{{ tr('Preview width') }}" aria-valuemin="35" aria-valuemax="65" aria-valuenow="50" title="{{ tr('Drag or use left and right arrow keys to resize') }}"></div>
 <aside id="artifact-panel" hidden aria-label="{{ tr('Work preview') }}"><header><h2 draggable="true" tabindex="0" title="{{ tr('Drag to arrange preview') }}">{{ tr('Work preview') }}</h2><button type="button" id="close-preview">{{ tr('Close') }}</button></header>
 <details id="layout-settings"><summary>{{ tr('Layout') }}</summary>

@@ -27,12 +27,18 @@ message.addEventListener('keydown', event => {
     form.requestSubmit();
   }
 });
-const liveMode=document.querySelector('#live-mode-label');
+const liveMode=document.querySelector('#live-mode');
 const liveSendStatus=document.querySelector('#live-send-status');
 let sendingLive=false;
 const liveKeys=new Map();
 function liveRun(){return [...turns.querySelectorAll('.turn[data-state="running"][data-live-ready="1"]')].at(-1);}
-function syncLiveMode(){liveMode.hidden=!liveRun();}
+function syncLiveMode(){
+  const available = Boolean(liveRun());
+  if (!available && !liveMode.hidden) {
+    if (document.activeElement === liveMode) message.focus();
+  }
+  liveMode.hidden = !available;
+}
 async function postLive(run, payload){
   const signature=JSON.stringify([run,payload]);
   if(!liveKeys.has(signature)) liveKeys.set(signature,crypto.randomUUID());
@@ -51,7 +57,7 @@ form.addEventListener('submit', async event=>{
   let payloadText=text;
   const creator=/^\/skill-creator(?=\s|$)/i;
   if (creator.test(text) && document.querySelector('#skills-settings [name=skills][value=skill-creator]:checked')) payloadText=text.replace(creator,'/skill:skill-creator');
-  const kind=document.querySelector('#live-mode').value;
+  const kind=liveMode.value;
   sendingLive=true; liveSendStatus.textContent=window.tpText('Sending…');
   try{
     await postLive(run.id.slice(4),{kind,text:payloadText});

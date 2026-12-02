@@ -2,4 +2,4 @@
 <input type="hidden" name="folder" value="{{folder|default('')}}">
 <div class="upload-choices"><label>{{ tr('Choose files') }}<input type="file" name="file" multiple></label><label>{{ tr('Choose folder') }}<input type="file" webkitdirectory multiple></label></div>
 <small class="upload-message" role="status">{{ tr('Drop files and folders here. Maximum 1 GiB per file.') }}</small>
-<button type="submit">{{ tr('Upload') }}</button></form>
+<div class="upload-actions"><button type="submit" disabled>{{ tr('Upload') }}</button><button type="button" class="upload-clear" hidden>{{ tr('Clear selection') }}</button></div></form>

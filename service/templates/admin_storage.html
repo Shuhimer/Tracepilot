@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% block title %}{{ tr('Manage all storage') }}{% endblock %}{% block body %}
-<h1>{{ tr('Manage all storage') }}</h1>
-<form method="get"><label>{{ tr('Owner or storage name ') }}<input type="search" name="q" value="{{query}}"></label> <button>{{ tr('Search') }}</button></form>
+<div class="management-page admin-storage"><h1>{{ tr('Manage all storage') }}</h1>
+<form method="get" class="storage-search"><label>{{ tr('Owner or storage name ') }}<input type="search" name="q" value="{{query}}"></label> <button>{{ tr('Search') }}</button></form>
 <section class="scroll"><table><thead><tr><th>{{ tr('Owner') }}</th><th>{{ tr('Storage') }}</th><th>{{ tr('Files') }}</th><th>{{ tr('File size') }}</th></tr></thead>
 <tbody>{% for s in stores %}<tr><td>{{s.owner_id}}</td><td><a href="{{url_for('explore',sid=s.id)}}">{{s.name}}</a></td><td>{{s.files}}</td><td>{{s.bytes|filesizeformat(true)}}</td></tr>{% endfor %}</tbody></table>
-{% if not stores %}<p>{{ tr('No storage to display.') }}</p>{% endif %}</section>{% endblock %}
+{% if not stores %}<p>{{ tr('No storage to display.') }}</p>{% endif %}</section></div>{% endblock %}

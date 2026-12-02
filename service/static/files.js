@@ -13,6 +13,7 @@ function select(row) {
     discuss.form.elements.reference.value=row.dataset.path || '';
   }
   row.setAttribute('aria-selected','true');
+  document.querySelector('.file-status').textContent=row.dataset.name+' · '+window.tpText('Selected');
   row.querySelector('a').focus();
   for (const id of ['open','rename','delete','copy','cut']) byId(id).disabled = false;
 }

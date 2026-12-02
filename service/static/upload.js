@@ -4,14 +4,26 @@ if (uploadBox) {
   const dirs=new Set();
   const status=uploadBox.querySelector('[role=status]');
   const submit=uploadBox.querySelector('[type=submit]');
+  const clear=uploadBox.querySelector('.upload-clear');
   let reading=false;
   function summary() {
     status.textContent=pending.size+window.tpText(" files · ")+dirs.size+window.tpText(" folders selected");
     submit.disabled=reading || !(pending.size || dirs.size);
+    clear.hidden=!(pending.size || dirs.size);
   }
+  clear.onclick=()=>{
+    pending.clear();dirs.clear();summary();
+    status.textContent=window.tpText('Drop files and folders here. Maximum 1 GiB per file.');
+  };
   for (const input of uploadBox.querySelectorAll('[type=file]')) {
     input.onchange=()=>{
-      for (const file of input.files) pending.set(file.webkitRelativePath || file.name,file);
+      for (const file of input.files) {
+        const path=file.webkitRelativePath || file.name;
+        pending.set(path,file);
+        for (let slash=path.indexOf('/'); slash>=0; slash=path.indexOf('/',slash+1)) {
+          dirs.add(path.slice(0,slash));
+        }
+      }
       input.value='';
       summary();
     };
@@ -35,13 +47,13 @@ if (uploadBox) {
     target.ondrop=async e=>{
       e.preventDefault();
       if (reading) return;
-      reading=true;submit.disabled=true;
+      reading=true;submit.disabled=true;clear.disabled=true;
       const entries=[...e.dataTransfer.items].map(item=>item.webkitGetAsEntry?.()).filter(Boolean);
       try {
         if (entries.length) for (const entry of entries) await collect(entry);
         else for (const file of e.dataTransfer.files) pending.set(file.name,file);
       } catch {status.textContent=window.tpText("Could not read the folder. Select it again.");return;}
-      finally {reading=false;submit.disabled=!(pending.size || dirs.size);}
+      finally {reading=false;submit.disabled=!(pending.size || dirs.size);clear.disabled=false;clear.hidden=!(pending.size || dirs.size);}
       summary();
     };
   }
@@ -63,7 +75,7 @@ if (uploadBox) {
     for (const dir of dirs) queue('directory',dir);
     for (const [path,file] of pending) queue('file',path,file);
     if(entries.length)batches.push(entries);
-    reading=true;submit.disabled=true;
+    reading=true;submit.disabled=true;clear.disabled=true;
     for(const input of uploadBox.querySelectorAll('[type=file]')) input.disabled=true;
     try {
       let response;
@@ -90,7 +102,7 @@ if (uploadBox) {
       status.textContent=window.tpText("Upload complete · Use @ to find files.");
     } catch(error) {status.textContent=error.message+window.tpText(" Remaining files: {count}").replace("{count}", pending.size);}
     finally {
-      reading=false;submit.disabled=!(pending.size || dirs.size);
+      reading=false;submit.disabled=!(pending.size || dirs.size);clear.disabled=false;clear.hidden=!(pending.size || dirs.size);
       for(const input of uploadBox.querySelectorAll('[type=file]')) input.disabled=false;
     }
   };

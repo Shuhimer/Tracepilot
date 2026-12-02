@@ -1,0 +1,37 @@
+:root {
+  --rail:light-dark(#f5f6f8,#202226);
+  --panel:light-dark(#fafbfc,#25272b);
+  --soft:light-dark(#e9ecf0,#31343a);
+  --line:light-dark(#dce0e5,#373a40);
+  --ink:light-dark(#242931,#e0e2e6);
+  --selected:light-dark(#e3edf9,#263b50);
+}
+.shell-icon {width:17px;height:17px;flex:none;vertical-align:middle}
+.app-header {padding-inline:clamp(12px,1.6vw,24px);background:var(--bg)}
+.app-header .preferences {gap:8px}
+.header-pref {display:inline-flex;align-items:center;gap:3px;padding-inline-start:7px;border:1px solid var(--line);border-radius:7px}
+.header-pref select {background:transparent;border:0;margin:0}
+.header-pref .shell-icon {width:15px;height:15px}
+.app-nav>a:has(.shell-icon),#mobile-navigation .app-nav>a:has(.shell-icon) {
+  display:flex;align-items:center;gap:10px;line-height:1.35;padding:8px 10px;color:var(--ink);
+}
+.app-nav>a .shell-icon {color:var(--muted)}
+.app-nav>a.nav-home::before {content:none}
+.app-nav>a.nav-home {border:1px solid var(--line);background:var(--bg)}
+.app-nav>a[aria-current],.app-nav .history a[aria-current] {background:var(--selected);color:var(--accent)}
+.app-nav>a[aria-current] .shell-icon {color:var(--accent)}
+.app-nav .admin-nav {border:0;margin-top:0}
+.app-nav>a[href*="shared"]:has(.shell-icon) {margin-top:12px}
+.app-nav .space-switch summary {position:relative;padding-right:30px}
+.space-switch summary::after {content:"";position:absolute;right:13px;top:50%;border:solid var(--muted);border-width:0 1.5px 1.5px 0;padding:2.5px;transform:rotate(45deg)}
+.space-switch[open] summary::after {transform:rotate(225deg)}
+#content .chat-heading>a {display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--muted);overflow-wrap:anywhere}
+#content .chat-heading>a:hover {color:var(--accent);text-decoration:underline}
+#content .branch-run button {background:transparent;color:var(--muted);border:1px solid var(--line);font-size:var(--text-label)}
+#content .branch-run button:hover {background:var(--soft);color:var(--ink)}
+#content .artifact-links button {border-color:color-mix(in srgb,var(--accent) 36%,var(--line));background:var(--selected);color:var(--accent)}
+@media(max-width:540px) {
+  .app-header .preferences {gap:4px}
+  .header-pref {padding-inline-start:0;border:0}
+  .header-pref .shell-icon {display:none}
+}

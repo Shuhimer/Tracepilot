@@ -41,6 +41,21 @@ def main():
             page.reload()
             assert page.locator("#ui-language").input_value() == preference
         prompt = page.get_by_role("textbox",name="메시지",exact=True)
+        assert page.locator("#live-mode").is_hidden()
+        def compose_label(label):
+            return page.evaluate("label => window.tpText(label)", label)
+
+        upload = page.get_by_role("button", name=compose_label("Upload files"), exact=True)
+        upload.focus()
+        upload.press("Enter")
+        assert page.locator("#chat-upload").is_visible()
+        page.keyboard.press("Escape")
+        assert upload.evaluate("element => document.activeElement === element")
+        prompt.fill("first line")
+        prompt.press("Shift+Enter")
+        prompt.type("second line")
+        prompt.press("Alt+Enter")
+        assert prompt.input_value() == "first line\nsecond line\n"
         prompt.fill("/skills")
         page.locator("#suggestions [role=option]").filter(has_text="/skills").click()
         assert page.locator("#tool-dialog").is_visible()
@@ -76,7 +91,7 @@ def main():
         page.get_by_role("option",name="에이전트 · 검토 담당").click()
         assert prompt.input_value()=='@agent:"검토 담당" '
         page.goto(host+f"/storage/{store}?folder=東京%20자료")
-        page.get_by_role("link", name="📄 " + quoted_filename.split("/")[-1]).click()
+        page.get_by_role("link", name=quoted_filename.split("/")[-1]).click()
         with page.expect_navigation():
             page.locator("#discuss-file").click()
         assert prompt.input_value() == reference + " 파일을 분석해 줘."
@@ -121,7 +136,7 @@ def main():
         command_queries.clear()
         prompt.fill("/reasoning high")
         with page.expect_navigation():
-            page.get_by_role("button",name="전송 ↑").click()
+            page.get_by_role("button", name=compose_label("Send"), exact=True).click()
         assert page.locator('[name=reasoning_effort]').input_value()=="high"
         with db() as c:
             assert c.execute("SELECT count(*) AS n FROM analysis_run WHERE session_id=%s",(path.split("/")[-1],)).fetchone()["n"]==0
@@ -137,17 +152,29 @@ def main():
           document.querySelector('#turns').append(turn);
           updateWorkStatus();
         }""")
+        delivery = page.get_by_role("combobox", name=compose_label("Message delivery"))
+        assert delivery.is_visible()
+        dock = page.locator(".composer-dock")
+        dock.evaluate("element => element.style.maxWidth = '320px'")
+        assert page.locator("#compose").evaluate("element => element.scrollWidth <= element.clientWidth")
+        assert upload.is_visible()
+        assert delivery.is_visible()
+        dock.evaluate("element => element.style.removeProperty('max-width')")
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.locator("#compose").evaluate("element => element.scrollWidth <= element.clientWidth")
+        assert upload.is_visible()
+        send = page.get_by_role("button", name=compose_label("Send"), exact=True)
         prompt.fill("hello live")
-        page.locator("#compose button[type=submit], #compose footer > button").last.click()
+        send.click()
         page.wait_for_function("() => document.querySelector('#live-send-status').textContent.includes('다시')")
         assert prompt.input_value()=="hello live"
-        page.locator("#compose footer > button").last.click()
+        send.click()
         page.wait_for_function("() => document.querySelector('[name=prompt]').value === ''")
         assert sent[0]["kind"]=="steer" and sent[0]["text"]=="hello live"
         assert sent[0]["key"]==sent[1]["key"]
-        page.locator("#live-mode").select_option("follow_up")
+        delivery.select_option("follow_up")
         prompt.fill("follow up")
-        page.locator("#compose footer > button").last.click()
+        send.click()
         page.wait_for_function("() => document.querySelector('[name=prompt]').value === ''")
         assert sent[2]["kind"]=="follow_up"
         page.locator(".live-ui button").click()
@@ -160,7 +187,10 @@ def main():
         prompt.press("Enter")
         page.wait_for_function("() => document.querySelector('[name=prompt]').value === ''")
         assert sent[4]["text"] == "/example.chart_v2 this month" and sent[4]["kind"] == "follow_up"
-        page.locator("#run-123").evaluate("e => e.remove()")
+        delivery.focus()
+        page.locator("#run-123").evaluate("element => { element.remove(); updateWorkStatus(); }")
+        assert delivery.is_hidden()
+        assert prompt.evaluate("element => document.activeElement === element")
         prompt.fill("")
         page.emulate_media(color_scheme="dark")
         page.locator("#theme").select_option("system")

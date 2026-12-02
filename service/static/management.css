@@ -1,0 +1,49 @@
+/* Shared rhythm for workspace lists and management screens. */
+.management-page,.connections,.system-settings{max-width:64rem}
+.management-page h1,.connections h1,.system-settings h1{margin:0 0 .35rem;line-height:1.2}
+.connections,.system-settings,.management-page{padding-block:8px}
+.connections-head p,.system-settings>p{color:var(--muted);margin:.4rem 0 0}
+.connections-head{gap:1rem}
+.connection-primary:hover{background:var(--button-hover)}
+.connection-filters a:hover,.connection-action:hover{background:var(--soft)}
+.connection-filters a:focus-visible,.connection-action:focus-visible,.connection-primary:focus-visible{outline-offset:2px}
+.connection-card{border-radius:10px}
+.connection-card .connection-action{margin-top:auto}
+.connection-actions{flex-wrap:wrap}
+.connection-editor :is(#mcp-fields,#a2a-fields){display:grid;gap:12px}
+.connection-editor :is(#mcp-fields,#a2a-fields) label,.connection-editor fieldset label{display:grid;gap:4px}
+.connection-editor fieldset{display:grid;gap:12px;padding:12px}
+.connection-editor fieldset fieldset{margin:0}
+.connection-editor .check{display:flex;align-items:center;gap:8px}
+.connection-dialog .connection-actions .delete-link{margin-left:auto}
+.skills-page .skill-card{padding:20px;margin:16px 0}
+.skill-card h2 small{display:inline-block;margin-inline-start:.35rem;font-weight:500;color:var(--muted)}
+.skill-card p{margin:.4rem 0;color:var(--muted)}
+.skill-card code{overflow-wrap:anywhere}
+.skill-card>form{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px}
+.skill-card summary{cursor:pointer;font-weight:600;color:var(--accent)}
+.skill-editor{display:grid;gap:12px;margin-top:14px}
+.skill-editor label{display:grid;gap:4px;font-weight:600}
+.skill-editor label small{font-weight:400}
+.skill-editor button{justify-self:start}
+.system-settings section{padding:20px;margin:16px 0}
+.system-settings section>p{color:var(--muted)}
+.system-counts{gap:16px 36px}
+.system-field{margin:20px 0}
+.admin-storage .storage-search{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:20px 0}
+.storage-search label{display:grid;gap:4px;font-weight:600;flex:1 1 18rem;max-width:30rem}
+.storage-search input{width:100%}
+.admin-storage .scroll{margin-top:0;padding:0}
+.admin-storage table{min-width:36rem}
+.admin-storage th{color:var(--muted);font-size:.85rem}
+.admin-storage :is(th,td){padding:12px 16px}
+.admin-storage .scroll>p{padding:0 16px;color:var(--muted)}
+.dashboard-page h1{margin-bottom:20px}
+.dashboard section{min-width:0}
+.dashboard .item:focus-visible{outline-offset:-2px}
+@container workspace (max-width:36rem){
+  .connection-actions .delete-link{margin-left:0;flex-basis:100%}
+  .system-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr))}
+  .skill-card>form{align-items:flex-start;flex-direction:column}
+}
+.connection-editor [hidden] {display:none !important}
