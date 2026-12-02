@@ -2,17 +2,25 @@
 {% set editable=g.is_admin or store.role in ("owner","editor") %}
 <div class="explorer-head"><h1>{{store.name}}</h1><div class="explorer-head-actions">
 {% if store.owner_id==g.owner %}<a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Clean up unreferenced files') }}</a>{% endif %}{% if store.role in ("owner","editor") %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>{{ tr('New chat in this space') }}</button></form>{% endif %}</div></div>
-{% if store.role=="owner" %}<details><summary>{{ tr('Share workspace') }}</summary>
+{% if store.role=="owner" %}<details id="sharing" class="workspace-sharing" {% if request.args.get('panel')=='sharing' %}open{% endif %}><summary>{{ tr('Share workspace') }}</summary>
 <p>{{ tr('Viewers can view and download files. Editors can also modify files and run analyses.') }}</p>
-<form method="post" action="{{url_for('share_workspace',sid=store.id)}}"><label>{{ tr('User ID ') }}<input name="member" required></label>
+<form class="share-add" method="post" action="{{url_for('share_workspace',sid=store.id)}}"><label>{{ tr('User ID ') }}<input name="member" required></label>
 <label>{{ tr('Permission ') }}<select name="role"><option value="viewer">{{ tr('View') }}</option><option value="editor">{{ tr('Edit and analyze') }}</option></select></label> <button>{{ tr('Save permission') }}</button></form>
-{% for grant in grants %}<form method="post" action="{{url_for('share_workspace',sid=store.id)}}">
-<input type="hidden" name="member" value="{{grant.member_id}}">{{grant.member_id}} · {{tr('Edit and analyze') if grant.role=='editor' else tr('View')}}
-<button name="role" value="remove">{{ tr('Remove access') }}</button></form>{% endfor %}</details>
+<h2>{{ tr('People with access') }}</h2>
+<ul class="share-list">{% for grant in grants %}<li>
+<strong class="share-member">{{grant.member_id}}</strong>
+<form class="share-permission" method="post" action="{{url_for('share_workspace',sid=store.id)}}">
+<input type="hidden" name="member" value="{{grant.member_id}}"><label><span class="share-label">{{ tr('Permission for {member}').format(member=grant.member_id) }}</span>
+<select name="role"><option value="viewer" {% if grant.role=='viewer' %}selected{% endif %}>{{ tr('View') }}</option><option value="editor" {% if grant.role=='editor' %}selected{% endif %}>{{ tr('Edit and analyze') }}</option></select></label>
+<button>{{ tr('Save permission') }}</button></form>
+<form method="post" action="{{url_for('share_workspace',sid=store.id)}}"><input type="hidden" name="member" value="{{grant.member_id}}"><button name="role" value="remove" aria-label="{{ tr('Remove access for {member}').format(member=grant.member_id) }}">{{ tr('Remove access') }}</button></form>
+</li>{% else %}<li>{{ tr('No one else has access yet.') }}</li>{% endfor %}</ul></details>
 {% elif store.role %}<p>{{ tr('Shared by {owner} · ').format(owner=store.owner_id) }}{{tr('Edit and analyze') if store.role=='editor' else tr('View')}}</p>{% endif %}
+{% if store.role=='owner' and not g.is_admin %}<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_owned_storage',sid=store.id)}}">
+<label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details>{% endif %}
 {% if g.is_admin %}<nav class="toolbar"><a href="{{url_for('admin_storage')}}">{{ tr('Manage all storage') }}</a><span>{{ tr('Owner') }} {{store.owner_id}}</span>
-<details><summary>{{ tr('Rename storage') }}</summary><form method="post" action="{{url_for('rename_storage',sid=store.id)}}">
-<label>{{ tr('Storage name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details></nav>{% endif %}
+<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_storage',sid=store.id)}}">
+<label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details></nav>{% endif %}
 <form class="explorer-search" method="get"><input type="hidden" name="folder" value="{{folder}}"><input type="search" name="find" value="{{query}}" placeholder="{{ tr('Find files in all folders') }}" aria-label="{{ tr('Search workspace files') }}"><button>{{ tr('Search') }}</button></form>
 {% if query %}<section class="file-results"><h2>{{ tr('Search results') }}</h2>{% for path in matches %}<a class="item" href="{{url_for('explore',sid=store.id,folder=path.rpartition('/')[0],select=path.rpartition('/')[2])}}">{{path}}</a>{% else %}<p>{{ tr('No matching files.') }}</p>{% endfor %}</section>{% endif %}
 <div class="toolbar file-navigation" aria-label="{{ tr('Folder navigation') }}">

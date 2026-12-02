@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% set titles={'home':tr('My workspace'),'files':tr('My files'),'chats':tr('Chats'),'reports':tr('Reports')} %}
+{% set titles={'home':tr('My workspace'),'files':tr('Workspaces'),'chats':tr('Chats'),'reports':tr('Reports')} %}
 {% block title %}{{titles[view]}}{% endblock %}
 {% block body %}
 <div class="management-page dashboard-page"><h1>{{titles[view]}}</h1>
@@ -7,10 +7,21 @@
 {% if view in ('home','chats') %}<section id="pending-questions" class="spaces" {% if not questions %}hidden{% endif %}><h2>{{ tr('Needs my answer · ') }}{{questions|length}}</h2>
 {% for q in questions %}<a class="item" href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}"><span>{{q.question}}<small>{{q.name}}</small></span><span>{{ tr('Answer') }}</span></a>{% endfor %}</section>{% endif %}
 {% if view in ('home','files') %}
-<section class="spaces"><h2>{{ tr('My storage') }}</h2>
-{% if not stores %}<p>{{ tr('Create storage and upload files to analyze.') }}</p>{% endif %}
-<form class="new-space" method="post" action="/storage"><input aria-label="{{ tr('Storage name') }}" name="name" placeholder="{{ tr('Storage name') }}" required maxlength="100"><button>{{ tr('Create') }}</button></form>
-{% for s in stores %}<a class="item" href="{{url_for('explore',sid=s.id)}}">{{s.name}}{{tr(" \u00b7 Shared workspace") if s.role in ("viewer","editor") else ""}}<span aria-hidden="true">›</span></a>{% endfor %}</section>{% endif %}
+<section class="workspace-create"><h2>{{ tr('Create workspace') }}</h2>
+<p>{{ tr('Create a space for your files. You can grant access to other users after creation.') }}</p>
+<form class="new-space" method="post" action="{{ url_for('storage') }}">
+<label for="workspace-name">{{ tr('Workspace name') }}</label>
+<input id="workspace-name" name="name" required maxlength="100" pattern=".*\S.*" placeholder="{{ tr('e.g. Quarterly analysis') }}">
+<button>{{ tr('Create workspace') }}</button></form></section>
+{% for is_owner,title in [(true,tr('My workspaces')),(false,tr('Shared with me'))] %}
+{% set group = (stores|selectattr('role','equalto','owner') if is_owner else stores|rejectattr('role','equalto','owner'))|list %}
+{% if is_owner or group %}<section class="workspace-list"><h2>{{ title }} <small>{{ group|length }}</small></h2>
+{% for s in group %}<a class="item" href="{{url_for('explore',sid=s.id)}}">
+<svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg>
+<span>{{ s.name }}{% if not is_owner %}<small>{{ tr('Owner') }} · {{ s.owner_id }}</small>{% endif %}</span>
+{% if not is_owner %}<small>{{ tr('Edit and analyze') if s.role=='editor' else tr('View') }}</small>{% endif %}<span aria-hidden="true">›</span></a>
+{% else %}<p>{{ tr('Your workspaces will appear here.') }}</p>{% endfor %}</section>{% endif %}
+{% endfor %}{% endif %}
 {% if view in ('home','chats') %}<section id="session-list"><h2>{{tr('Recent chats') if view=='home' else tr('All chats')}}</h2>
 {% for s in sessions %}<a class="item" data-status="{{s.status}}" href="{{url_for('conversation',sid=s.id)}}"><span>{{s.topic or tr('New chat')}}<small>{{tr('Needs my answer') if s.id in pending_sessions else {'running':tr('Running'),'queued':tr('Queued'),'succeeded':tr('Ready to review'),'failed':tr('Failed'),'canceled':tr('Canceled')}.get(s.status,tr('New chat'))}} · {{s.name}} · {{ tr('Expires {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}</small></span><span aria-hidden="true">›</span></a>
 {% else %}<p>{{ tr('Chats started in storage will appear here.') }}</p>{% endfor %}</section>{% endif %}

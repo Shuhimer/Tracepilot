@@ -6,7 +6,7 @@ Upload files to a TracePilot workspace, analyze them in a conversation, and revi
 
 ## First analysis: sales CSV
 
-1. In **My files**, enter a storage space name, create it, and open it. You can also use an existing personal space.
+1. In **Workspaces**, enter a name and select **Create workspace**. The file explorer opens immediately. To return later, choose the space under **My workspaces** or **Shared with me**.
 2. Upload the repository's example `examples/sales/sales.csv` using file selection or drag and drop. This file does not appear automatically on the TracePilot server; first prepare it on your computer.
 3. Select the file and choose **Chat about selected file**, or choose **New chat in this space**. You can also type `@` in the composer to find and select a file.
 4. For example, ask: `Analyze monthly sales totals and trends in @sales.csv, show a table and chart, and explain the calculation.` Select the file from the suggestions before sending.
@@ -63,6 +63,8 @@ A skill is a reusable set of Markdown instructions. For example, you can save a 
 The built-in `workspace-reports` skill guides report generation. The built-in `skill-creator` drafts skills. Each can be turned off. Personal skills in the web editor contain Markdown instructions; supporting programs or files used by those instructions must already be available to the worker or in the workspace.
 
 ## Files and permissions
+
+Owners can use **Rename workspace** in the file explorer. The new name appears in the workspace list and sidebar.
 
 Browse and search folders and upload or download files in a workspace. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
 

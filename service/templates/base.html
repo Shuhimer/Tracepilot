@@ -10,11 +10,11 @@
 {% set nav_spaces=sidebar_spaces if sidebar_spaces is defined else stores %}
 {% if nav_spaces is defined %}
 <details class="space-switch"><summary><small>{{ tr('Workspace') }}</small><strong>{{current.name if current else tr('Connect workspace')}}</strong></summary>
-<div><a href="/">{{ tr('Start a personal chat') }}</a>{% for space in nav_spaces %}<a href="{{url_for('home',space=space.id)}}">{{space.name}}{{tr(" \u00b7 Shared workspace") if space.role in ('viewer','editor') else ''}}</a>{% endfor %}<a href="/?view=files">{{ tr('Manage workspaces') }}</a></div></details>
+<div><a href="/">{{ tr('Start a personal chat') }}</a>{% for space in nav_spaces %}<a href="{{url_for('home',space=space.id)}}">{{space.name}}{{tr(" \u00b7 Shared workspace") if space.role in ('viewer','editor') else ''}}</a>{% endfor %}<a href="/?view=files#workspace-name">{{ tr('Create workspace') }}</a><a href="/?view=files">{{ tr('Manage workspaces') }}</a></div></details>
 {% endif %}
 {% set active = view|default({'home':'home','explore':'files','conversation':'chats','published':'reports','admin_storage':'admin','system_settings_page':'system'}.get(request.endpoint,'')) %}
 {% if request.endpoint=='explore' and g.is_admin and g.owner!=store.owner_id %}{% set active='admin' %}{% endif %}
-{% for key,label,href in [('home',tr('New chat'),url_for('home')),('files',tr('My files'),url_for('home',view='files')),('chats',tr('Chats'),url_for('home',view='chats')),('reports',tr('Reports'),url_for('home',view='reports'))] %}
+{% for key,label,href in [('home',tr('New chat'),url_for('home')),('files',tr('Workspaces'),url_for('home',view='files')),('chats',tr('Chats'),url_for('home',view='chats')),('reports',tr('Reports'),url_for('home',view='reports'))] %}
 <a class="nav-item nav-{{key}}" href="{{href}}"{% if active==key %} aria-current="page"{% endif %}><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{key}}"></use></svg>{{label}}</a>{% endfor %}
 <a href="{{url_for('manage_connections',scope='personal')}}"{% if request.endpoint=='manage_connections' and scope=='personal' %} aria-current="page"{% endif %}><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#connections"></use></svg>{{ tr('My connections') }}</a>
 <a href="/settings/skills"{% if request.path == '/settings/skills' %} aria-current="page"{% endif %}><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#skills"></use></svg>{{ tr('My skills') }}</a>

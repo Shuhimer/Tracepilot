@@ -134,7 +134,7 @@ def home():
 @app.post("/storage")
 def storage():
     name = request.form["name"].strip()
-    if not 0 < len(name) <= 100:
+    if not 0 < len(name) <= 100 or "\x00" in name:
         abort(400)
     with db() as c:
         store=c.execute("INSERT INTO personal_storage(owner_id,name) VALUES (%s,%s) RETURNING id", (g.owner,name)).fetchone()
@@ -177,7 +177,7 @@ def share_workspace(sid):
     role=request.form.get("role","")
     with db() as c:
         accessible_storage(c,sid,lock=True,owner_only=True)
-        if member==g.owner or role not in ("viewer","editor","remove") or not member or (role!="remove" and member not in users):
+        if member==g.owner or role not in ("viewer","editor","remove") or not member or "\x00" in member or (role!="remove" and member not in users):
             abort(400)
         if role=="remove":
             c.execute("DELETE FROM workspace_share WHERE storage_id=%s AND member_id=%s",(sid,member))
@@ -190,13 +190,14 @@ def share_workspace(sid):
                 failure_reason=%s
                 FROM analysis_session a WHERE r.session_id=a.id AND a.storage_id=%s
                 AND a.owner_id=%s AND r.status IN ('queued','running')""",(tr("Workspace analysis access was revoked."),sid,member))
-    return redirect(url_for("explore",sid=sid))
+    return redirect(url_for("explore",sid=sid,panel="sharing",_anchor="sharing"))
 
 
 @app.get("/admin/storage")
 def admin_storage():
     if not g.is_admin: abort(403)
     query=request.args.get("q","").strip()
+    if "\x00" in query: abort(400)
     with db() as c:
         stores=c.execute("""SELECT s.id,s.name,s.owner_id,count(f.path) AS files,
             coalesce(sum(f.size_bytes),0) AS bytes FROM personal_storage s
@@ -209,10 +210,19 @@ def admin_storage():
 @app.post("/admin/storage/<uuid:sid>/rename")
 def rename_storage(sid):
     if not g.is_admin: abort(403)
+    return rename_workspace(sid, owner_only=False)
+
+
+@app.post("/storage/<uuid:sid>/rename")
+def rename_owned_storage(sid):
+    return rename_workspace(sid, owner_only=True)
+
+
+def rename_workspace(sid, owner_only):
     name=request.form["name"].strip()
-    if not 0 < len(name) <= 100: abort(400)
+    if not 0 < len(name) <= 100 or "\x00" in name: abort(400)
     with db() as c:
-        accessible_storage(c,sid,lock=True)
+        accessible_storage(c,sid,lock=True,owner_only=owner_only)
         c.execute("UPDATE personal_storage SET name=%s WHERE id=%s",(name,sid))
     return redirect(url_for("explore",sid=sid))
 
@@ -237,7 +247,7 @@ def explore(sid):
         name=row["path"][len(prefix):]
         if "/" in name: dirs.add(name.split("/")[0])
         else: files.append(dict(row,name=name))
-    return render_template("files.html",store=store,grants=grants,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
+    return render_template("files.html",store=store,current=store,grants=grants,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
 def open_workspace_file(c,sid,path):

@@ -31,6 +31,19 @@ def main():
         os.environ["BLOB_ROOT"]=root
         loc=client.post("/storage",data={"name":"Shared CSV"},headers=owner).location
         sid=loc.split("/")[-1]
+        assert client.post("/storage",data={"name":"bad\x00name"},headers=owner).status_code==400
+        assert client.get("/admin/storage",headers=member).status_code==403
+        assert client.get("/admin/storage?q=bad%00query",headers=admin).status_code==400
+        assert client.post(f"/admin/storage/{sid}/rename",headers=member,data={"name":"Denied"}).status_code==403
+        assert client.post(f"/admin/storage/{sid}/rename",headers=admin,data={"name":"bad\x00name"}).status_code==400
+        assert client.post(f"/admin/storage/{sid}/rename",headers=admin,data={"name":"Shared CSV"}).status_code==302
+        assert client.post(loc+"/rename",headers=member,data={"name":"Denied"}).status_code==404
+        assert client.post(loc+"/rename",headers=admin,data={"name":"Denied"}).status_code==404
+        assert client.post(loc+"/rename",headers=owner,data={"name":"Renamed CSV"}).status_code==302
+        assert b"Renamed CSV" in client.get(loc,headers=owner).data
+        assert client.post(loc+"/rename",headers=owner,data={"name":"Shared CSV"}).status_code==302
+        assert client.post(loc+"/sharing",headers=admin,data={"member":"bob","role":"viewer"}).status_code==404
+        assert client.post(loc+"/sharing",headers=owner,data={"member":"bad\x00user","role":"remove"}).status_code==400
         def grant(role):
             return client.post(loc+"/sharing",headers=owner,data={"member":"bob","role":role})
         def message(path):
@@ -38,6 +51,7 @@ def main():
         assert client.post(loc+"/files",headers=owner,data={"file":(BytesIO(b"x"),"test.csv")}).status_code==302
         assert client.get(loc,headers=member).status_code==404
         assert grant("viewer").status_code==302
+        assert client.post(loc+"/rename",headers=member,data={"name":"Denied"}).status_code==404
         assert b"Shared CSV" in client.get("/?view=files",headers=member).data
         assert client.get(loc+"/download?path=test.csv",headers=member).data==b"x"
         assert client.post(loc+"/manage",headers=member,data={"action":"delete","source":"test.csv"}).status_code==404
@@ -45,6 +59,7 @@ def main():
         assert client.get(loc+"/cleanup",headers=member).status_code==404
         assert client.post(loc+"/sharing",headers=member,data={"member":"bob","role":"editor"}).status_code==404
         assert grant("editor").status_code==302
+        assert client.post(loc+"/rename",headers=member,data={"name":"Denied"}).status_code==404
         assert client.post(loc+"/manage",headers=member,data={"action":"mkdir","name":"분석"}).status_code==302
         path=client.post("/sessions",headers=member,data={"storage":sid}).location
         assert client.get(path,headers=member).status_code==200
