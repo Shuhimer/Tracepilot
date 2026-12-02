@@ -215,3 +215,48 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 .skill-draft form, .skill-draft label { display: grid; gap: .5rem; }
 .skill-draft form { gap: 1rem; }
 .skill-draft textarea { width: 100%; }
+
+#turns, #work-status {
+  max-inline-size: 48rem;
+  margin-inline: auto;
+}
+#turns .turn {
+  margin-block: 0;
+  padding-block: clamp(1rem, 3cqi, 2rem);
+}
+#turns .turn + .turn {
+  border-block-start: 1px solid var(--line);
+}
+#turns .user {
+  margin-block: 0 1.25rem;
+  padding: .65rem 1rem;
+  border-radius: 1rem 1rem .35rem 1rem;
+}
+#turns .response-label {
+  margin-block: .75rem .5rem;
+}
+#turns .prose > :first-child {
+  margin-block-start: 0;
+}
+#turns .prose > :last-child {
+  margin-block-end: 0;
+}
+#chat-workbench .welcome {
+  max-inline-size: 44rem;
+  margin: clamp(2rem, 15dvh, 9rem) auto 1.5rem;
+  padding-inline: 1rem;
+  text-wrap: balance;
+}
+#chat-workbench .welcome h2 {
+  font-size: clamp(1.5rem, 4cqi, 2.25rem);
+  letter-spacing: -.035em;
+  line-height: 1.2;
+}
+#chat-workbench .welcome p {
+  margin: .65rem 0 0;
+}
+@media (max-height: 450px) {
+  #chat-workbench .welcome {
+    margin-block: 1rem;
+  }
+}

@@ -19,18 +19,18 @@
 <form method="post" id="compose" action="{{url_for('submit',sid=session.id) if session else url_for('create_session')}}" data-space="{{current.id if current else ''}}">
 {% if not session and current %}<input type="hidden" name="storage" value="{{current.id}}">{% endif %}{% set selected=session.tool_settings if session else {} %}
 <div class="prompt-options">
-<label>{{ tr('Model ') }}<select name="model"><option value="">{{ tr('Shared default · ') }}{{default_model}}</option>
+<label class="composer-choice" title="{{ tr('Model ')|trim }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9"/></svg><select aria-label="{{ tr('Model ')|trim }}" name="model"><optgroup label="{{ tr('Shared default') }}"><option value="">{{default_model}}</option></optgroup>
 {% for id,label in catalog.models.items() %}<option value="{{id}}" {% if selected.model==id %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
-<label>{{ tr('Reasoning effort ') }}<select name="reasoning_effort">{% for value,label in [('',tr('Model default')),('low',tr('Low')),('medium',tr('Medium')),('high',tr('High'))] %}<option value="{{value}}" {% if selected.reasoning_effort==value %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
-<button id="open-tools" type="button" aria-haspopup="dialog">{{ tr('Tool settings') }}</button>
+<label class="composer-choice" title="{{ tr('Reasoning effort ')|trim }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17h4l3-10 4 13 3-9h4"/></svg><select aria-label="{{ tr('Reasoning effort ')|trim }}" name="reasoning_effort">{% for value,label in [('',tr('Model default')),('low',tr('Low')),('medium',tr('Medium')),('high',tr('High'))] %}<option value="{{value}}" {% if selected.reasoning_effort==value %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+<button id="open-tools" type="button" aria-haspopup="dialog" aria-label="{{ tr('Tool settings') }}" title="{{ tr('Tool settings') }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h10m4 0h2 M10 4v6m4 4v6"/></svg></button>
 {% if catalog.packages %}<details><summary>{{ tr('Extension packages') }}</summary>{% for id,label in catalog.packages.items() %}<label><input type="checkbox" name="packages" value="{{id}}" {% if id in selected.get('packages',[]) %}checked{% endif %}>{{label}}</label>{% endfor %}</details>{% endif %}
 </div><div id="suggestions" role="listbox" hidden aria-label="{{ tr('Input suggestions') }}"></div><input type="hidden" name="key" value="{{key}}">
 {%- set reference = request.args.get("reference", "")[:1024] -%}
 <div class="message-entry">
-<textarea aria-label="{{ tr('Message') }}" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="{{ tr('Enter a message · / commands · @ files and agents') }}" maxlength="16000">{% if not runs and reference %}{{ tr('Analyze this file: {file}').format(file='@"' ~ reference|replace('\\', '\\\\')|replace('"', '\\"') ~ '"') }}{% endif %}</textarea>
+<textarea aria-label="{{ tr('Message') }}" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="{{ tr('Message · / commands · @ mentions') }}" maxlength="16000">{% if not runs and reference %}{{ tr('Analyze this file: {file}').format(file='@"' ~ reference|replace('\\', '\\\\')|replace('"', '\\"') ~ '"') }}{% endif %}</textarea>
 <footer class="message-actions">
   <button type="button" id="show-upload" aria-haspopup="dialog" aria-label="{{ tr('Upload files') }}" title="{{ tr('Add to workspace') }}">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M4 16v4h16v-4"/></svg>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 13 6.5-6.5a2.4 2.4 0 0 1 3.4 3.4L10 17.8a4 4 0 0 1-5.7-5.7L13 3.4a5.6 5.6 0 0 1 7.9 7.9l-9 9"/></svg>
     <span>{{ tr('Upload files') }}</span>
   </button>
   <div class="message-delivery">
@@ -38,7 +38,7 @@
       <option value="steer">{{ tr('Steer current run') }}</option>
       <option value="follow_up">{{ tr('Queue follow-up') }}</option>
     </select>
-    <button type="submit" id="send-message">{{ tr('Send') }}
+    <button type="submit" id="send-message" title="{{ tr('Send') }}" aria-label="{{ tr('Send') }}">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
     </button>
   </div>
