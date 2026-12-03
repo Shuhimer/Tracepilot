@@ -5,6 +5,7 @@ from .file_limits import FILE_LIMIT, IO_CHUNK
 from io import BytesIO
 from .review import compare_reports
 from .charts import chart_view
+from datetime import datetime
 import re
 import mistune
 import nh3
@@ -22,6 +23,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, url_for
+from itsdangerous import BadSignature, URLSafeSerializer
+from werkzeug.exceptions import ServiceUnavailable
 from werkzeug.security import check_password_hash
 
 app = Flask(__name__)
@@ -101,7 +104,7 @@ def recent_sessions(c):
 
 @app.context_processor
 def page_sidebar():
-    if request.endpoint not in {"explore","admin_storage","published","manage_connections","manage_skills","system_settings_page"}: return {}
+    if request.endpoint not in {"explore","admin_storage","delete_inactive_storage","published","manage_connections","manage_skills","system_settings_page"}: return {}
     with db() as c:
         return {"sidebar_spaces":visible_stores(c),
                 "sessions":recent_sessions(c)}
@@ -120,15 +123,22 @@ def home():
             AND NOT EXISTS (SELECT 1 FROM analysis_run reply WHERE reply.session_id=a.id AND reply.request_key=r.id)
             ORDER BY r.created_at,r.id""",(g.owner,)).fetchall() if view in ("home","chats") else []
         pubs = c.execute("SELECT id,report->>'title' AS title FROM publication WHERE owner_id=%s OR %s=ANY(readers)", (g.owner,g.owner)).fetchall()
-        if view=="home": labels,defaults=catalog.available(c,g.owner)
+        pending_cleanup=c.execute("SELECT id,name FROM workspace_deletion WHERE owner_id=%s ORDER BY name,id",
+                                  (g.owner,)).fetchall() if view=="files" else []
+        if view=="home":
+            labels,defaults=catalog.available(c,g.owner)
+            space = request.args.get("space")
+            current = next((store for store in stores if str(store["id"]) == space or (not space and store["role"]=="owner" and store["is_personal_default"])), None)
+            if space and not current: abort(404)
+            if current and current["role"]=="viewer": return redirect(url_for("explore",sid=current["id"]))
+            if space:
+                current=accessible_storage(c,current["id"],analysis=True,read_lock=True)
+                record_workspace_access(c,current)
     if view == "home":
-        space = request.args.get("space")
-        current = next((store for store in stores if str(store["id"]) == space or (not space and store["role"]=="owner" and store["is_personal_default"])), None)
-        if space and not current: abort(404)
-        if current and current["role"]=="viewer": return redirect(url_for("explore",sid=current["id"]))
         return render_template("session.html", session=None, current=current, runs=[], key=uuid4(),
                                sessions=sessions, stores=stores, questions=questions,catalog=labels,defaults=defaults,default_model=defaults["model"])
-    return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs, questions=questions,pending_sessions={q["session_id"] for q in questions})
+    return render_template("home.html", view=view, stores=stores, sessions=sessions, pubs=pubs, questions=questions,
+                           pending_sessions={q["session_id"] for q in questions},pending_cleanup=pending_cleanup)
 
 
 @app.post("/storage")
@@ -150,7 +160,8 @@ def valid_path(value, empty=False):
 
 
 def visible_stores(c):
-    return c.execute("""SELECT s.*,a.role FROM personal_storage s JOIN workspace_access a ON a.storage_id=s.id
+    return c.execute("""SELECT s.*,a.role,t.last_active_at FROM personal_storage s JOIN workspace_access a ON a.storage_id=s.id
+                        JOIN workspace_activity t ON t.storage_id=s.id
                         WHERE a.member_id=%s ORDER BY s.name,s.id""",(g.owner,)).fetchall()
 
 
@@ -158,8 +169,8 @@ def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=Fal
     if lock:
         c.execute("SELECT id FROM personal_storage WHERE id=%s FOR NO KEY UPDATE",(sid,))
     row_lock=" FOR KEY SHARE OF s" if read_lock else ""
-    row=c.execute("""SELECT s.*,a.role FROM personal_storage s LEFT JOIN workspace_access a
-                     ON a.storage_id=s.id AND a.member_id=%s WHERE s.id=%s"""+row_lock,(g.owner,sid)).fetchone()
+    row=c.execute("""SELECT s.*,a.role,t.last_active_at FROM personal_storage s JOIN workspace_activity t ON t.storage_id=s.id
+                     LEFT JOIN workspace_access a ON a.storage_id=s.id AND a.member_id=%s WHERE s.id=%s"""+row_lock,(g.owner,sid)).fetchone()
     if not row: abort(404)
     role=row["role"]
     if owner_only:
@@ -170,6 +181,13 @@ def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=Fal
         allowed=g.is_admin or role in (("editor","owner") if edit else ("viewer","editor","owner"))
     if not allowed: abort(404)
     return row
+
+
+def record_workspace_access(c,store):
+    if request.method=="GET" and store["role"]:
+        row=c.execute("SELECT advance_workspace_activity(%s) AS last_active_at",(store["id"],)).fetchone()
+        if row["last_active_at"]:
+            store["last_active_at"]=row["last_active_at"]
 
 
 @app.post("/storage/<uuid:sid>/sharing")
@@ -197,17 +215,42 @@ def share_workspace(sid):
 @app.get("/admin/storage")
 def admin_storage():
     if not g.is_admin: abort(403)
-    query=request.args.get("q","").strip()
-    if "\x00" in query: abort(400)
+    query,inactive_days=storage_filters(request.args)
+    return render_admin_storage(query,inactive_days)
+
+
+def storage_filters(values):
+    query=values.get("q","").strip()
+    days=values.get("inactive_days","").strip()
+    if "\x00" in query or days and (not re.fullmatch(r"[0-9]{1,6}",days) or not int(days)):
+        abort(400)
+    return query,int(days) if days else None
+
+
+def inactive_storage_signer():
+    return URLSafeSerializer(os.environ["WORKER_SECRET"],salt=f"inactive-storage/{g.owner}")
+
+
+def render_admin_storage(query,inactive_days,cleanup_result=None):
     with db() as c:
         stores=c.execute("""SELECT * FROM (
             SELECT s.id,s.name,s.owner_id,count(f.path) AS files,
-                coalesce(sum(f.size_bytes),0) AS bytes,false AS deletion_pending
-            FROM personal_storage s LEFT JOIN workspace_file f ON f.storage_id=s.id GROUP BY s.id
-            UNION ALL SELECT id,name,owner_id,0,0,true FROM workspace_deletion
-            ) stores WHERE strpos(lower(name),lower(%s))>0 OR strpos(lower(owner_id),lower(%s))>0
-            ORDER BY owner_id,name,id""",(query,query)).fetchall()
-    return render_template("admin_storage.html",stores=stores,query=query)
+                coalesce(sum(f.size_bytes),0) AS bytes,false AS deletion_pending,t.last_active_at
+            FROM personal_storage s JOIN workspace_activity t ON t.storage_id=s.id
+            LEFT JOIN workspace_file f ON f.storage_id=s.id
+            WHERE (%s::int IS NULL OR t.last_active_at<=now()-make_interval(days=>%s))
+            GROUP BY s.id,t.last_active_at
+            UNION ALL SELECT id,name,owner_id,0,0,true,NULL FROM workspace_deletion
+            ) stores WHERE (strpos(lower(name),lower(%s))>0 OR strpos(lower(owner_id),lower(%s))>0)
+            ORDER BY CASE WHEN %s::int IS NOT NULL THEN last_active_at END NULLS LAST,owner_id,name,id""",
+                         (inactive_days,inactive_days,query,query,inactive_days)).fetchall()
+    if inactive_days:
+        signer=inactive_storage_signer()
+        for store in stores:
+            if store["deletion_pending"]: continue
+            store["cleanup_selection"]=signer.dumps([str(store["id"]),store["name"],store["owner_id"],
+                                                     store["last_active_at"].isoformat(),inactive_days])
+    return render_template("admin_storage.html",stores=stores,query=query,inactive_days=inactive_days,cleanup_result=cleanup_result)
 
 
 @app.post("/admin/storage/<uuid:sid>/rename")
@@ -219,43 +262,119 @@ def rename_storage(sid):
 @app.post("/admin/storage/<uuid:sid>/delete")
 def delete_storage(sid):
     if not g.is_admin: abort(403)
-    from botocore.exceptions import BotoCoreError, ClientError
+    return delete_single_storage(sid,owner_only=False)
 
+
+@app.post("/storage/<uuid:sid>/delete")
+def delete_owned_storage(sid):
+    return delete_single_storage(sid,owner_only=True)
+
+
+def lock_workspace_for_deletion(c,sid,owner_only=False):
+    return c.execute("""SELECT id,name,owner_id FROM personal_storage
+                        WHERE id=%s AND (NOT %s OR owner_id=%s) FOR UPDATE NOWAIT""",
+                    (sid,owner_only,g.owner)).fetchone()
+
+
+def stage_workspace_deletion(c,store,selection=None,inactive_days=None):
+    sid=store["id"]
+    if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status IN ('queued','running') LIMIT 1",(sid,)).fetchone():
+        return "busy"
+    # Chat submissions lock the session before checking workspace access.
+    c.execute("SELECT id FROM analysis_session WHERE storage_id=%s FOR UPDATE NOWAIT",(sid,))
+    if selection:
+        activity=c.execute("""SELECT last_active_at,last_active_at<=now()-make_interval(days=>%s) AS inactive
+                              FROM workspace_activity WHERE storage_id=%s FOR UPDATE NOWAIT""",
+                           (inactive_days,sid)).fetchone()
+        if not activity:
+            return "protected"
+        if activity["last_active_at"]!=selection["last_active_at"] or any(store[key]!=selection[key] for key in ("name","owner_id")):
+            return "changed"
+        if not activity["inactive"]:
+            return "protected"
+    c.execute("INSERT INTO workspace_deletion VALUES (%s,%s,%s)",(sid,store["name"],store["owner_id"]))
+    if not os.getenv("S3_BUCKET"):
+        c.execute("INSERT INTO workspace_pvc_cleanup VALUES (%s)",(sid,))
+    c.execute("DELETE FROM personal_storage WHERE id=%s",(sid,))
+    return "deleted"
+
+
+def check_workspace_confirmation(name,confirmed):
+    if name!=confirmed:
+        abort(400,description=tr("Enter the exact workspace name to confirm deletion."))
+
+
+def delete_single_storage(sid,owner_only):
     name=request.form.get("confirm_name")
     busy=tr("This workspace is busy. Try again after the analysis or other changes finish.")
     try:
         with db() as c:
-            store=c.execute("SELECT name,owner_id FROM personal_storage WHERE id=%s FOR UPDATE NOWAIT",(sid,)).fetchone()
+            store=lock_workspace_for_deletion(c,sid,owner_only)
             if store:
-                if store["name"]!=name:
-                    abort(400,description=tr("Enter the exact workspace name to confirm deletion."))
-                if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status IN ('queued','running') LIMIT 1",(sid,)).fetchone():
+                check_workspace_confirmation(store["name"],name)
+                if stage_workspace_deletion(c,store)=="busy":
                     abort(409,description=busy)
-                # Existing chat submissions lock the session before checking workspace access.
-                c.execute("SELECT id FROM analysis_session WHERE storage_id=%s FOR UPDATE NOWAIT",(sid,))
-                c.execute("INSERT INTO workspace_deletion VALUES (%s,%s,%s)",(sid,store["name"],store["owner_id"]))
-                if not os.getenv("S3_BUCKET"):
-                    c.execute("INSERT INTO workspace_pvc_cleanup VALUES (%s)",(sid,))
-                c.execute("DELETE FROM personal_storage WHERE id=%s",(sid,))
     except psycopg.errors.LockNotAvailable:
         abort(409,description=busy)
+    if not finish_workspace_deletion(sid,name,owner_only) and not store:
+        abort(404)
+    return redirect(url_for("home",view="files") if owner_only else url_for("admin_storage"))
+
+
+def finish_workspace_deletion(sid,name,owner_only=False):
+    from botocore.exceptions import BotoCoreError, ClientError
 
     # Commit the manifest deletion before removing objects. Keep the marker if any
     # object removal or commit fails, so another request can retry safely.
     try:
         with db() as c:
-            pending=c.execute("SELECT name FROM workspace_deletion WHERE id=%s FOR UPDATE",(sid,)).fetchone()
+            pending=c.execute("""SELECT name FROM workspace_deletion
+                                 WHERE id=%s AND (NOT %s OR owner_id=%s) FOR UPDATE""",
+                              (sid,owner_only,g.owner)).fetchone()
             if pending:
-                if pending["name"]!=name:
-                    abort(400,description=tr("Enter the exact workspace name to confirm deletion."))
+                check_workspace_confirmation(pending["name"],name)
                 blobs.remove_workspace(sid)
                 c.execute("DELETE FROM workspace_deletion WHERE id=%s",(sid,))
-            elif not store:
-                abort(404)
+            return bool(pending)
     except (OSError,BotoCoreError,ClientError):
         app.logger.exception("Workspace deletion object cleanup failed for %s",sid)
         abort(503,description=tr("Workspace access has ended. Retry file cleanup from the storage list."))
-    return redirect(url_for("admin_storage"))
+
+
+@app.post("/admin/storage/inactive/delete")
+def delete_inactive_storage():
+    if not g.is_admin: abort(403)
+    query,inactive_days=storage_filters(request.form)
+    selected=request.form.getlist("selected")
+    if not inactive_days or request.form.get("confirm")!="delete" or not 0<len(selected)<=100:
+        abort(400)
+    signer=inactive_storage_signer()
+    selections={}
+    try:
+        for value in selected:
+            id_text,name,owner_id,activity,days=signer.loads(value)
+            sid=UUID(id_text)
+            if days!=inactive_days or sid in selections: abort(400)
+            selections[sid]=dict(id=sid,name=name,owner_id=owner_id,last_active_at=datetime.fromisoformat(activity))
+    except (BadSignature,ValueError,TypeError):
+        abort(400)
+    items=[]
+    for sid,selection in selections.items():
+        try:
+            with db() as c:
+                store=lock_workspace_for_deletion(c,sid)
+                status=stage_workspace_deletion(c,store,selection,inactive_days) if store else "missing"
+            if status=="deleted":
+                finish_workspace_deletion(sid,selection["name"])
+        except psycopg.errors.LockNotAvailable:
+            status="busy"
+        except ServiceUnavailable:
+            status="failed"
+        items.append(dict(selection,status=status))
+    removed=sum(item["status"]=="deleted" for item in items)
+    failed=sum(item["status"]=="failed" for item in items)
+    result=dict(removed=removed,failed=failed,skipped=len(items)-removed-failed,items=items)
+    return render_admin_storage(query,inactive_days,result)
 
 
 @app.post("/storage/<uuid:sid>/rename")
@@ -277,7 +396,7 @@ def explore(sid):
     folder=valid_path(request.args.get("folder",""),empty=True)
     prefix=folder+"/" if folder else ""
     with db() as c:
-        store=accessible_storage(c,sid)
+        store=accessible_storage(c,sid,read_lock=True)
         grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"]=="owner" else []
         query=request.args.get("find","").strip()[:1024]
         matches=matching_files(c,sid,query) if query else []
@@ -286,6 +405,7 @@ def explore(sid):
         root_dirs=c.execute("""SELECT DISTINCT split_part(path,'/',1) AS name FROM (
             SELECT path FROM workspace_folder WHERE storage_id=%s UNION ALL
             SELECT path FROM workspace_file WHERE storage_id=%s AND strpos(path,'/')>0) paths ORDER BY name""",(sid,sid)).fetchall()
+        record_workspace_access(c,store)
     dirs={r["path"][len(prefix):].split("/")[0] for r in folders}
     files=[]
     for row in rows:
@@ -327,8 +447,10 @@ def file_response(opened,*,name=None,image=False):
 def download(sid):
     path=valid_path(request.args["path"])
     with db() as c:
-        accessible_storage(c,sid,read_lock=True)
-        return file_response(open_workspace_file(c,sid,path),name=PurePosixPath(path).name)
+        store=accessible_storage(c,sid,read_lock=True)
+        response=file_response(open_workspace_file(c,sid,path),name=PurePosixPath(path).name)
+        record_workspace_access(c,store)
+        return response
 
 
 def raster(data):
@@ -371,7 +493,6 @@ def referenced_blobs(c,sid):
 def cleanup_storage(sid):
     import heapq
     from botocore.exceptions import BotoCoreError, ClientError
-    from itsdangerous import BadSignature, URLSafeSerializer
     signer=URLSafeSerializer(os.environ["WORKER_SECRET"],salt=f"cleanup/{sid}/{g.owner}")
     with db() as c:
         store=accessible_storage(c,sid,owner_only=True,lock=True)
@@ -928,9 +1049,12 @@ def conversation(sid):
                 else:
                     separator="" if kind=="text" else "\n"
                     run["events"].append({"kind":kind,"body":separator.join(event["body"] for event in group)})
+        if request.args.get("fragment")!="1":
+            current=accessible_storage(c,session["storage_id"],analysis=True,read_lock=True)
+            record_workspace_access(c,current)
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session),200,{"X-More-Turns":str(int(more))}
-    return render_template("session.html", session=session, more=more, current={"id":session["storage_id"],"name":session["name"]}, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
+    return render_template("session.html", session=session, more=more, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
 
 
 @app.post("/runs/<uuid:rid>/cancel")

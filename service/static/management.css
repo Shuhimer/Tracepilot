@@ -83,3 +83,9 @@
   .admin-storage td[data-label]::before {content:attr(data-label);min-width:5rem;color:var(--muted)}
   .admin-storage td:last-child {justify-content:flex-end}
 }
+
+.workspace-record {display:flex;gap:.75rem;align-items:center;justify-content:space-between;border-top:1px solid var(--line)}
+.workspace-record .item {flex:1;min-width:0;border:0}
+.workspace-record time {font-variant-numeric:tabular-nums}
+.workspace-record .workspace-remove {flex:none;background:transparent;color:var(--muted)}
+.workspace-record .workspace-remove:hover {color:light-dark(#9e3436,#ffadad)}

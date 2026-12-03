@@ -1,11 +1,13 @@
 """Exercise workspace grants and revocation against a dedicated migrated database."""
 import base64
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from io import BytesIO
 import os
 import tempfile
 from unittest.mock import patch
 from uuid import uuid4
+from flask import template_rendered
 from kubernetes.client.exceptions import ApiException
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import BadRequest
@@ -135,6 +137,128 @@ def delete_s3_personal_workspace(client, owner, admin):
         assert new["storage_id"]!=sid
 
 
+@contextmanager
+def rendered_context():
+    contexts=[]
+
+    def record(sender, template, context, **kwargs):
+        contexts.append(context)
+
+    with template_rendered.connected_to(record,app):
+        yield contexts
+
+
+def owner_delete_workspace(client,owner,member,admin):
+    name="Owner removes workspace"
+    loc=client.post("/storage",data={"name":name},headers=owner).location
+    endpoint=loc+"/delete"
+    confirmation={"confirm_name":name}
+    assert client.post(loc+"/sharing",headers=owner,data={"member":"bob","role":"editor"}).status_code==302
+    for actor in (member,admin):
+        assert client.post(endpoint,headers=actor,data=confirmation).status_code==404
+    assert client.post(endpoint,headers=owner,data={"confirm_name":name+" "}).status_code==400
+    assert client.post(endpoint,headers={**owner,"Origin":"https://elsewhere"},data=confirmation).status_code==403
+    with patch.object(blobs,"remove_workspace",side_effect=OSError("fixture object storage failure")):
+        assert client.post(endpoint,headers=owner,data=confirmation).status_code==503
+    for actor in (owner,member,admin):
+        assert client.get(loc,headers=actor).status_code==404
+        with rendered_context() as pages:
+            assert client.get("/?view=files",headers=actor).status_code==200
+        assert [row["name"] for row in pages[0]["pending_cleanup"]]==([name] if actor is owner else [])
+    assert client.post(endpoint,headers=member,data=confirmation).status_code==404
+    assert client.post(endpoint,headers=owner,data=confirmation).location=="/?view=files"
+    assert client.post(endpoint,headers=owner,data=confirmation).status_code==404
+
+
+def inactive_workspace_cleanup(client,owner,member,admin):
+    def create(name):
+        return client.post("/storage",data={"name":name},headers=owner).location.split("/")[-1]
+
+    def old(*ids):
+        with db() as c:
+            c.execute("UPDATE workspace_activity SET last_active_at=now()-interval '120 days' WHERE storage_id=ANY(%s::uuid[])",(list(ids),))
+
+    def activity(sid):
+        with db() as c:
+            return c.execute("SELECT last_active_at FROM workspace_activity WHERE storage_id=%s",(sid,)).fetchone()["last_active_at"]
+
+    unused=create("Inactive cleanup")
+    reopened=create("Inactive cleanup")
+    fresh=create("Inactive cleanup")
+    busy=create("Inactive cleanup busy")
+    locked=create("Inactive cleanup locked")
+    failed=create("Inactive cleanup failure")
+    changed=create("Inactive cleanup changed")
+    path=f"/storage/{reopened}"
+    assert client.post(path+"/files",headers=owner,data={"file":(BytesIO(b"x"),"example.csv")}).status_code==302
+    assert client.post(path+"/sharing",headers=owner,data={"member":"bob","role":"viewer"}).status_code==302
+    chat=client.post("/sessions",headers=owner,data={"storage":reopened}).location
+    busy_chat=client.post("/sessions",headers=owner,data={"storage":busy}).location
+    assert client.post(busy_chat,headers=owner,data={"key":str(uuid4()),"prompt":"queued"}).status_code==302
+    old(unused,reopened,busy,locked,failed,changed)
+    before=activity(reopened)
+    for url,actor in (("/?view=files",member),("/?view=chats",owner),("/admin/storage",admin),
+                      (path,admin),(chat+"?fragment=1",owner)):
+        assert client.get(url,headers=actor).status_code==200
+        assert activity(reopened)==before
+    assert client.get(path+"/download?path=missing.csv",headers=member).status_code==404
+    assert activity(reopened)==before
+    for url,actor in ((path,member),(path+"/download?path=example.csv",member),(chat,owner),
+                      (f"/?space={reopened}",owner)):
+        old(reopened)
+        before=activity(reopened)
+        assert client.get(url,headers=actor).status_code==200
+        assert activity(reopened)>before
+    old(reopened)
+
+    assert client.get("/admin/storage?inactive_days=0",headers=admin).status_code==400
+    with rendered_context() as pages:
+        assert client.get("/admin/storage?q=inactive+cleanup&inactive_days=90",headers=admin).status_code==200
+    candidates={str(row["id"]):row["cleanup_selection"] for row in pages[0]["stores"]}
+    assert set(candidates)=={unused,reopened,busy,locked,failed,changed}
+
+    endpoint="/admin/storage/inactive/delete"
+
+    def delete(selected,actor=admin,days="90",confirmation="delete"):
+        data=MultiDict([("inactive_days",days),("confirm",confirmation),("q","inactive cleanup")])
+        for value in selected:
+            data.add("selected",value)
+        return client.post(endpoint,headers=actor,data=data)
+
+    selected=list(candidates.values())
+    assert delete(selected,member).status_code==403
+    assert delete(selected,days="89").status_code==400
+    assert delete(selected,confirmation="").status_code==400
+    assert delete([candidates[unused],"tampered"]).status_code==400
+    assert delete([candidates[unused]]*2).status_code==400
+    assert delete([candidates[unused]]*101).status_code==400
+    assert activity(unused)
+    assert client.get(path,headers=member).status_code==200
+    # The snapshot also protects a change where the current activity is still old.
+    with db() as c:
+        c.execute("UPDATE workspace_activity SET last_active_at=last_active_at+interval '1 second' WHERE storage_id=%s",(changed,))
+    remove_workspace=blobs.remove_workspace
+
+    def fail_one(sid):
+        if str(sid)==failed:
+            raise OSError("fixture object storage failure")
+        remove_workspace(sid)
+
+    with db() as c:
+        c.execute("SELECT storage_id FROM workspace_activity WHERE storage_id=%s FOR UPDATE",(locked,))
+        with patch.object(blobs,"remove_workspace",side_effect=fail_one),rendered_context() as pages:
+            assert delete(selected).status_code==200
+    result=pages[0]["cleanup_result"]
+    assert (result["removed"],result["skipped"],result["failed"])==(1,4,1)
+    assert {str(item["id"]):item["status"] for item in result["items"]}=={
+        unused:"deleted",reopened:"changed",changed:"changed",busy:"busy",locked:"busy",failed:"failed"}
+    assert client.get(f"/storage/{unused}",headers=owner).status_code==404
+    assert client.get(f"/storage/{fresh}",headers=owner).status_code==200
+    assert client.get(path+"/download?path=example.csv",headers=member).data==b"x"
+    assert client.post(f"/admin/storage/{failed}/delete",headers=admin,
+                       data={"confirm_name":"Inactive cleanup failure"}).status_code==302
+
+
 def main():
     os.environ.setdefault("MODEL_URL","http://localhost/unused")
     original=MultiDict({"url":"https://old.example","model_id":"m","token":"fixture"})
@@ -217,7 +341,9 @@ def main():
         assert b"Shared CSV" not in client.get("/?view=files",headers=member).data
         delete_workspace(client,owner,member,admin)
         delete_s3_personal_workspace(client,owner,admin)
-    print("Workspace roles, session revocation, admin deletion and cleanup retry passed.")
+        owner_delete_workspace(client,owner,member,admin)
+        inactive_workspace_cleanup(client,owner,member,admin)
+    print("Workspace roles, session revocation, owner deletion, inactive cleanup and cleanup retry passed.")
 
 
 if __name__=="__main__":

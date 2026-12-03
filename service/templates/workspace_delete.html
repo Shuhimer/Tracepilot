@@ -1,0 +1,7 @@
+<dialog id="delete-workspace" aria-labelledby="delete-workspace-title">
+<h2 id="delete-workspace-title">{{ tr('Delete workspace') }}</h2>
+<p data-impact>{{ tr('This permanently removes workspace files, chats, sharing permissions and linked published reports.') }}</p>
+<dl><dt>{{ tr('Workspace') }}</dt><dd data-field="name"></dd><dt>{{ tr('Owner') }}</dt><dd data-field="owner"></dd></dl>
+<form method="post"><label>{{ tr('Enter the workspace name to confirm') }}<input name="confirm_name" required autocomplete="off" spellcheck="false"></label>
+<p role="alert"></p><footer><button type="button" data-cancel>{{ tr('Cancel') }}</button><button type="submit" disabled>{{ tr('Delete workspace') }}</button></footer></form></dialog>
+<script src="/static/workspace-delete.js" defer></script>

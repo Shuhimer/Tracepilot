@@ -77,6 +77,10 @@ Owners can grant permissions to existing user IDs or revoke sharing in **Share w
 | View | View and download files |
 | Administrator | Manage all storage spaces and shared connections |
 
+**Workspaces** shows the last activity in your browser’s time zone. Creating a space, opening it as a member, downloading a file, and changes to files, conversations, analyses or sharing update the time. Viewing the workspace list and background polling leave it unchanged. Owners can choose **Delete** beside their own workspace and confirm its name. Shared members can see the timestamp.
+
+For bulk cleanup, administrators enter an **Inactive for at least (days)** filter in **Manage all storage**, review the candidates and select up to 100. Confirm the selected count. Each workspace is checked again. The results show which were removed and which were skipped, including spaces used since the list was loaded or running a job. This is a manual operation. Existing workspaces begin their first observation window when migration 023 runs.
+
 Administrators can delete a workspace in **Manage all storage**. Check its owner and enter the workspace name to confirm. Deletion removes files, conversations, access grants and linked publications. Wait for queued or running work to finish first. If object storage is unavailable, the workspace closes and **Retry cleanup** remains available in the list. Reports whose source conversations had already expired before migration 022 may have no workspace link.
 
 Conversations and run histories belong to the account that created them. If edit permission is revoked or reduced to view, you cannot access even your own analysis conversations in that space; queued jobs are canceled and later results from running jobs are prevented from being applied. If edit permission is restored within the retention period, you can reopen the conversations. Data already downloaded or sent to external tools cannot be recalled.
