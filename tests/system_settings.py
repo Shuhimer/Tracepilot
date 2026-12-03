@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest.mock import patch
+from uuid import uuid4
 
 from cancel_run import auth
 from smoke import app, db
@@ -38,6 +39,22 @@ def main():
     with patch.dict("os.environ", {"MAX_JOBS": "99"}), db() as c:
         assert current_settings(c) == {"revision": 1, "max_runtimes": int(results[303]),
                                        "analysis_timeout_seconds": 180, "probe_timeout_seconds": 30}
+    with db() as c:
+        storage=c.execute("INSERT INTO personal_storage(owner_id,name) VALUES ('alice','Diagnostics fixture') RETURNING id").fetchone()["id"]
+        sid=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES ('alice',%s) RETURNING id",(storage,)).fetchone()["id"]
+        c.execute("""INSERT INTO analysis_run(storage_id,session_id,request_key,prompt,status,created_at,started_at,
+                     worker_started_at,execution_started_at,first_text_at,finalizing_at,finished_at)
+                     VALUES (%s,%s,%s,'completed','succeeded',now()-interval '20s',now()-interval '18s',
+                     now()-interval '16s',now()-interval '14s',now()-interval '10s',now()-interval '2s',now())""",
+                  (storage,sid,uuid4()))
+        rid=c.execute("""INSERT INTO analysis_run(storage_id,session_id,request_key,prompt,status,startup_reason)
+                     VALUES (%s,%s,%s,'private prompt','running','image_pull_error') RETURNING id""",
+                  (storage,sid,uuid4())).fetchone()["id"]
+    diagnostics=client.get(url,headers=admin)
+    assert diagnostics.status_code==200
+    assert f"run-{rid}".encode() in diagnostics.data and b"Image pull failed" in diagnostics.data
+    assert b"Successful runs measured in the past 24 hours: 1." in diagnostics.data and b"10.0</dd>" in diagnostics.data
+    assert b"private prompt" not in diagnostics.data
     print("Admin authorization, deployment defaults, range validation, concurrent updates and persistence passed.")
 
 

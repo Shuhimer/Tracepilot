@@ -66,7 +66,8 @@ def main():
     with db() as c:
         c.execute('INSERT INTO workspace_file(storage_id,path,blob,size_bytes) VALUES (%s,%s,%s,1)', (storage,'file.txt',original_blob))
         c.execute('INSERT INTO workspace_change(run_id,path,blob,size_bytes) VALUES (%s,%s,%s,2)', (rid,'file.txt',staged_blob))
-        c.execute("UPDATE analysis_run SET job_uid='cancel-job',pending_transcript='new checkpoint' WHERE id=%s", (rid,))
+        c.execute("""UPDATE analysis_run SET job_uid='cancel-job',pending_transcript='new checkpoint',
+            startup_reason='worker_starting' WHERE id=%s""", (rid,))
     url = f'/runs/{rid}/cancel'
     assert client.post(url,headers=other).status_code == 404
     assert client.post(url,headers=admin).status_code == 404
@@ -84,6 +85,7 @@ def main():
     assert cluster.attempts >= 2 and cluster.job is None
     assert row(rid)['status'] == 'canceled'
     with db() as c:
+        assert c.execute('SELECT startup_reason FROM analysis_run WHERE id=%s',(rid,)).fetchone()['startup_reason'] is None
         assert c.execute('SELECT transcript FROM analysis_session WHERE id=%s',(session,)).fetchone()['transcript'] == 'original checkpoint'
         assert c.execute('SELECT blob FROM workspace_file WHERE storage_id=%s AND path=%s',(storage,'file.txt')).fetchone()['blob'] == original_blob
         assert not c.execute('SELECT 1 FROM workspace_change WHERE run_id=%s',(rid,)).fetchone()

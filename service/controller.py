@@ -3,12 +3,61 @@ import os
 import time
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
+from urllib3.exceptions import HTTPError
 from .app import db, token
 from .branches import checkpoint_id
+from .run_files import capture_outputs
 from .i18n import tr, set_language
 from .system_settings import RUNTIME_ADMISSION_LOCK, current_settings
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
+
+STARTUP_WAIT_REASONS = {
+    "ErrImagePull": "image_pull_error",
+    "ImagePullBackOff": "image_pull_error",
+    "ErrImageNeverPull": "image_pull_error",
+    "InvalidImageName": "image_pull_error",
+    "CreateContainerConfigError": "container_error",
+    "CreateContainerError": "container_error",
+    "RunContainerError": "container_error",
+    "CrashLoopBackOff": "container_error",
+}
+
+
+def pod_startup_reason(status):
+    if not status:
+        return "scheduling"
+    scheduled = next((condition for condition in status.conditions or [] if condition.type == "PodScheduled"), None)
+    if scheduled and scheduled.status == "False":
+        return "unschedulable" if scheduled.reason == "Unschedulable" else "scheduling"
+    containers = list(status.init_container_statuses or [])
+    containers.extend(container for container in status.container_statuses or [] if container.name == "analysis")
+    for container in containers:
+        waiting = container.state.waiting if container.state else None
+        if waiting and waiting.reason in STARTUP_WAIT_REASONS:
+            return STARTUP_WAIT_REASONS[waiting.reason]
+    if status.phase == "Running":
+        return "worker_starting"
+    return "container_setup" if scheduled and scheduled.status == "True" else "scheduling"
+
+
+def observe_startup_pods(core):
+    list_pods = getattr(core, "list_namespaced_pod", None)
+    if not list_pods:
+        return None
+    try:
+        pods = list_pods(ns, label_selector="app=analysis-run", _request_timeout=2).items
+    except (ApiException, HTTPError):
+        # Reconciliation still works when Pod reads are unavailable or forbidden.
+        return None
+    observed = {}
+    for pod in pods:
+        if pod.metadata.deletion_timestamp or (pod.status and pod.status.phase in ("Succeeded", "Failed")):
+            continue
+        owner = next((ref for ref in pod.metadata.owner_references or [] if ref.controller and ref.kind == "Job"), None)
+        if owner and owner.name.startswith("run-"):
+            observed[(owner.name, owner.uid)] = pod_startup_reason(pod.status)
+    return observed
 
 
 def ensure(create, body):
@@ -78,11 +127,11 @@ def reconcile_cancellation(c, batch, rid, name, job):
         pending_transcript=NULL,pending_folders=NULL,failure_reason=NULL WHERE id=%s""", (rid,))
 
 
-def reconcile(core, batch, rid):
+def reconcile(core, batch, rid, startup_pods=None):
     name = "run-" + str(rid)
     with db() as c:
         run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, cancel_requested,
-            pending_transcript, pending_folders, tool_settings
+            pending_transcript, pending_folders, tool_settings, worker_started_at, startup_reason
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
@@ -118,8 +167,11 @@ def reconcile(core, batch, rid):
         if job and run["job_uid"] in (None, uid):
             terminal = {x.type for x in (job.status.conditions if job.status else []) or [] if x.status == "True"}
             if not terminal.intersection({"Complete", "Failed"}):
-                if not run["job_uid"]:
-                    c.execute("UPDATE analysis_run SET job_uid=%s WHERE id=%s", (uid, rid))
+                startup_reason = run["startup_reason"]
+                if startup_pods is not None and run["worker_started_at"] is None and not run["access_revoked"]:
+                    startup_reason = startup_pods.get((name, uid), "awaiting_pod")
+                if not run["job_uid"] or startup_reason != run["startup_reason"]:
+                    c.execute("UPDATE analysis_run SET job_uid=%s,startup_reason=%s WHERE id=%s", (uid,startup_reason,rid))
                 return
             deadline=any(getattr(x,"reason",None)=="DeadlineExceeded" and x.status=="True" for x in job.status.conditions or [])
             reason=(tr("The analysis Job timed out.") if deadline else
@@ -133,6 +185,7 @@ def reconcile(core, batch, rid):
         if not success:
             c.execute("UPDATE analysis_run SET failure_reason=COALESCE(failure_reason,%s) WHERE id=%s",(reason,rid))
         if success:
+            capture_outputs(c, rid, run["storage_id"])
             c.execute("""DELETE FROM workspace_file f USING workspace_change d
                 WHERE d.run_id=%s AND d.blob IS NULL AND f.storage_id=%s AND f.path=d.path""",(rid,run["storage_id"]))
             c.execute("""INSERT INTO workspace_file(storage_id,path,blob,size_bytes)
@@ -255,13 +308,16 @@ def check_probes(core, batch, capacity=None):
 def tick(core,batch):
     with db() as c:
         c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
-        running = c.execute("SELECT id FROM analysis_run WHERE status='running'").fetchall()
+        running = c.execute("""SELECT id, worker_started_at IS NULL AND NOT cancel_requested
+            AND NOT access_revoked AND job_uid IS NOT NULL AS observe_startup
+            FROM analysis_run WHERE status='running'""").fetchall()
         probing=c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind='servers' AND status='running'").fetchone()["n"]
         if len(running) + probing < current_settings(c)["max_runtimes"]:
             running += c.execute("SELECT id FROM claim_analysis()").fetchall()
+    startup_pods = observe_startup_pods(core) if any(run.get("observe_startup") for run in running) else None
     for run in running:
         try:
-            reconcile(core, batch, run["id"])
+            reconcile(core, batch, run["id"], startup_pods)
         except Exception:
             logging.exception("Could not reconcile run %s", run["id"])
     cleanup_jobs(batch)

@@ -1,6 +1,7 @@
 from .i18n import tr, get_language, set_language, init_app
 from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, run_rpc, system_settings, user_skills
 from .model_usage import StreamUsage
+from . import run_files
 from .file_limits import FILE_LIMIT, IO_CHUNK
 from io import BytesIO
 from .review import compare_reports
@@ -415,12 +416,16 @@ def explore(sid):
     return render_template("files.html",store=store,current=store,grants=grants,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
-def open_workspace_file(c,sid,path):
-    row=c.execute("SELECT f.blob,d.csv_text FROM workspace_file f LEFT JOIN dataset d ON d.id=f.legacy_id WHERE f.storage_id=%s AND f.path=%s",(sid,path)).fetchone()
+def open_manifest_file(sid,row):
     if not row: abort(404)
     if row["blob"]: return blobs.open_blob(sid,row["blob"])
     data=row["csv_text"].encode()
     return BytesIO(data),len(data)
+
+
+def open_workspace_file(c,sid,path):
+    row=c.execute("SELECT f.blob,d.csv_text FROM workspace_file f LEFT JOIN dataset d ON d.id=f.legacy_id WHERE f.storage_id=%s AND f.path=%s",(sid,path)).fetchone()
+    return open_manifest_file(sid,row)
 
 
 def file_response(opened,*,name=None,image=False):
@@ -912,6 +917,62 @@ def preview_items(run,rows):
     return items
 
 
+def authorized_file_run(c,rid):
+    row=c.execute("""SELECT r.storage_id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>clock_timestamp()""",(rid,g.owner)).fetchone()
+    if not row: abort(404)
+    # Serialize with revocation, workspace deletion and object cleanup, then recheck access.
+    c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE",(row["storage_id"],))
+    run=c.execute("""SELECT r.id,r.session_id,r.storage_id,r.created_at,r.status,r.cancel_requested,r.prompt,r.report,r.interaction,
+        r.input_manifest_captured,r.run_model_id AS model_id,r.run_reasoning_effort AS reasoning_effort,a.dataset_id
+        FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>clock_timestamp()""",(rid,g.owner)).fetchone()
+    if not run: abort(404)
+    return run
+
+
+@app.get("/runs/<uuid:rid>/files")
+def run_file_details(rid):
+    with db() as c:
+        run=authorized_file_run(c,rid)
+        baseline=c.execute("""SELECT id,created_at,input_manifest_captured FROM analysis_run
+            WHERE session_id=%s AND status='succeeded' AND (created_at,id)<(%s,%s)
+            ORDER BY created_at DESC,id DESC LIMIT 1""",(run["session_id"],run["created_at"],rid)).fetchone()
+        inputs=run_files.inputs(c,run,baseline) if run["input_manifest_captured"] else []
+        outputs=run_files.outputs(c,[rid],run["storage_id"]).get(rid,[]) if run["status"]=="succeeded" else []
+        preview_rows=c.execute("SELECT path,kind,revision FROM run_preview WHERE run_id=%s ORDER BY path",(rid,)).fetchall()
+        previews=preview_items(run,preview_rows)
+        record_workspace_access(c,accessible_storage(c,run["storage_id"],analysis=True))
+    return render_template("run_files.html",run=run,baseline=baseline,inputs=inputs,outputs=outputs,previews=previews)
+
+
+@app.get("/runs/<uuid:rid>/files/download")
+def run_file_download(rid):
+    from botocore.exceptions import ClientError
+
+    path=valid_path(request.args["path"])
+    with db() as c:
+        run=authorized_file_run(c,rid)
+        if run["status"]!="succeeded": abort(404)
+        row=c.execute("""SELECT d.blob,f.blob AS current_blob FROM run_output_file d LEFT JOIN workspace_file f
+            ON f.storage_id=%s AND f.path=d.path WHERE d.run_id=%s AND d.path=%s AND d.blob IS NOT NULL""",
+            (run["storage_id"],rid,path)).fetchone()
+        if not row: abort(404)
+        if row["blob"]!=row["current_blob"]:
+            abort(409,description=tr("This file version is no longer at its workspace path."))
+        try:
+            opened=blobs.open_blob(run["storage_id"],row["blob"])
+        except FileNotFoundError:
+            abort(404,description=tr("This file version is unavailable."))
+        except ClientError as error:
+            if error.response.get("Error",{}).get("Code") in ("NoSuchKey","404"):
+                abort(404,description=tr("This file version is unavailable."))
+            raise
+        response=file_response(opened,name=PurePosixPath(path).name)
+        record_workspace_access(c,accessible_storage(c,run["storage_id"],analysis=True))
+        return response
+
+
 @app.get("/runs/<uuid:rid>/preview")
 def preview_content(rid):
     path=valid_path(request.args["path"])
@@ -996,6 +1057,45 @@ def stage_preview(rid):
     return "",204
 
 
+def add_run_lifecycle(c, runs):
+    queue_reason = None
+    if any(run["status"] == "queued" and not run["workspace_busy"] for run in runs):
+        capacity = system_settings.current_settings(c)["max_runtimes"]
+        occupied = c.execute("""SELECT (SELECT count(*) FROM analysis_run WHERE status='running') +
+            (SELECT count(*) FROM connection_probe WHERE kind='servers' AND status='running') AS total""").fetchone()["total"]
+        if capacity == 0:
+            queue_reason = "runtimes_paused"
+        elif occupied >= capacity:
+            queue_reason = "runtime_capacity"
+        else:
+            queue_reason = "awaiting_admission"
+
+    for run in runs:
+        status = run["status"]
+        active = status in ("queued", "running")
+        end = run["observed_at"] if active else run["finished_at"]
+        run["elapsed_seconds"] = max(0, int((end - run["created_at"]).total_seconds())) if end else None
+        phase, reason = status, None
+        if status == "queued":
+            reason = "workspace_busy" if run["workspace_busy"] else queue_reason
+        elif active and run["cancel_requested"]:
+            phase = "stopping"
+        elif run["live_ui"] or (status == "succeeded" and not run["answered"] and (run["interaction"] or {}).get("question")):
+            phase, reason = "waiting_question", "response_requested"
+        elif status == "running":
+            if run["finalizing_at"] or run["result_staged"]:
+                phase = "finalizing"
+            elif run["execution_started_at"] or run["live_ready"] or run["events"]:
+                phase = "executing"
+            else:
+                phase = "preparing"
+                if not run["worker_started_at"]:
+                    reason = "awaiting_worker"
+        elif status == "succeeded":
+            phase = "complete"
+        run.update(phase=phase, wait_reason=reason)
+
+
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
@@ -1018,7 +1118,10 @@ def conversation(sid):
             boundary=f" AND (created_at,id) {order} (SELECT created_at,id FROM analysis_run WHERE session_id=%s AND id=%s)"
             params.extend((sid,cursor))
         ordering="ASC" if direction=="after" else "DESC"
-        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,
+        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
+            started_at,worker_started_at,execution_started_at,finalizing_at,finished_at,statement_timestamp() AS observed_at,
+            pending_transcript IS NOT NULL AS result_staged,
+            status='queued' AND EXISTS(SELECT FROM analysis_run busy WHERE busy.storage_id=r.storage_id AND busy.status='running') AS workspace_busy,
             EXISTS(SELECT FROM analysis_run reply WHERE reply.session_id=r.session_id AND reply.request_key=r.id) AS answered
             FROM analysis_run r WHERE session_id=%s {boundary}
             ORDER BY created_at {ordering},id {ordering} LIMIT %s""",[*params,60 if "active" in request.args else 21]).fetchall()
@@ -1039,6 +1142,7 @@ def conversation(sid):
                                    (run_ids,)):
                 events_by_run.setdefault(event["run_id"],[]).append(event)
         run_rpc.add_turn_state(c,runs)
+        run_files.add_turn_outputs(c,runs,session["storage_id"])
         for run in runs:
             run["can_branch"]=session["has_transcript"] and run["status"]=="succeeded"
             run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))
@@ -1049,6 +1153,7 @@ def conversation(sid):
                 else:
                     separator="" if kind=="text" else "\n"
                     run["events"].append({"kind":kind,"body":separator.join(event["body"] for event in group)})
+        add_run_lifecycle(c,runs)
         if request.args.get("fragment")!="1":
             current=accessible_storage(c,session["storage_id"],analysis=True,read_lock=True)
             record_workspace_access(c,current)
@@ -1218,34 +1323,56 @@ def unpublish(pid):
     return redirect("/")
 
 
-def active_run(c, rid, *, lock=False, rpc=False):
+def active_run(c, rid, *, lock=False, rpc=False, event=False):
     if not hmac.compare_digest(request.headers.get("Authorization",""), "Bearer " + token(rid)):
         abort(403)
     row_lock = " FOR NO KEY UPDATE OF r" if lock else ""
-    fields = """r.pending_transcript IS NOT NULL AS result_staged,
-                r.tool_settings->'packages' AS packages,r.tool_settings->>'language' AS language""" if rpc else (
-        "r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid"
-    )
+    if rpc:
+        fields = """r.pending_transcript IS NOT NULL AS result_staged,
+            r.tool_settings->'packages' AS packages,r.tool_settings->>'language' AS language"""
+    elif event:
+        fields = "r.first_text_at,r.tool_settings->>'language' AS language"
+    else:
+        fields = "r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid"
     row = c.execute(f"""SELECT {fields}
         FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
         WHERE r.id=%s AND status='running' AND NOT r.access_revoked AND NOT r.cancel_requested
           AND a.expires_at>clock_timestamp()""" + row_lock, (rid,)).fetchone()
     if not row:
         abort(404)
-    set_language((row["language"] if rpc else row["tool_settings"].get("language")) or "en")
+    set_language((row["language"] if (rpc or event) else row["tool_settings"].get("language")) or "en")
     return row
 
 
 @app.get("/internal/<uuid:rid>/input")
 def job_input(rid):
     with db() as c:
-        row=active_run(c,rid)
-        row["runtime"]=catalog.worker_settings(row.pop("tool_settings"))
-        row["files"]=c.execute("SELECT path FROM workspace_file WHERE storage_id=%s ORDER BY path",(row["storage_id"],)).fetchall()
+        row=active_run(c,rid,lock=True)
+        c.execute("""UPDATE analysis_run SET worker_started_at=clock_timestamp(),startup_reason=NULL
+            WHERE id=%s AND worker_started_at IS NULL""",(rid,))
+        settings=row.pop("tool_settings")
+        row["runtime"]=catalog.worker_settings(settings)
+        row["files"]=run_files.capture_inputs(c,rid,row["storage_id"],row["dataset_id"],row["runtime"]["model"],settings.get("reasoning_effort"))
         row["folders"]=[r["path"] for r in c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s",(row["storage_id"],))]
         if row["dataset_id"]:
             row["legacy_path"]=c.execute("SELECT csv_text FROM dataset WHERE id=%s",(row["dataset_id"],)).fetchone()["csv_text"]
         return jsonify(row)
+
+
+@app.post("/internal/<uuid:rid>/phase")
+def worker_phase(rid):
+    with db() as c:
+        active_run(c,rid,lock=True)
+        phase = run_rpc.json_object().get("phase")
+        if phase == "executing":
+            c.execute("""UPDATE analysis_run SET execution_started_at=clock_timestamp()
+                WHERE id=%s AND execution_started_at IS NULL AND finalizing_at IS NULL""",(rid,))
+        elif phase == "finalizing":
+            c.execute("""UPDATE analysis_run SET finalizing_at=clock_timestamp()
+                WHERE id=%s AND finalizing_at IS NULL""",(rid,))
+        else:
+            abort(400)
+    return "",204
 
 
 @app.post("/internal/<uuid:rid>/rpc/commands")
@@ -1297,6 +1424,12 @@ def worker_file(rid):
         storage=active_run(c,rid)["storage_id"]
         if request.method=="GET":
             if not c.execute("SELECT id FROM personal_storage WHERE id=%s FOR KEY SHARE",(storage,)).fetchone(): abort(404)
+            state=c.execute("SELECT input_manifest_captured FROM analysis_run WHERE id=%s",(rid,)).fetchone()
+            if not state: abort(404)
+            if state["input_manifest_captured"]:
+                row=c.execute("""SELECT f.blob,d.csv_text FROM run_input_file f LEFT JOIN dataset d ON d.id=f.legacy_id
+                    WHERE f.run_id=%s AND f.path=%s AND NOT f.virtual""",(rid,path)).fetchone()
+                return file_response(open_manifest_file(storage,row))
             return file_response(open_workspace_file(c,storage,path))
         # A slow staging write can outlive the running status observed above.
         # Hold the same storage lock used for cleanup until its manifest commits.
@@ -1323,7 +1456,7 @@ def worker_file(rid):
 @app.post("/internal/<uuid:rid>/event")
 def worker_event(rid):
     with db() as c:
-        active_run(c,rid,lock=True)
+        run = active_run(c,rid,lock=True,event=True)
         event=run_rpc.json_object()
         if event.get("kind") not in ("text","tool","output","tool_error","failure","status","text_reset") or not isinstance(event.get("body"),str): abort(400)
         if event["kind"]=="text_reset":
@@ -1335,7 +1468,10 @@ def worker_event(rid):
         if event["kind"]=="failure":
             c.execute("UPDATE analysis_run SET failure_reason=COALESCE(failure_reason,%s) WHERE id=%s",(event["body"][:512],rid))
             return "",204
-        c.execute("INSERT INTO chat_event(run_id,kind,body) VALUES (%s,%s,%s)",(rid,event["kind"],event["body"][:16000]))
+        body = event["body"][:16000]
+        c.execute("INSERT INTO chat_event(run_id,kind,body) VALUES (%s,%s,%s)",(rid,event["kind"],body))
+        if event["kind"] == "text" and run["first_text_at"] is None and body.strip():
+            c.execute("UPDATE analysis_run SET first_text_at=clock_timestamp() WHERE id=%s",(rid,))
     return "",204
 
 

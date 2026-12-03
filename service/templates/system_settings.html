@@ -9,6 +9,17 @@
 <p>{{ tr('Analysis jobs and MCP stdio connection tests share the same runtime slots.') }}</p>
 <dl class="system-counts"><div><dt>{{ tr('Running analyses') }}</dt><dd>{{ counts.analyses }}</dd></div><div><dt>{{ tr('Running connection tests') }}</dt><dd>{{ counts.probes }}</dd></div><div><dt>{{ tr('Queued jobs') }}</dt><dd>{{ counts.queued }}</dd></div></dl>
 </section>
+{% if startups %}
+<section aria-labelledby="startup-heading"><h2 id="startup-heading">{{tr('Worker startup diagnostics')}}</h2>
+<p>{{tr('Up to 25 workers awaiting first contact or failed during startup in the past 24 hours.')}}</p>
+{% set reasons={'awaiting_pod':'Waiting for a Pod','scheduling':'Scheduling','unschedulable':'Scheduling blocked','image_pull_error':'Image pull failed','container_setup':'Preparing container','container_error':'Container startup failed','worker_starting':'Waiting for worker contact'} %}
+<div class="scroll"><table><thead><tr><th>{{tr('Workspace')}}</th><th>{{tr('Job')}}</th><th>{{tr('Status')}}</th><th>{{tr('Last observation')}}</th></tr></thead>
+<tbody>{% for r in startups %}<tr><td>{{r.name}}</td><td><code>run-{{r.id}}</code></td><td>{{tr('Failed') if r.status=='failed' else tr('Preparing')}}</td><td>{{tr(reasons.get(r.startup_reason,'No observation yet'))}}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endif %}
+<section aria-labelledby="timing-heading"><h2 id="timing-heading">{{ tr('Run timing') }}</h2>
+{% if timing.samples %}<p>{{ tr('Median times in seconds. Successful runs measured in the past 24 hours: {count}.').format(count=timing.samples) }}</p>
+<dl class="system-counts">{% for key,label in [('queue','Queue wait'),('startup','Worker startup'),('preparation','Workspace preparation'),('first_text','Submission to first response'),('saving','Saving results')] %}<div><dt>{{ tr(label) }}</dt><dd>{{ '%.1f'|format(timing[key]) if timing[key] is not none else '—' }}</dd></div>{% endfor %}</dl>
+{% else %}<p>{{ tr('Timing appears after a measured run succeeds.') }}</p>{% endif %}</section>
 <form method="post" class="system-settings-form">
 <input type="hidden" name="revision" value="{{ revision }}">
 <section aria-labelledby="limits-heading"><h2 id="limits-heading">{{ tr('Runtime limits') }}</h2>

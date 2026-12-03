@@ -310,6 +310,7 @@ def main():
             return delegated_prompt(prompt, runtime.get("agents", {})), images
 
         pi = PiRun(call, emit, update_previews, prepare_prompt)
+        call("/phase", {"phase":"executing"})
         history = pi.run(
             ["pi", "--offline", "--mode", "rpc", "--no-approve", "--no-extensions", "--no-skills",
              "--no-prompt-templates", *skill_args, *extensions,
@@ -318,6 +319,7 @@ def main():
                    "WORKSPACE_RESPONSE": str(response_path), "PI_CODING_AGENT_DIR": str(agent)},
             task["prompt"], history,
         )
+        call("/phase", {"phase":"finalizing"})
         sync_previews(root,original,previews)
         current=set()
         generated_images=[]

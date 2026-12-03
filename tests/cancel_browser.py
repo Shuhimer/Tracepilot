@@ -49,6 +49,17 @@ def main():
             c.execute("UPDATE analysis_run SET status='canceled' WHERE id=%s",(running,))
         expect(running_turn.locator('.run-status')).to_contain_text('Canceled', timeout=5000)
         assert prompt.input_value() == 'unsent draft'
+        # A failed turn can seed a new request without discarding a draft or sending it.
+        with db() as c:
+            failed = c.execute("""INSERT INTO analysis_run(storage_id,session_id,request_key,prompt,status)
+                                  VALUES (%s,%s,%s,'inspect the workbook','failed') RETURNING id""",
+                               (storage, session, uuid4())).fetchone()['id']
+        page.reload()
+        prompt.fill('keep this note')
+        page.locator(f'#run-{failed} .reuse-prompt').click()
+        expect(prompt).to_have_value('keep this note\n\ninspect the workbook')
+        expect(prompt).to_be_focused()
+        assert page.locator('.turn').count() == 3
         assert not errors, errors
         browser.close()
     print('Chromium cancellation, polling, error retry, and draft preservation passed.')

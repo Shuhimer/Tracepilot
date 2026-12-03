@@ -76,6 +76,22 @@ async function answerLive(question,canceled=false){
   catch{status.textContent=window.tpText('Could not send. Try again.');buttons.forEach(button=>button.disabled=false);}
 }
 turns.addEventListener('click',event=>{
+  const reuse=event.target.closest('.reuse-prompt');
+  if(reuse){
+    const turn=reuse.closest('.turn');
+    const prompt=turn.querySelector('.user').textContent;
+    const separator=message.value && prompt ? '\n\n' : '';
+    const status=turn.querySelector('.reuse-status');
+    if(message.maxLength >= 0 && message.value.length + separator.length + prompt.length > message.maxLength){
+      status.textContent=window.tpText('Not enough space in the composer. Your draft is unchanged.');
+      return;
+    }
+    message.setRangeText(separator+prompt,message.value.length,message.value.length,'end');
+    message.dispatchEvent(new Event('input',{bubbles:true}));
+    status.textContent=window.tpText('Prompt added to composer.');
+    message.focus();
+    return;
+  }
   const button=event.target.closest('.cancel-live-ui');
   if(button) answerLive(button.closest('.live-ui'),true);
 });
@@ -268,7 +284,7 @@ function updateWorkStatus() {
   status.hidden=!active;
   if (!active) return;
   const tool=[...active.querySelectorAll('.command')].at(-1);
-  const label=active.dataset.stopping==='1'?window.tpText("Stopping…"):active.dataset.state==='queued'?window.tpText("Request queued"):window.tpText("Working");
+  const label=active.querySelector('.run-status small')?.textContent || (active.dataset.stopping==='1'?window.tpText("Stopping…"):active.dataset.state==='queued'?window.tpText("Request queued"):window.tpText("Working"));
   const text=label+(tool?' · '+tool.textContent.trim().split('\n')[0].slice(0,80):'')+window.tpText(" · Work continues when you navigate away.");
   if (status.textContent!==text) status.textContent=text;
 }

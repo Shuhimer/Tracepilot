@@ -260,3 +260,9 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
     margin-block: 1rem;
   }
 }
+
+.run-files{margin:1rem 0}.run-files h3{font-size:.9rem;margin:0 0 .35rem}.run-files ul{list-style:none;padding:0;margin:0}.run-files li{padding:.35rem 0;overflow-wrap:anywhere}.run-files small{color:var(--muted, inherit)}.run-file-path{font-family:var(--font-code)}.reuse-prompt{padding:3px 10px}
+.run-files li {display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .65rem}
+.run-files .artifact-links {display:inline-flex;margin:0}
+.turn .run-details {font-size:var(--text-label)}
+.turn>.artifact-links:empty {display:none}

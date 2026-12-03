@@ -3,6 +3,7 @@ import argparse
 import base64
 import getpass
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -10,6 +11,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import time
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.error import HTTPError
@@ -18,6 +20,8 @@ from uuid import UUID, uuid4
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"
 TEMPLATE = DEPLOY / "minio.example.json"
+SALES_FIXTURE = ROOT / "examples/sales"
+SALES_TOTALS = [["2026-01", 1200000], ["2026-02", 1450000], ["2026-03", 1650000]]
 
 
 def initial_config(path):
@@ -82,8 +86,64 @@ def ingress(config):
                      "rules": [{"host": host, "http": {"paths": paths}}]}}
 
 
-def verify(config):
-    """Exercise the public HTTPS endpoint, database and object store as a user."""
+class RunState(HTMLParser):
+    """Read the turn state from the same session fragment the browser polls."""
+
+    def __init__(self, key):
+        super().__init__()
+        self.key = key
+        self.state = None
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "div" and fields.get("class") == "turn" and fields.get("data-request-key") == self.key:
+            self.state = fields.get("data-state")
+
+
+def verify_analysis(request, post_form, origin, store, timeout):
+    key = str(uuid4())
+    session = "/sessions/" + key
+    prompt = ("Run the bundled sales analysis in this workspace using `python3 analyze.py`. "
+              "The script reads sales.csv and writes report.json in the workspace root. "
+              "Keep that report file and summarize the script's output.")
+    location = post_form("/sessions", storage=store.removeprefix("/storage/"), key=key, prompt=prompt,
+                         tool_selection="1", skills_selection="1")
+    if location != session:
+        raise ValueError("Unexpected response to verification chat submission.")
+    print("Waiting for the analysis Job at", origin + session, flush=True)
+    deadline = time.monotonic() + timeout
+    state = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        with request(session + "?fragment=1", timeout=min(30, remaining)) as response:
+            turn = RunState(key)
+            turn.feed(response.read().decode("utf-8"))
+            state = turn.state
+        # The controller only publishes success after the Job completes and the worker saves its result.
+        if state == "succeeded":
+            break
+        if state in ("failed", "canceled"):
+            raise ValueError(f"Verification analysis {state}. See {origin + session}.")
+        time.sleep(min(2, max(0, deadline - time.monotonic())))
+    else:
+        raise ValueError(f"Verification analysis timed out after {timeout}s (last state: {state or 'unavailable'}). "
+                         f"See {origin + session}.")
+
+    with request(store + "/download?path=report.json") as response:
+        report = response.read(500001)
+    if len(report) > 500000:
+        raise ValueError("Verification report exceeds 500 KB.")
+    try:
+        rows = json.loads(report)["rows"]
+        totals = [row[:2] for row in rows]
+    except (UnicodeError, ValueError, TypeError, KeyError, RecursionError):
+        raise ValueError("Could not read monthly totals from the downloaded verification report.") from None
+    if totals != SALES_TOTALS:
+        raise ValueError("The downloaded verification report does not match the expected monthly totals.")
+    print("Analysis Job completed and report.json verified (total revenue KRW 4,300,000).")
+
+
+def verify(config, run_timeout=None):
+    """Exercise the public HTTPS endpoint as a user and optionally run an analysis."""
     origin = config["env"]["PUBLIC_ORIGIN"]
     user = input("Verification user ID: ").strip()
     password = getpass.getpass("Password: ")
@@ -94,47 +154,72 @@ def verify(config):
             return None
 
     opener = build_opener(NoRedirect())
-    def request(path, body=None, content_type=None):
+
+    def request(path, body=None, content_type=None, expected=200, timeout=30):
         headers = {"Authorization": "Basic " + auth, "Origin": origin}
         if content_type:
             headers["Content-Type"] = content_type
         req = Request(origin + path, data=body, headers=headers)
         try:
-            return opener.open(req, timeout=30)
+            response = opener.open(req, timeout=timeout)
         except HTTPError as error:
-            if error.code == 302 and body is not None:
-                return error
-            raise
+            response = error
+        if response.status != expected:
+            response.close()
+            raise ValueError(f"Verification request to {path} returned HTTP {response.status} (expected {expected}).")
+        return response
+
+    def post_form(path, **fields):
+        with request(path, urlencode(fields).encode(), "application/x-www-form-urlencoded", expected=302) as response:
+            return response.headers.get("Location", "")
+
+    def upload(store, filenames):
+        boundary = uuid4().hex
+        parts = []
+        for filename, contents in filenames.items():
+            parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                          'Content-Type: application/octet-stream\r\n\r\n').encode() + contents + b"\r\n")
+        body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+        with request(store + "/files", body, "multipart/form-data; boundary=" + boundary, expected=302) as response:
+            if response.headers.get("Location") not in (store, store + "?folder="):
+                raise ValueError("Unexpected response to verification fixture upload.")
 
     with request("/health") as response:
         if response.read() != b"ok":
             raise ValueError("Check the public health response.")
     name = "Installation verification " + uuid4().hex[:8]
-    with request("/storage", urlencode({"name": name}).encode(), "application/x-www-form-urlencoded") as response:
-        location = response.headers.get("Location", "")
-        if response.status != 302 or not location.startswith("/storage/"):
-            raise ValueError("Check the storage creation response.")
+    location = post_form("/storage", name=name)
+    try:
         store = "/storage/" + str(UUID(location.removeprefix("/storage/")))
-    sample = (ROOT / "examples/sales/sales.csv").read_bytes()
-    boundary = uuid4().hex
-    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="sales.csv"\r\n'
-            f'Content-Type: text/csv\r\n\r\n').encode() + sample + f"\r\n--{boundary}--\r\n".encode()
-    with request(store + "/files", body, "multipart/form-data; boundary=" + boundary) as response:
-        if response.status != 302:
-            raise ValueError("Check the upload response.")
+        if store != location:
+            raise ValueError
+    except ValueError:
+        raise ValueError("Unexpected response to verification workspace creation.") from None
+    if run_timeout is not None:
+        print(f"Created verification workspace {name} at {origin + store}", flush=True)
+    sample = (SALES_FIXTURE / "sales.csv").read_bytes()
+    files = {"sales.csv": sample}
+    if run_timeout is not None:
+        files["analyze.py"] = (SALES_FIXTURE / "analyze.py").read_bytes()
+    upload(store, files)
     with request(store + "/download?path=sales.csv") as response:
         if response.read() != sample:
             raise ValueError("Downloaded data differs from the original.")
     print("Login, storage creation, and file round-trip verified.", origin + store)
+    if run_timeout is not None:
+        verify_analysis(request, post_form, origin, store, run_timeout)
+        if post_form(store + "/delete", confirm_name=name) != "/?view=files":
+            raise ValueError("Unexpected response to verification workspace deletion.")
+        print("Verification workspace removed.")
 
 
-def launch(action, config):
+def launch(action, config, run_timeout=None):
     env = config["env"]
     if action == "check":
         print("Configuration format verified.")
         return
     if action == "verify":
-        verify(config)
+        verify(config, run_timeout)
         return
     if action == "build":
         for target, image in (("web", config["web_image"]), ("worker", env["WORKER_IMAGE"])):
@@ -179,13 +264,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["init", "check", "build", "deploy", "status", "verify"])
     parser.add_argument("--config", type=Path, default=Path("tracepilot.local.json"))
+    parser.add_argument("--run-analysis", action="store_true",
+                        help="with verify, run the sales fixture through the deployed model and analysis Job")
+    parser.add_argument("--run-timeout", type=int, metavar="SECONDS",
+                        help="how long to wait for analysis completion (default 600)")
     args = parser.parse_args()
+    if args.run_analysis and args.action != "verify":
+        parser.error("--run-analysis requires the verify action")
+    if args.run_timeout is not None and (not args.run_analysis or args.run_timeout < 1):
+        parser.error("--run-timeout requires --run-analysis and a positive number of seconds")
     if args.action == "init":
         initial_config(args.config)
     else:
         config = json.loads(args.config.read_text())
         validate(config)
-        launch(args.action, config)
+        launch(args.action, config, run_timeout=(args.run_timeout or 600) if args.run_analysis else None)
 
 
 if __name__ == "__main__":

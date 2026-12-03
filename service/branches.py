@@ -99,10 +99,14 @@ def copy_turns(c, sid, runs, checkpoint):
             SELECT * FROM unnest(%s::uuid[], %s::uuid[]) AS map(original_id, new_id)
         ), inherited_runs AS (
             INSERT INTO analysis_run(id,session_id,storage_id,request_key,prompt,status,created_at,
-                answer,report,interaction,transcript_checkpoint,inherited)
+                answer,report,interaction,transcript_checkpoint,inherited,
+                started_at,worker_started_at,execution_started_at,first_text_at,finalizing_at,finished_at,
+                input_manifest_captured,run_model_id,run_reasoning_effort)
             SELECT copies.new_id,%s,r.storage_id,coalesce(question.new_id,gen_random_uuid()),r.prompt,r.status,
                 r.created_at,r.answer,r.report,r.interaction - 'skill_draft',
-                CASE WHEN r.id=%s THEN %s ELSE r.transcript_checkpoint END,true
+                CASE WHEN r.id=%s THEN %s ELSE r.transcript_checkpoint END,true,
+                r.started_at,r.worker_started_at,r.execution_started_at,r.first_text_at,r.finalizing_at,r.finished_at,
+                r.input_manifest_captured,r.run_model_id,r.run_reasoning_effort
             FROM copies JOIN analysis_run r ON r.id=copies.original_id
             LEFT JOIN copies question ON question.original_id=r.request_key
             RETURNING id
@@ -110,6 +114,16 @@ def copy_turns(c, sid, runs, checkpoint):
             INSERT INTO chat_event(run_id,kind,body)
             SELECT copied.id,e.kind,e.body FROM copies JOIN inherited_runs copied ON copied.id=copies.new_id
             JOIN chat_event e ON e.run_id=copies.original_id ORDER BY e.id
+        ), inputs AS (
+            INSERT INTO run_input_file(run_id,path,blob,legacy_id,size_bytes,virtual)
+            SELECT copied.id,f.path,f.blob,f.legacy_id,f.size_bytes,f.virtual
+            FROM copies JOIN inherited_runs copied ON copied.id=copies.new_id
+            JOIN run_input_file f ON f.run_id=copies.original_id
+        ), outputs AS (
+            INSERT INTO run_output_file(run_id,path,blob,size_bytes,action)
+            SELECT copied.id,f.path,f.blob,f.size_bytes,f.action
+            FROM copies JOIN inherited_runs copied ON copied.id=copies.new_id
+            JOIN run_output_file f ON f.run_id=copies.original_id
         ), live_inputs AS (
             INSERT INTO run_rpc_input(run_id,id,kind,text,fingerprint,expires_at,status)
             SELECT copied.id,gen_random_uuid(),i.kind,i.text,''::bytea,now(),i.status

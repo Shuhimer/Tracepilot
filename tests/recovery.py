@@ -21,6 +21,9 @@ class Cluster:
         self.jobs = {}
         self.admission = 403
         self.patch_error = True
+        self.pods = []
+        self.pod_reads = 0
+        self.pod_read_error = None
 
     def read_namespaced_job(self,name,namespace,**kwargs):
         if name not in self.jobs:
@@ -33,6 +36,48 @@ class Cluster:
     def patch_namespaced_job(self,*args,**kwargs):
         if self.patch_error:
             raise ApiException(status=503)
+
+    def list_namespaced_pod(self, namespace, *, label_selector, _request_timeout):
+        assert namespace == controller.ns and label_selector == "app=analysis-run"
+        self.pod_reads += 1
+        if self.pod_read_error:
+            raise ApiException(status=self.pod_read_error)
+        return NS(items=self.pods)
+
+
+def pod(rid, uid, *, scheduled="True", waiting=None):
+    owner = NS(name=f"run-{rid}", uid=str(uid), kind="Job", controller=True)
+    condition = NS(type="PodScheduled", status=scheduled, reason="Unschedulable", message="untrusted detail")
+    container = NS(name="analysis", state=NS(waiting=NS(reason=waiting, message="untrusted image or secret")))
+    return NS(metadata=NS(owner_references=[owner], deletion_timestamp=None),
+              status=NS(phase="Pending", conditions=[condition], init_container_statuses=[], container_statuses=[container]))
+
+
+def check_startup_diagnostics(cluster):
+    with db() as c:
+        image, scheduling, invalid_owner = [new_run(c) for _ in range(3)]
+        for rid in (image, scheduling, invalid_owner):
+            c.execute("UPDATE analysis_run SET job_uid=%s WHERE id=%s", (str(rid), rid))
+            cluster.jobs[f"run-{rid}"] = NS(metadata=NS(uid=str(rid), resource_version="1"), status=NS(conditions=[]))
+    cluster.pods = [
+        pod(image, image, waiting="ImagePullBackOff"),
+        pod(scheduling, scheduling, scheduled="False"),
+        pod(invalid_owner, uuid4(), waiting="CreateContainerConfigError"),
+    ]
+    reads_before = cluster.pod_reads
+    controller.tick(cluster, cluster)
+    assert cluster.pod_reads == reads_before + 1
+    with db() as c:
+        for rid, expected in ((image, "image_pull_error"), (scheduling, "unschedulable"), (invalid_owner, "awaiting_pod")):
+            actual = c.execute("SELECT startup_reason FROM analysis_run WHERE id=%s", (rid,)).fetchone()
+            assert actual["startup_reason"] == expected
+    cluster.pod_read_error = 403
+    del cluster.jobs[f"run-{image}"]
+    controller.tick(cluster, cluster)
+    with db() as c:
+        failed = c.execute("SELECT status,startup_reason FROM analysis_run WHERE id=%s", (image,)).fetchone()
+        assert failed == {"status": "failed", "startup_reason": "image_pull_error"}
+        assert c.execute("SELECT status FROM analysis_run WHERE id=%s", (scheduling,)).fetchone()["status"] == "running"
 
 
 def main():
@@ -57,7 +102,8 @@ def main():
         assert "403" in c.execute("SELECT failure_reason FROM analysis_run WHERE id=%s",(denied,)).fetchone()["failure_reason"]
         assert "교체" in c.execute("SELECT failure_reason FROM analysis_run WHERE id=%s",(lost,)).fetchone()["failure_reason"]
         assert not c.execute("SELECT 1 FROM job_cleanup WHERE run_id=%s",(done,)).fetchone()
-    print("Admission failure, lost Job and TTL retry passed.")
+    check_startup_diagnostics(cluster)
+    print("Admission failure, lost Job, TTL retry and startup diagnostics passed.")
 
 
 if __name__=="__main__": main()

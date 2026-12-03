@@ -14,6 +14,12 @@ Upload files to a TracePilot workspace, analyze them in a conversation, and revi
 
 If no model is connected, ask your administrator about the shared default model or register a model in **My connections**.
 
+## Run status and result files
+
+Each turn shows its current phase and elapsed time. Reopen the conversation to check on queued work, worker preparation, execution, result saving or a question waiting for your response. After a failure, use **Reuse prompt** to append the prompt to your draft and edit it before sending.
+
+Open a result filename with a preview or download the matching version. **View file details** shows the model, reasoning setting, file versions supplied to the worker and recorded changes. If another run replaces a file, the older turn indicates the change and stops offering the original download. Older runs can have incomplete timing and file history.
+
 ## Conversations and tabs
 
 Start questions that need no files with **New chat** on the left. The theme follows the system setting and can be changed to light or dark.

@@ -67,6 +67,24 @@ def init_app(app, db):
                     WHERE r.status='queued' AND a.expires_at>now()) +
                 (SELECT count(*) FROM connection_probe WHERE kind='servers' AND status='queued'
                     AND expires_at>now()) AS queued""").fetchone()
-        return render_template("system_settings.html", values=values, limits=LIMITS,
+            startups = c.execute("""SELECT r.id,s.name,r.status,r.startup_reason,r.created_at
+                FROM analysis_run r JOIN personal_storage s ON s.id=r.storage_id
+                WHERE NOT r.inherited AND r.worker_started_at IS NULL AND
+                    (r.status='running' OR (r.status='failed' AND r.startup_reason IS NOT NULL
+                     AND r.finished_at>=now()-interval '24 hours'))
+                ORDER BY (r.status='running') DESC,r.created_at DESC LIMIT 25""").fetchall()
+            # Measure successful instrumented runs only. Imported branches and older
+            # workers can lack stage timestamps and would skew the medians.
+            timing = c.execute("""SELECT count(*) AS samples,
+                    percentile_cont(.5) WITHIN GROUP (ORDER BY extract(epoch FROM started_at-created_at)) AS queue,
+                    percentile_cont(.5) WITHIN GROUP (ORDER BY extract(epoch FROM worker_started_at-started_at)) AS startup,
+                    percentile_cont(.5) WITHIN GROUP (ORDER BY extract(epoch FROM execution_started_at-worker_started_at)) AS preparation,
+                    percentile_cont(.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at-finalizing_at)) AS saving,
+                    percentile_cont(.5) WITHIN GROUP (ORDER BY extract(epoch FROM first_text_at-created_at)) AS first_text
+                FROM analysis_run WHERE finished_at >= now()-interval '24 hours'
+                AND status='succeeded' AND NOT inherited AND started_at IS NOT NULL
+                AND worker_started_at IS NOT NULL AND execution_started_at IS NOT NULL
+                AND finalizing_at IS NOT NULL""").fetchone()
+        return render_template("system_settings.html", timing=timing, startups=startups, values=values, limits=LIMITS,
                                revision=values["revision"], counts=counts, error=error,
                                saved=request.method == "GET" and request.args.get("saved") == "1"), status

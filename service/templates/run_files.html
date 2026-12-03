@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}{{tr('Run file details')}}{% endblock %}
+{% block body %}
+{% set workspace_state={'current':tr('Same version'), 'changed':tr('Changed since this run'), 'missing':tr('Missing from workspace'), 'deleted':tr('Deleted from workspace')} %}
+{% set changes={'created':tr('Created'), 'updated':tr('Updated'), 'deleted':tr('Deleted'), 'written':tr('Written')} %}
+{% set comparisons={'same':tr('Same version'), 'changed':tr('Different version'), 'added':tr('Added'), 'removed':tr('Removed')} %}
+<div class="explorer-head">
+  <h1>{{tr('Run file details')}}</h1>
+  <a href="{{url_for('conversation',sid=run.session_id,around=run.id,_anchor='run-'~run.id)}}">{{tr('Back to chat')}}</a>
+</div>
+<dl>
+  <dt>{{tr('Model')}}</dt><dd>{{run.model_id or tr('Unavailable')}}</dd>
+  <dt>{{tr('Reasoning effort')}}</dt><dd>{{run.reasoning_effort or (tr('Default') if run.input_manifest_captured else tr('Unavailable'))}}</dd>
+</dl>
+<section aria-labelledby="run-result-files">
+  <h2 id="run-result-files">{{tr('Result files')}}</h2>
+  {% if outputs %}<div class="scroll" role="region" aria-labelledby="run-result-files" tabindex="0"><table>
+    <thead><tr><th scope="col">{{tr('Path')}}</th><th scope="col">{{tr('Change')}}</th><th scope="col">{{tr('Size')}}</th><th scope="col">{{tr('Workspace version')}}</th><th scope="col">{{tr('Actions')}}</th></tr></thead>
+    <tbody>
+    {% for file in outputs %}
+      <tr><th scope="row">{{file.path}}</th><td>{{changes[file.action]}}</td><td>{{file.size_bytes|filesizeformat(true) if file.size_bytes is not none else '—'}}</td><td>{{workspace_state[file.state]}}</td>
+      <td>{% for item in previews if item.path==file.path %}<a href="{{item.url}}">{{tr('Preview')}}</a> {% endfor %}{% if file.url %}<a href="{{file.url}}" download>{{tr('Download')}}</a>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>{% else %}<p>{{tr('No recorded output file changes.')}}</p>{% endif %}
+</section>
+<section aria-labelledby="run-input-files">
+  <h2 id="run-input-files">{{tr('Input file versions')}}</h2>
+  {% if run.input_manifest_captured %}
+    <p>{{tr('The list shows the versions available to the worker when the run began.')}}</p>
+    {% if baseline %}
+      {% if baseline.input_manifest_captured %}
+        <p>{{tr('Comparing with the previous completed turn.')}} <a href="{{url_for('run_file_details',rid=baseline.id)}}">{{tr('Previous run details')}}</a></p>
+      {% else %}<p>{{tr('Input versions are unavailable for the previous completed turn.')}}</p>{% endif %}
+    {% endif %}
+    {% if inputs %}<div class="scroll" role="region" aria-labelledby="run-input-files" tabindex="0"><table>
+      <thead><tr><th scope="col">{{tr('Path')}}</th><th scope="col">{{tr('Size')}}</th><th scope="col">{{tr('Supplied version')}}</th><th scope="col">{{tr('Workspace version')}}</th>
+      {% if baseline and baseline.input_manifest_captured %}<th scope="col">{{tr('Previous version')}}</th><th scope="col">{{tr('Input change')}}</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for file in inputs %}
+        <tr><th scope="row">{{file.path}}</th><td>{{file.size_bytes|filesizeformat(true) if file.size_bytes is not none else '—'}}</td>
+        <td>{% if file.version %}<code>{{file.version}}</code>{% else %}—{% endif %}</td><td>{{workspace_state.get(file.state,'—')}}</td>
+        {% if baseline and baseline.input_manifest_captured %}<td>{% if file.previous_version %}<code>{{file.previous_version}}</code>{% else %}—{% endif %}</td><td>{{comparisons[file.drift]}}</td>{% endif %}</tr>
+      {% endfor %}
+      </tbody>
+    </table></div>{% else %}<p>{{tr('No input files were supplied.')}}</p>{% endif %}
+  {% else %}<p>{{tr('Input file versions are unavailable for this run.')}}</p>{% endif %}
+</section>
+{% endblock %}

@@ -75,6 +75,10 @@ Do not run `launch.py deploy` later on a PVC installation: it validates MinIO se
 
 For MinIO installations, `python3 scripts/launch.py verify` authenticates a real user at the public HTTPS address, creates a new storage space, uploads and downloads the included `sales.csv`, and compares the bytes. It creates a new space every time. In the printed space, or one created for a PVC installation, select the file and choose **Chat about selected file** to request a monthly sales table and line chart. Check the result, refresh, and verify follow-up questions and publishing and opening a report. This calls the real model and may incur charges.
 
+To exercise the deployed model and analysis Job, run `python3 scripts/launch.py verify --run-analysis`. It uploads the sample CSV and analysis script to a dedicated workspace, requests execution through chat, and downloads report.json to check the monthly amounts totaling KRW 4,300,000. It removes the verification workspace on success and leaves it for diagnosis on failure. The run wait defaults to 600 seconds. Use `--run-timeout 900` to change it.
+
+For run timing and file versions, roll out migrations 024–025 and matching web, controller, and worker images. Reapply the controller Role in `deploy/platform.yaml` for Pod-list access in the run namespace. **System settings** shows startup observations and median stage times for recent measured runs.
+
 Before upgrading, back up PostgreSQL and file storage together and verify the restoration procedure. The web initContainer acquires a DB advisory lock, applies unapplied numbered SQL files in `db/`, and records them in `schema_migrations`. For a DB where 001 was applied manually, inspect the schema and record that filename, or start with an empty DB. Deploy new web and worker image tags together and verify migration, rollout, file round trip and analysis. Retain manual manifests and the PVC patch for PVC installations. To restore connection tokens, securely retain `CONNECTION_SECRET` if used; otherwise retain `WORKER_SECRET`, which is used as a fallback.
 
 ## Troubleshooting

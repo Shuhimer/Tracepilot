@@ -28,7 +28,7 @@ function setPreviewSource(source) {
 function previewItems(){
   if (previewSource !== window) return previewSource?.previewItems?.() || [];
   for(const turn of document.querySelectorAll('#turns .turn')){
-    const items=[...turn.querySelectorAll('.artifact-links button')];
+    const items=[...turn.querySelectorAll('.artifact-links button')].sort((a,b)=>Number(a.dataset.previewOrder)-Number(b.dataset.previewOrder));
     for(const b of items) b.dataset.turn=turn.id;
     if(items.length) knownArtifacts.set(turn.id,{order:turn.dataset.created+turn.id,items:items.map(b=>b.cloneNode(true))});
     else knownArtifacts.delete(turn.id);

@@ -6,7 +6,10 @@
 {% for option in r.interaction.options %}<label><input type="radio" name="choice" value="{{option}}"> {{option}}</label>{% endfor %}
 <label>{{ tr('Your answer or additional details') }}<textarea name="note" rows="2" maxlength="8000"></textarea></label>
 <button>{{ tr('Send answer') }}</button></fieldset></form>{% endif %}{% endif %}{% endif %}
-{% else %}<div class="run-status"><small role="status">{{ tr('Stopping…') if r.status=='running' and r.cancel_requested else {'queued':tr('Queued'),'running':tr('Analyzing…'),'failed':tr('Run failed'),'canceled':tr('Canceled')}.get(r.status) }}{% if r.status=='failed' and r.failure_reason %} · {{r.failure_reason}}{% endif %}</small>{% if r.status in ('queued','running') and not r.cancel_requested %}<form class="stop-run" method="post" action="/runs/{{r.id}}/cancel"><button type="submit">{{ tr('Stop') }}</button></form>{% endif %}</div>{% endif %}
+{% endif %}
+{% set phases={'queued':tr('Queued'), 'preparing':tr('Preparing'), 'executing':tr('Executing'), 'finalizing':tr('Finalizing'), 'waiting_question':tr('Waiting for your response'), 'complete':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled'), 'stopping':tr('Stopping…')} %}
+{% set waits={'workspace_busy':tr('Waiting for the workspace'), 'runtimes_paused':tr('Runtimes are paused'), 'runtime_capacity':tr('Waiting for runtime capacity'), 'awaiting_admission':tr('Waiting for admission'), 'awaiting_worker':tr('Waiting for a worker'), 'response_requested':tr('Response requested')} %}
+<div class="run-status"><small role="status">{{ phases.get(r.phase, {'queued':tr('Queued'), 'running':tr('Analyzing…'), 'succeeded':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled')}.get(r.status, r.status)) }}{% if r.wait_reason and r.phase!='waiting_question' %} · {{ waits.get(r.wait_reason, r.wait_reason) }}{% endif %}{% if r.elapsed_seconds is defined and r.elapsed_seconds is not none %} · {{tr('Elapsed')}} {{r.elapsed_seconds|int // 60}}:{{'%02d' % (r.elapsed_seconds|int % 60)}}{% endif %}{% if r.status=='failed' and r.failure_reason %} · {{r.failure_reason}}{% endif %}</small>{% if r.status in ('queued','running') and not r.cancel_requested %}<form class="stop-run" method="post" action="/runs/{{r.id}}/cancel"><button type="submit">{{ tr('Stop') }}</button></form>{% endif %}{% if r.status=='failed' %}<button type="button" class="reuse-prompt">{{tr('Reuse prompt')}}</button><small class="reuse-status" role="status"></small>{% endif %}</div>
 {% for item in r.live_inputs or [] %}<p class="live-input-status">{{ {'steer':tr('Steering'), 'follow_up':tr('Follow-up'), 'command':tr('Command')}.get(item.kind, tr('Message')) }}{% if item.text %}: {{item.text}}{% endif %} · {{ {'pending':tr('Pending'), 'accepted':tr('Accepted'), 'rejected':tr('Rejected'), 'undelivered':tr('Not delivered')}.get(item.status, item.status) }}</p>{% endfor %}
 {% for ui in r.live_ui or [] %}<form class="live-ui question" data-run="{{r.id}}" data-ui-id="{{ui.id}}" data-method="{{ui.method}}"><fieldset><legend>{{ui.title or tr('Response requested')}}</legend>{% if ui.message %}<p>{{ui.message}}</p>{% endif %}
 {% if ui.method == 'select' %}{% for option in ui.options or [] %}<label><input type="radio" name="value" value="{{option}}" required> {{option}}</label>{% endfor %}
@@ -15,5 +18,21 @@
 {% else %}<label>{{tr('Your response')}}<input name="value" placeholder="{{ui.placeholder or ''}}" value="{{ui.prefill or ''}}"></label>{% endif %}
 <button type="submit">{{tr('Send answer')}}</button> <button type="button" class="cancel-live-ui">{{tr('Cancel')}}</button><small role="status"></small></fieldset></form>{% endfor %}
 {% if r.can_branch %}<form class="branch-run" method="post" action="{{url_for('branch_conversation',rid=r.id)}}"><button type="submit">{{tr('Branch from here')}}</button></form>{% endif %}
+{% macro preview_button(item, label) -%}
+<button type="button" data-preview-order="{{ r.previews.index(item) }}" data-url="{{ item.url }}" data-kind="{{ item.kind }}" data-path="{{ item.path }}">{{ label }}</button>
+{%- endmacro %}
+{% set files = r.files|default([]) %}
+{% set paths = files|map(attribute='path')|list %}
+{% if files %}
+<section class="run-files" aria-label="{{ tr('Result files') }}"><h3>{{ tr('Result files') }}</h3><ul>
+{% for file in files %}<li>
+  {% set item = r.previews|selectattr('path','equalto',file.path)|first %}
+  {% if item %}<span class="artifact-links">{{ preview_button(item,file.path) }}</span>
+  {% else %}<span class="run-file-path">{{ file.path }}</span>{% endif %}
+  <small>{{ {'created':tr('Created'), 'updated':tr('Updated'), 'deleted':tr('Deleted'), 'written':tr('Written')}[file.action] }}{% if file.size_bytes is not none %} · {{ file.size_bytes|filesizeformat(true) }}{% endif %}
+  · {{ {'current':tr('Available'), 'changed':tr('Changed since this run'), 'missing':tr('Missing from workspace'), 'deleted':tr('Deleted from workspace')}[file.state] }}</small>
+  {% if file.url %}<a href="{{ file.url }}" download>{{ tr('Download') }}</a>{% endif %}
+</li>{% endfor %}</ul></section>{% endif %}
+{% if r.files_url %}<a class="run-details" href="{{r.files_url}}">{{ tr('View file details') }}</a>{% endif %}
 {% for item in r.previews if item.kind=='image' %}<img class="chat-image" loading="lazy" alt="{{item.label}}" src="{{item.url}}">{% endfor %}
-{% if r.previews %}<div class="artifact-links">{% for item in r.previews %}<button type="button" data-url="{{item.url}}" data-kind="{{item.kind}}" data-path="{{item.path}}">{{item.label}}</button>{% endfor %}</div>{% endif %}</div>{% endfor %}
+{% if r.previews %}<div class="artifact-links">{% for item in r.previews if item.path not in paths %}{{ preview_button(item,item.label) }}{% endfor %}</div>{% endif %}</div>{% endfor %}
