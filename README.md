@@ -18,6 +18,8 @@ The sample contains two sales channels over three months. A quick check on the r
 
 - **Files and conversations.** Upload files and folders together to personal or shared workspaces. Reopen a chat or branch from a completed turn to try a different analysis. Each new analysis request renews the chat’s 30-day retention period. Workspace files and published reports have a separate lifetime.
 - **Agent controls.** Choose a model and reasoning level, steer a running analysis, answer a question from an extension, or queue a follow-up. Reuse a procedure as a skill and connect tools or other agents through MCP and A2A.
+- **Run status.** Reopen a conversation to see whether a run is queued, preparing its environment, executing, waiting for your input, or saving results. If it fails, bring the prompt back into the composer to edit and retry.
+- **Result files.** Open or download outputs from the turn that created them. File details show the model, reasoning setting, and input versions supplied to the worker. If someone later replaces an output, the original turn marks it as changed. [Run status and result files](docs/user-guide.md#run-status-and-result-files)
 - **Results in context.** Preview charts, HTML reports, Markdown, and images. Drag conversation tabs into split panes to compare sessions. The shared preview follows the focused conversation.
 
 The interface supports English, Korean, and Japanese, with light, dark, and system themes.
@@ -42,6 +44,14 @@ The worker restores the last completed conversation checkpoint and downloads the
 ## Deploy
 
 You need Kubernetes with a sandbox RuntimeClass and a CNI that enforces NetworkPolicy, PostgreSQL, a tool-calling model with an OpenAI Chat Completions-compatible endpoint, and storage for workspace files. The installer supports MinIO and other S3-compatible storage. The installation guide also covers a manual PVC deployment, image builds, HTTPS ingress, and a file round-trip check. [Installation and operations guide](docs/install-minio.md)
+
+After deployment, run the sales example through the configured model and a real analysis Job:
+
+```sh
+python3 scripts/launch.py verify --run-analysis
+```
+
+The check uploads the fixture, downloads the generated report, and checks the monthly totals (KRW 4,300,000 overall). It removes its temporary workspace on success and leaves it available for diagnosis on failure. Administrators can inspect worker startup diagnostics and recent run timings in **System settings**.
 
 ## Repository
 
