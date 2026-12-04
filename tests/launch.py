@@ -2,6 +2,9 @@
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
 import json
+import re
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -19,8 +22,10 @@ class Response(BytesIO):
 
 
 class PublicEndpoints:
-    def __init__(self, case, states, report):
+    def __init__(self, case, states, report, auth="Basic YWxpY2U6cHc=", cookie=None):
         self.case = case
+        self.auth = auth
+        self.cookie = cookie
         self.states = iter(states)
         self.report = report
         self.paths = []
@@ -30,7 +35,8 @@ class PublicEndpoints:
         raise HTTPError(req.full_url, 302, "Found", {"Location": path}, BytesIO())
 
     def open(self, req, timeout):
-        self.case.assertEqual(req.get_header("Authorization"), "Basic YWxpY2U6cHc=")
+        self.case.assertEqual(req.get_header("Authorization"), self.auth)
+        self.case.assertEqual(req.get_header("Cookie"), self.cookie)
         self.case.assertEqual(req.get_header("Origin"), ORIGIN)
         self.case.assertTrue(0 < timeout <= 30)
         path = req.selector
@@ -69,6 +75,7 @@ class InstallerVerification(unittest.TestCase):
         self.enterContext(patch("builtins.input", return_value="alice"))
         self.enterContext(patch.object(launch.getpass, "getpass", return_value="pw"))
         self.enterContext(patch.object(launch.time, "sleep"))
+        self.enterContext(patch.dict(launch.os.environ, {"TRACEPILOT_VERIFY_COOKIE": "", "TRACEPILOT_VERIFY_BEARER": ""}))
 
     def verify(self, endpoints, timeout=None):
         with patch.object(launch, "build_opener", return_value=endpoints):
@@ -80,6 +87,19 @@ class InstallerVerification(unittest.TestCase):
         self.assertEqual(endpoints.paths, ["/health", "/storage", STORE + "/files", STORE + "/download?path=sales.csv"])
         self.assertIn(b'filename="sales.csv"', endpoints.upload)
         self.assertNotIn(b'filename="analyze.py"', endpoints.upload)
+
+    def test_external_cookie_and_bearer_verification(self):
+        for key, value, auth, cookie in (("TRACEPILOT_VERIFY_COOKIE", "session=secret", None, "session=secret"),
+                                         ("TRACEPILOT_VERIFY_BEARER", "secret", "Bearer secret", None)):
+            with self.subTest(key=key), patch.dict(launch.os.environ, {key: value}):
+                self.verify(PublicEndpoints(self, [], None, auth, cookie))
+
+    def test_rejects_ambiguous_or_multiline_credentials(self):
+        for values in ({"TRACEPILOT_VERIFY_COOKIE": "x", "TRACEPILOT_VERIFY_BEARER": "y"},
+                       {"TRACEPILOT_VERIFY_COOKIE": "x\nInjected: y"}):
+            with self.subTest(values=values), patch.dict(launch.os.environ, values):
+                with self.assertRaises(ValueError):
+                    self.verify(PublicEndpoints(self, [], None))
 
     def test_analysis_polls_its_own_turn_and_removes_the_fixture(self):
         endpoints = PublicEndpoints(self, ["queued", "running", "succeeded"], {
@@ -105,6 +125,104 @@ class InstallerVerification(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "timed out after 1s.*running"):
                 self.verify(endpoints, 1)
         self.assertEqual(endpoints.paths[-1], f"/sessions/{endpoints.key}?fragment=1")
+
+
+class InstallerConfiguration(unittest.TestCase):
+    def config(self):
+        config = json.loads(launch.TEMPLATE.read_text())
+        config.update(context="cluster", web_image="private/web:latest", ingress_class="nginx", tls_secret="tls")
+        config["env"].update(DATABASE_URL="postgres://db/test", PUBLIC_ORIGIN=ORIGIN, MODEL_URL="https://model.example",
+                             MODEL_KEY="key", MODEL_ID="model", S3_ENDPOINT="https://s3.example", S3_BUCKET="bucket",
+                             AWS_ACCESS_KEY_ID="key", AWS_SECRET_ACCESS_KEY="secret", RUNTIME_CLASS="sandbox",
+                             WORKER_IMAGE="worker:latest", WORKER_SECRET="x" * 32,
+                             USERS_JSON='{"alice":"hash"}', ADMIN_USERS_JSON='["alice"]')
+        return config
+
+    def test_init_external_provider_needs_no_basic_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("builtins.input", side_effect=["private.identity:create", "private.directory:create", "operator"]), patch.object(launch.getpass, "getpass") as password:
+            path = Path(tmp) / "config.json"
+            with redirect_stdout(StringIO()):
+                launch.initial_config(path)
+            config = json.loads(path.read_text())
+            self.assertEqual(config["env"]["TRACEPILOT_IDENTITY_PROVIDER"], "private.identity:create")
+            self.assertNotIn("USERS_JSON", config["env"])
+            self.assertEqual(json.loads(config["env"]["ADMIN_USERS_JSON"]), ["operator"])
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            password.assert_not_called()
+
+    def test_external_providers_do_not_require_basic_users(self):
+        config = self.config()
+        config["env"].update(TRACEPILOT_IDENTITY_PROVIDER="private.identity:create",
+                             TRACEPILOT_DIRECTORY_PROVIDER="private.directory:create")
+        del config["env"]["USERS_JSON"], config["env"]["ADMIN_USERS_JSON"]
+        launch.validate(config)
+        for invalid in ("", "bad reference"):
+            config["env"]["TRACEPILOT_DIRECTORY_PROVIDER"] = invalid
+            with self.assertRaisesRegex(ValueError, "module:factory"):
+                launch.validate(config)
+
+    def test_external_users_and_admins_are_validated(self):
+        config = self.config()
+        config["env"]["TRACEPILOT_IDENTITY_PROVIDER"] = "private.identity:create"
+        for key, value in (("USERS_JSON", '[]'), ("USERS_JSON", '{"user": 42}'),
+                           ("ADMIN_USERS_JSON", '[42]'), ("ADMIN_USERS_JSON", '[" bad "]')):
+            with self.subTest(key=key, value=value):
+                modified = json.loads(json.dumps(config))
+                modified["env"][key] = value
+                with self.assertRaises(ValueError):
+                    launch.validate(modified)
+
+    def test_database_secret_validation(self):
+        config = self.config()
+        for reference in ({}, {"name": "Bad Name", "key": "url"}, {"name": "db", "key": "bad/key"},
+                          {"name": "analysis-config", "key": "DATABASE_URL"}):
+            with self.subTest(reference=reference):
+                modified = json.loads(json.dumps(config))
+                modified["database_secret"] = reference
+                modified["env"].pop("DATABASE_URL")
+                with self.assertRaises(ValueError):
+                    launch.validate(modified)
+        config["database_secret"] = {"name": "db", "key": "url"}
+        with self.assertRaisesRegex(ValueError, "either"):
+            launch.validate(config)
+        del config["env"]["DATABASE_URL"]
+        launch.validate(config)
+        del config["database_secret"]
+        with self.assertRaisesRegex(ValueError, "DATABASE_URL"):
+            launch.validate(config)
+
+    def test_deployment_renders_database_reference_for_all_consumers(self):
+        revisions = []
+        for external in (False, True, "rotated"):
+            config = self.config()
+            if external:
+                config["database_secret"] = {"name": "database-credentials", "key": "connection2" if external == "rotated" else "connection"}
+                del config["env"]["DATABASE_URL"]
+            launch.validate(config)
+            with self.subTest(external=external), patch.object(launch.subprocess, "run") as run, redirect_stdout(StringIO()):
+                run.return_value.returncode = 0
+                launch.launch("deploy", config)
+                applications = [call.kwargs["input"] for call in run.call_args_list if "input" in call.kwargs]
+                secret = json.loads(applications[0])
+                self.assertEqual("DATABASE_URL" in secret["data"], not external)
+                ref = ('{name: "database-credentials", key: "connection2"}' if external == "rotated" else
+                       '{name: "database-credentials", key: "connection"}' if external else
+                       '{name: "analysis-config", key: "DATABASE_URL"}')
+                self.assertEqual(applications[1].count(ref), 3)
+                self.assertEqual(applications[1].count("tracepilot-config:"), 2)
+                revisions.append(re.search(r'tracepilot-config: "([a-f0-9]+)"', applications[1]).group(1))
+        self.assertNotEqual(revisions[0], revisions[1])
+        self.assertNotEqual(revisions[1], revisions[2])
+
+    def test_basic_user_validation_and_public_ingress(self):
+        config = self.config()
+        launch.validate(config)
+        config["env"]["USERS_JSON"] = "{}"
+        with self.assertRaisesRegex(ValueError, "user and administrator"):
+            launch.validate(config)
+        paths = {p["path"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]}
+        self.assertTrue({"/auth", "/directory"} <= paths)
+        self.assertNotIn("/internal", paths)
 
 
 if __name__ == "__main__":

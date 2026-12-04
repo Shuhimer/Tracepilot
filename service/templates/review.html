@@ -1,3 +1,4 @@
+{% from 'user_picker.html' import picker with context %}
 {% include 'table.html' %}
 {% if can_publish %}<details open><summary>{{ tr('Changes before publishing') }}</summary>
 {% if comparison is none %}<p>{{ tr('This is the first publication for this chat.') }}</p>
@@ -7,5 +8,5 @@
 {% else %}<p>{{ tr('Identical to the current publication.') }}</p>{% endif %}</details>{% endif %}
 {% include 'basis.html' %}
 {% if can_publish %}<p><small>{{ tr('The table and its provenance will be shared with the specified users.') }}</small></p>
-<form method="post" action="{{url_for('publish',rid=rid)}}"><label>{{ tr('User IDs to share with ') }}<input name="readers" value="{{readers|join(' ')}}"></label> <button>{{ tr('Publish results') }}</button></form>
+<form method="post" action="{{url_for('publish',rid=rid)}}"><input type="hidden" name="reader_picker" value="1">{{ picker('reader', reader_users|default([]), true) }} <button>{{ tr('Publish results') }}</button></form>
 {% endif %}

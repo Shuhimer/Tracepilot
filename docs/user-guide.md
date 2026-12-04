@@ -74,7 +74,7 @@ Owners can use **Rename workspace** in the file explorer. The new name appears i
 
 Browse and search folders and upload or download files in a workspace. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
 
-Owners can grant permissions to existing user IDs or revoke sharing in **Share workspace**.
+In **Share workspace**, search for a person, select the matching account, choose its permission and save. If your site supplies departments, filter the results by department. Owners can change permissions or remove access from the existing member list.
 
 | Role | Allowed actions |
 | --- | --- |
@@ -105,7 +105,7 @@ Set the analysis and probe deadlines independently, in seconds. Longer analysis 
 
 ## Publishing and retention
 
-When a supported report is generated, review its tables, evidence and differences from the previous publication. In **Publish results**, the space owner enters space-separated user IDs to share with; those users and the owner can open the published URL. The publication includes tables and supporting evidence. Publishing again from the same conversation updates the content and audience at the existing URL. The owner can restore an earlier version or unpublish it from the publishing screen.
+When a supported report is generated, review its tables, evidence and differences from the previous publication. In **Publish results**, the workspace owner selects one or more readers by name or ID. The owner and selected readers can open the published URL. Remove a reader and publish again to revoke their access. The publication includes tables and supporting evidence. Publishing again from the same conversation updates the content and audience at the existing URL. The owner can restore an earlier version or unpublish it from the publishing screen.
 
 Each new analysis request renews the conversation's 30-day retention period. Simply viewing it does not extend it; check expiration in **Chats**. Workspace files and publications remain separately after the conversation expires. Publish important results or download needed files before expiration.
 

@@ -4,7 +4,7 @@ import time
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 from urllib3.exceptions import HTTPError
-from .app import db, token
+from .db import db, token
 from .branches import checkpoint_id
 from .run_files import capture_outputs
 from .i18n import tr, set_language

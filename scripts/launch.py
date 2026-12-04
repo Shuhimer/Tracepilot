@@ -25,15 +25,26 @@ SALES_TOTALS = [["2026-01", 1200000], ["2026-02", 1450000], ["2026-03", 1650000]
 
 
 def initial_config(path):
-    user = input("Initial administrator ID: ").strip()
-    password = getpass.getpass("Administrator password: ")
-    if not user or not password or password != getpass.getpass("Confirm password: "):
-        raise ValueError("Administrator ID and matching passwords are required.")
-    salt = secrets.token_hex(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt.encode(), n=32768, r=8, p=1, maxmem=64 << 20)
+    provider = input("Identity provider module:factory (leave blank for Basic authentication): ").strip()
     config = json.loads(TEMPLATE.read_text())
-    config["env"].update(USERS_JSON=json.dumps({user: f"scrypt:32768:8:1${salt}${digest.hex()}"}),
-                         ADMIN_USERS_JSON=json.dumps([user]), WORKER_SECRET=secrets.token_hex(32))
+    if provider:
+        config["env"]["TRACEPILOT_IDENTITY_PROVIDER"] = provider
+        directory = input("Directory provider module:factory (leave blank for default): ").strip()
+        if directory:
+            config["env"]["TRACEPILOT_DIRECTORY_PROVIDER"] = directory
+        config["env"].pop("USERS_JSON", None)
+        admin = input("Administrator IDs, comma-separated (leave blank for none): ").strip()
+        config["env"]["ADMIN_USERS_JSON"] = json.dumps([item.strip() for item in admin.split(",") if item.strip()])
+    else:
+        user = input("Initial administrator ID: ").strip()
+        password = getpass.getpass("Administrator password: ")
+        if not user or not password or password != getpass.getpass("Confirm password: "):
+            raise ValueError("Administrator ID and matching passwords are required.")
+        salt = secrets.token_hex(16)
+        digest = hashlib.scrypt(password.encode(), salt=salt.encode(), n=32768, r=8, p=1, maxmem=64 << 20)
+        config["env"].update(USERS_JSON=json.dumps({user: f"scrypt:32768:8:1${salt}${digest.hex()}"}),
+                             ADMIN_USERS_JSON=json.dumps([user]))
+    config["env"]["WORKER_SECRET"] = secrets.token_hex(32)
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(config, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
@@ -49,7 +60,23 @@ def validate(config):
     pi_version = config.get("pi_version", "")
     if not isinstance(pi_version, str) or (pi_version not in ("", "latest") and not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", pi_version)):
         raise ValueError("pi_version must be latest or an exact npm version (for example, 1.7.0).")
+    identity_provider = env.get("TRACEPILOT_IDENTITY_PROVIDER", "")
+    external_identity = isinstance(identity_provider, str) and bool(identity_provider.strip())
+    database_secret = config.get("database_secret")
+    if database_secret is not None:
+        if (not isinstance(database_secret, dict) or set(database_secret) != {"name", "key"}
+                or not isinstance(database_secret["name"], str) or len(database_secret["name"]) > 253
+                or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?", database_secret["name"])
+                or any(not part or len(part) > 63 or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", part) for part in database_secret["name"].split("."))
+                or database_secret["name"] == "analysis-config"
+                or not isinstance(database_secret["key"], str) or len(database_secret["key"]) > 253
+                or not re.fullmatch(r"[-._A-Za-z0-9]+", database_secret["key"])):
+            raise ValueError("database_secret must contain a valid existing Secret name and key (other than analysis-config).")
+        if env.get("DATABASE_URL"):
+            raise ValueError("Use either database_secret or env.DATABASE_URL, not both.")
     for key in required["env"]:
+        if (external_identity and key in ("USERS_JSON", "ADMIN_USERS_JSON")) or (database_secret is not None and key == "DATABASE_URL"):
+            continue
         if not isinstance(env.get(key), str) or not env[key].strip():
             raise ValueError(f"env.{key} is required.")
     origin = urlsplit(env["PUBLIC_ORIGIN"])
@@ -57,12 +84,23 @@ def validate(config):
         raise ValueError("PUBLIC_ORIGIN must be an HTTPS origin without a path.")
     for key, schemes in (("DATABASE_URL", ("postgres", "postgresql")), ("MODEL_URL", ("http", "https")),
                          ("S3_ENDPOINT", ("http", "https")), ("INTERNAL_URL", ("http", "https"))):
+        if key == "DATABASE_URL" and database_secret is not None:
+            continue
         url = urlsplit(env[key])
         if url.scheme not in schemes or not url.hostname:
             raise ValueError(f"{key} must be a valid URL.")
-    users = json.loads(env["USERS_JSON"])
-    admins = json.loads(env["ADMIN_USERS_JSON"])
-    if not isinstance(users, dict) or not users or not isinstance(admins, list) or not set(admins)<=users.keys():
+    for key in ("TRACEPILOT_IDENTITY_PROVIDER", "TRACEPILOT_DIRECTORY_PROVIDER"):
+        value = env.get(key, "")
+        if key in env and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", value)):
+            raise ValueError(f"env.{key} must be a module:factory reference.")
+    users = json.loads(env.get("USERS_JSON", "{}"))
+    admins = json.loads(env.get("ADMIN_USERS_JSON", "[]"))
+    def valid_id(value):
+        return (isinstance(value, str) and bool(value) and value == value.strip()
+                and all(ord(c) >= 32 and c != "\x7f" and not 0xd800 <= ord(c) <= 0xdfff for c in value))
+    if (not isinstance(users, dict) or not all(valid_id(uid) and isinstance(value, str) for uid, value in users.items())
+            or not isinstance(admins, list) or not all(valid_id(uid) for uid in admins)
+            or (not external_identity and (not users or not set(admins) <= users.keys()))):
         raise ValueError("Check the user and administrator lists.")
     if int(env["MAX_JOBS"]) < 1 or len(env["WORKER_SECRET"].encode()) < 32:
         raise ValueError("MAX_JOBS must be positive and WORKER_SECRET must be at least 32 bytes.")
@@ -72,7 +110,7 @@ def validate(config):
 
 def ingress(config):
     host = urlsplit(config["env"]["PUBLIC_ORIGIN"]).hostname
-    public = ["/", "/storage", "/sessions", "/settings", "/runs", "/admin", "/publish", "/p", "/static", "/assets", "/health"]
+    public = ["/", "/storage", "/sessions", "/settings", "/runs", "/admin", "/publish", "/p", "/static", "/assets", "/health", "/auth", "/directory"]
     paths = [{"path": path, "pathType": "Exact" if path == "/" else "Prefix",
               "backend": {"service": {"name": "web", "port": {"number": 8080}}}} for path in public]
     return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",
@@ -145,9 +183,20 @@ def verify_analysis(request, post_form, origin, store, timeout):
 def verify(config, run_timeout=None):
     """Exercise the public HTTPS endpoint as a user and optionally run an analysis."""
     origin = config["env"]["PUBLIC_ORIGIN"]
-    user = input("Verification user ID: ").strip()
-    password = getpass.getpass("Password: ")
-    auth = base64.b64encode(f"{user}:{password}".encode()).decode()
+    cookie = os.environ.get("TRACEPILOT_VERIFY_COOKIE", "")
+    bearer = os.environ.get("TRACEPILOT_VERIFY_BEARER", "")
+    if cookie and bearer:
+        raise ValueError("Set only one of TRACEPILOT_VERIFY_COOKIE and TRACEPILOT_VERIFY_BEARER.")
+    if cookie or bearer:
+        credential = cookie or bearer
+        if "\r" in credential or "\n" in credential:
+            raise ValueError("Verification credentials must be a single line.")
+        auth_headers = {"Cookie": cookie} if cookie else {"Authorization": "Bearer " + bearer}
+    else:
+        user = input("Verification user ID: ").strip()
+        password = getpass.getpass("Password: ")
+        auth = base64.b64encode(f"{user}:{password}".encode()).decode()
+        auth_headers = {"Authorization": "Basic " + auth}
 
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self, *args):
@@ -156,7 +205,7 @@ def verify(config, run_timeout=None):
     opener = build_opener(NoRedirect())
 
     def request(path, body=None, content_type=None, expected=200, timeout=30):
-        headers = {"Authorization": "Basic " + auth, "Origin": origin}
+        headers = {**auth_headers, "Origin": origin}
         if content_type:
             headers["Content-Type"] = content_type
         req = Request(origin + path, data=body, headers=headers)
@@ -236,11 +285,22 @@ def launch(action, config, run_timeout=None):
     def k(*args, **kwargs):
         return subprocess.run([*kubectl, *args], check=True, **kwargs)
     if action == "deploy":
+        manifests = (DEPLOY / "service.yaml").read_text()
+        manifests = manifests.replace("image: analysis-web:release", "image: " + json.dumps(config["web_image"]))
+        reference = config.get("database_secret", {"name": "analysis-config", "key": "DATABASE_URL"})
+        old_ref = "{name: analysis-config, key: DATABASE_URL}"
+        new_ref = "{name: " + json.dumps(reference["name"]) + ", key: " + json.dumps(reference["key"]) + "}"
+        if manifests.count(old_ref) != 3:
+            raise ValueError("Expected three DATABASE_URL Secret references in service manifest.")
+        manifests = manifests.replace(old_ref, new_ref)
+        revision = hashlib.sha256(json.dumps({"env": env, "database_secret": reference}, sort_keys=True).encode()).hexdigest()
+        manifests = manifests.replace("    metadata: {labels:", '    metadata: {annotations: {tracepilot-config: "' + revision + '"}, labels:')
         k("get", "runtimeclass", env["RUNTIME_CLASS"], "-o", "name")
         k("get", "ingressclass", config["ingress_class"], "-o", "name")
         k("apply", "-f", str(DEPLOY / "platform.yaml"))
         k("-n", "analysis", "get", "secret", config["tls_secret"], "-o", "name")
-        data = {key: base64.b64encode(value.encode()).decode() for key, value in env.items()}
+        secret_env = {key: value for key, value in env.items() if key != "DATABASE_URL" or config.get("database_secret") is None}
+        data = {key: base64.b64encode(value.encode()).decode() for key, value in secret_env.items()}
         secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "analysis-config", "namespace": "analysis"},
                   "type": "Opaque", "data": data}
         # A validation error may contain Secret data. Keep kubectl diagnostics private here.
@@ -248,10 +308,6 @@ def launch(action, config, run_timeout=None):
                                 input=json.dumps(secret), text=True, capture_output=True)
         if result.returncode:
             raise ValueError("Failed to apply the analysis-config Secret. Check deployment account permissions and field ownership.")
-        manifests = (DEPLOY / "service.yaml").read_text()
-        manifests = manifests.replace("image: analysis-web:release", "image: " + json.dumps(config["web_image"]))
-        revision = hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()
-        manifests = manifests.replace("    metadata: {labels:", '    metadata: {annotations: {tracepilot-config: "' + revision + '"}, labels:')
         k("apply", "-f", "-", input=manifests, text=True)
         k("apply", "-f", "-", input=json.dumps(ingress(config)), text=True)
     for name in ("web", "controller"):

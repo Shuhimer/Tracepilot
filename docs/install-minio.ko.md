@@ -18,7 +18,7 @@
 | 외부 접속 | 전용 DNS 호스트, HTTPS IngressClass, `analysis` 네임스페이스의 인증서 TLS Secret. 필요하면 네임스페이스를 미리 생성. 기존 라우팅도 `/internal/`을 외부에 노출하지 않아야 함 |
 | 이미지 | 노드 아키텍처에 맞는 web·worker 이미지와 버전 태그. `analysis`와 `analysis-runs` 양쪽에서 이미지를 가져올 수 있는 레지스트리 권한 |
 
-배포 계정에는 네임스페이스, RBAC, 쿼터, NetworkPolicy, Secret, Deployment, Service, Ingress 등의 조회·생성·갱신 권한이 필요하다. 브라우저 로그인은 HTTPS Basic 인증이다. 설정 파일과 Kubernetes Secret에는 비밀이 들어가므로 접근을 제한하고 저장소에 커밋하지 않는다.
+배포 계정에는 네임스페이스, RBAC, 쿼터, NetworkPolicy, Secret, Deployment, Service, Ingress 등의 조회·생성·갱신 권한이 필요하다. 기본 브라우저 로그인은 HTTPS Basic 인증이다. 사내 SSO, 조직도 검색 및 PostgreSQL 연결 설정은 [사내 연동 가이드](site-integration.ko.md)를 참고한다. 설정 파일과 Kubernetes Secret에는 비밀이 들어가므로 접근을 제한하고 저장소에 커밋하지 않는다.
 
 ## MinIO 설치 도구
 
@@ -30,7 +30,7 @@ PVC 방식 런타임에서 마이그레이션 022로 업그레이드할 때는 `
 python3 scripts/launch.py init
 ```
 
-첫 관리자 ID와 비밀번호를 입력하면 도구가 scrypt 해시와 워커 서명 키를 생성해 `tracepilot.local.json`에 기록한다. 새 파일의 권한은 0600이며 기존 파일은 덮어쓰지 않는다. 다른 경로를 쓰려면 모든 명령에 `--config /path/to/config.json`을 지정한다. 전체 구조와 기본값은 [설정 예시](../deploy/minio.example.json)를 참조한다.
+기본 Basic 인증으로 설치할 때는 제공자 입력란을 비워 두고 첫 관리자 ID와 비밀번호를 입력한다. 그러면 도구가 scrypt 해시와 워커 서명 키를 생성해 `tracepilot.local.json`에 기록한다. 새 파일의 권한은 0600이며 기존 파일은 덮어쓰지 않는다. 다른 경로를 쓰려면 모든 명령에 `--config /path/to/config.json`을 지정한다. 전체 구조와 기본값은 [설정 예시](../deploy/minio.example.json)를 참조한다.
 
 | 설정 | 입력 내용 |
 |---|---|
@@ -64,7 +64,7 @@ python3 scripts/launch.py status
 다음 순서를 사용하고 각 `kubectl`에 대상 `--context`를 지정한다.
 
 1. web·worker 이미지를 각각 Dockerfile의 `web`, `worker` 대상으로 빌드해 클러스터에서 접근 가능한 레지스트리에 올린다. [platform.yaml](../deploy/platform.yaml)을 적용하고 TLS Secret을 준비한다.
-2. `analysis`에 `analysis-config` Secret을 안전한 방법으로 생성한다. 공통 변수 `DATABASE_URL`, `USERS_JSON`, `ADMIN_USERS_JSON`, `PUBLIC_ORIGIN`, `MODEL_URL`, `MODEL_KEY`, `MODEL_ID`, `WORKER_SECRET`, `INTERNAL_URL`, `WORKER_IMAGE`, `RUNTIME_CLASS`와 PVC용 `STORAGE_CLASS`를 설정한다. `MAX_JOBS`는 선택 사항이다. `S3_BUCKET`과 S3 자격 증명은 넣지 않는다. 첫 관리자 해시와 서명 키는 위의 init으로 생성할 수 있다. 파일이나 명령 이력에 평문 비밀번호를 남기지 않는다.
+2. `analysis`에 `analysis-config` Secret을 안전한 방법으로 생성한다. 기본 Basic 인증 배포에서는 공통 변수 `DATABASE_URL`, `USERS_JSON`, `ADMIN_USERS_JSON`, `PUBLIC_ORIGIN`, `MODEL_URL`, `MODEL_KEY`, `MODEL_ID`, `WORKER_SECRET`, `INTERNAL_URL`, `WORKER_IMAGE`, `RUNTIME_CLASS`와 PVC용 `STORAGE_CLASS`를 설정한다. `MAX_JOBS`는 선택 사항이다. `S3_BUCKET`과 S3 자격 증명은 넣지 않는다. 첫 관리자 해시와 서명 키는 위의 init으로 생성할 수 있다. 파일이나 명령 이력에 평문 비밀번호를 남기지 않는다.
 3. [service.yaml](../deploy/service.yaml)의 web 이미지 세 곳을 같은 준비된 태그로 바꾼 사본을 적용한다. web의 migrate initContainer가 DB 마이그레이션을 실행한다.
 4. [blob-pvc.yaml](../deploy/blob-pvc.yaml)의 용량과 StorageClass를 확인하고 적용한 다음 [blob-pvc-patch.yaml](../deploy/blob-pvc-patch.yaml)을 web Deployment에 적용한다. 예를 들어 `kubectl --context <context> -n analysis patch deployment web --patch-file deploy/blob-pvc-patch.yaml`을 사용한다. 웹 PVC는 RWO이고, 별도의 분석 작업 PVC에는 RWOP 지원이 필요하다. 이 패치는 단일 web 복제본과 Recreate 전략을 사용한다.
 5. TLS Ingress를 직접 구성하여 공개 UI 경로를 web:8080으로 연결하고 `/internal/`은 외부에 노출하지 않는다. 설치 도구가 생성하는 공개 경로는 [launch.py](../scripts/launch.py)의 `ingress`를 참조한다. web과 controller의 rollout, PVC 바인딩 및 HTTPS 접속을 확인한다.

@@ -1,8 +1,8 @@
-import os
 from pathlib import Path
-import psycopg
+from psycopg.rows import tuple_row
+from .db import db
 
-with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
+with db(row_factory=tuple_row) as connection:
     connection.execute("SELECT pg_advisory_xact_lock(51983418)")
     connection.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY)")
     for path in sorted(Path("db").glob("[0-9]*.sql")):

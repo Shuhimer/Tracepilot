@@ -1,0 +1,10 @@
+.user-picker { display: grid; gap: .5rem; min-width: min(100%, 20rem); }
+.user-picker label { display: grid; gap: .25rem; }
+.user-picker-selected, .user-picker-results { display: flex; flex-wrap: wrap; gap: .4rem; }
+.user-picker-chip { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .4rem; border: 1px solid currentColor; border-radius: .4rem; }
+.user-picker-chip button { padding: 0 .3rem; }
+.user-picker-results { flex-direction: column; align-items: stretch; max-height: 14rem; overflow: auto; }
+.user-picker-results button { text-align: left; }
+.user-picker-status:empty { display: none; }
+.user-picker-status { margin: 0; }
+.user-picker [hidden] { display: none; }

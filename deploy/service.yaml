@@ -19,6 +19,9 @@ spec:
       - name: web
         image: analysis-web:release
         envFrom: [{secretRef: {name: analysis-config}}]
+        env:
+        - name: DATABASE_URL
+          valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
         ports: [{containerPort: 8080}]
         readinessProbe: {httpGet: {path: /health, port: 8080}}
 ---
@@ -45,7 +48,6 @@ spec:
         image: analysis-web:release
         command: [python,-m,service.controller]
         env:
-        - {name: USERS_JSON, value: "{}"}
         - name: DATABASE_URL
           valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
         - name: WORKER_SECRET

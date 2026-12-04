@@ -2,6 +2,11 @@ from .i18n import tr, get_language, set_language, init_app
 from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, run_rpc, system_settings, user_skills
 from .model_usage import StreamUsage
 from . import run_files
+from .db import db, token
+from .site_identity import (
+    DirectoryUser, ProviderUnavailable, call_provider, load_site_providers,
+    lookup_user, search_users, valid_id,
+)
 from .file_limits import FILE_LIMIT, IO_CHUNK
 from io import BytesIO
 from .review import compare_reports
@@ -13,7 +18,6 @@ import nh3
 from .report_schema import parse_report_json, valid_report
 from itertools import groupby
 from urllib.parse import urlsplit, unquote
-import hashlib
 import hmac
 from pathlib import PurePosixPath
 import json
@@ -21,49 +25,96 @@ import os
 from uuid import UUID, uuid4
 
 import psycopg
-from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, url_for
 from itsdangerous import BadSignature, URLSafeSerializer
 from werkzeug.exceptions import ServiceUnavailable
-from werkzeug.security import check_password_hash
 
 app = Flask(__name__)
 init_app(app)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
-users = json.loads(os.environ["USERS_JSON"])
-admin_ids = json.loads(os.getenv("ADMIN_USERS_JSON", "[]"))
-if not isinstance(admin_ids, list) or not all(isinstance(uid, str) and uid in users for uid in admin_ids):
-    raise ValueError("ADMIN_USERS_JSON must be an array of configured user IDs")
-administrators = frozenset(admin_ids)
-
-
-def db():
-    return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+identity_provider, directory_provider, administrators = load_site_providers(os.environ)
 
 
 branches.init_app(app, db)
 system_settings.init_app(app, db)
 
 
-def token(run):
-    return hmac.new(os.environ["WORKER_SECRET"].encode(), str(run).encode(), hashlib.sha256).hexdigest()
-
-
 @app.before_request
 def authenticate():
-    if request.path == "/health" or request.endpoint in {"static", "locale_script"}:
+    if request.endpoint in {"health", "static", "locale_script", "auth_login", "auth_callback"}:
         return
     if request.path.startswith("/internal/"):
         # Every internal handler independently verifies a run-scoped credential.
         return
-    auth = request.authorization
-    if not auth or auth.type.lower() != "basic" or auth.username not in users or not check_password_hash(users[auth.username], auth.password or ""):
-        return tr('Login required'), 401, {"WWW-Authenticate": 'Basic realm="Workspace", charset="UTF-8"'}
-    g.owner = auth.username
-    g.is_admin = auth.username in administrators
-    if request.method == "POST" and request.headers.get("Origin") != os.environ["PUBLIC_ORIGIN"]:
+    owner = call_provider(identity_provider.authenticate, request)
+    if owner is None:
+        challenge = getattr(identity_provider, "challenge", None)
+        if callable(challenge):
+            response = call_provider(challenge, request)
+            if response is None:
+                raise ProviderUnavailable
+            return response
+        return tr("Login required"), 401
+    if not valid_id(owner):
+        raise ProviderUnavailable
+    g.owner = owner
+    g.is_admin = owner in administrators
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("Origin") != os.environ["PUBLIC_ORIGIN"]:
         abort(403)
+
+
+@app.errorhandler(ProviderUnavailable)
+def provider_unavailable(_error):
+    app.logger.warning("A site identity or directory provider request failed")
+    return tr("Identity or directory service unavailable."), 503
+
+
+def identity_flow(method):
+    handler = getattr(identity_provider, method, None)
+    if not callable(handler):
+        abort(404)
+    if request.method != "GET":
+        abort(405)
+    return call_provider(handler, request)
+
+
+@app.get("/auth/login")
+def auth_login():
+    return identity_flow("login")
+
+
+@app.get("/auth/callback")
+def auth_callback():
+    return identity_flow("callback")
+
+
+@app.get("/directory/users")
+def directory_users():
+    query = request.args.get("q", "").strip()
+    department = request.args.get("department") or None
+    if len(query) > 200 or "\x00" in query or department is not None and not valid_id(department):
+        abort(400)
+    result = search_users(directory_provider, g.owner, query, department)
+    return jsonify(
+        users=[{"id": user.id, "name": user.name, "department": user.department} for user in result.users],
+        departments=[{"id": item.id, "name": item.name} for item in result.departments],
+    )
+
+
+def directory_profiles(ids):
+    profiles = []
+    available = True
+    for uid in ids:
+        profile = None
+        if available:
+            try:
+                profile = lookup_user(directory_provider, g.owner, uid)
+            except ProviderUnavailable:
+                app.logger.warning("Directory profiles unavailable for sharing details")
+                available = False
+        profiles.append(profile or DirectoryUser(uid, uid))
+    return profiles
 
 
 @app.after_request
@@ -197,7 +248,9 @@ def share_workspace(sid):
     role=request.form.get("role","")
     with db() as c:
         accessible_storage(c,sid,lock=True,owner_only=True)
-        if member==g.owner or role not in ("viewer","editor","remove") or not member or "\x00" in member or (role!="remove" and member not in users):
+        if member==g.owner or role not in ("viewer","editor","remove") or not valid_id(member):
+            abort(400)
+        if role!="remove" and lookup_user(directory_provider,g.owner,member) is None:
             abort(400)
         if role=="remove":
             c.execute("DELETE FROM workspace_share WHERE storage_id=%s AND member_id=%s",(sid,member))
@@ -413,6 +466,8 @@ def explore(sid):
         name=row["path"][len(prefix):]
         if "/" in name: dirs.add(name.split("/")[0])
         else: files.append(dict(row,name=name))
+    for grant, profile in zip(grants, directory_profiles(grant["member_id"] for grant in grants)):
+        grant.update(name=profile.name, department=profile.department)
     return render_template("files.html",store=store,current=store,grants=grants,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
@@ -982,7 +1037,10 @@ def preview_content(rid):
         if not run: abort(404)
         if path=="report.json" and run["status"]=="succeeded" and run["report"]:
             pub=c.execute("SELECT report,readers FROM publication WHERE source_session=%s AND owner_id=%s",(run["session_id"],g.owner)).fetchone()
-            return render_template("review.html",rid=rid,can_publish=run["can_publish"],report=run["report"],readers=pub["readers"] if pub else [],
+            readers=pub["readers"] if pub else []
+            reader_users=[{"id": item.id, "name": item.name, "department": item.department}
+                          for item in directory_profiles(readers)] if run["can_publish"] else []
+            return render_template("review.html",rid=rid,can_publish=run["can_publish"],report=run["report"],readers=readers,reader_users=reader_users,
                                    comparison=compare_reports(pub["report"] if pub else None,run["report"]))
         row=c.execute("SELECT kind,body FROM run_preview WHERE run_id=%s AND path=%s",(rid,path)).fetchone()
         if not row: abort(404)
@@ -1280,8 +1338,12 @@ def chat_image(rid,index):
 
 @app.post("/publish/<uuid:rid>")
 def publish(rid):
-    readers = request.form.get("readers","").split()
-    if set(readers) - users.keys():
+    if request.form.get("reader_picker") == "1" or "reader" in request.form:
+        submitted = request.form.getlist("reader")
+    else:
+        submitted = request.form.get("readers","").split()
+    readers = list(dict.fromkeys(submitted))
+    if any(not valid_id(uid) or lookup_user(directory_provider,g.owner,uid) is None for uid in readers):
         abort(400)
     with db() as c:
         pub = c.execute("""INSERT INTO publication(owner_id,source_session,report,readers,storage_id)
