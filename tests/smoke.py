@@ -210,6 +210,7 @@ def main():
     def headers(user):
         return {"Accept-Language":"ko", "Origin":"https://test","Authorization":"Basic "+base64.b64encode((user+":pw").encode()).decode()}
     alice,bob=headers("alice"),headers("bob")
+    assert client.post("/settings/memory",headers=alice,data={"action":"save","scope":"personal","body":"Smoke memory note"}).status_code==302
     assert client.post("/storage",data={"name":"sales"},headers=alice).status_code==302
     with db() as c:
         store=c.execute("SELECT id FROM personal_storage WHERE owner_id='alice' ORDER BY ctid DESC LIMIT 1").fetchone()["id"]
@@ -386,6 +387,8 @@ def main():
                 assert downloaded.data.startswith(b"<!doctype html>") and "attachment" in downloaded.headers["Content-Disposition"]
             assert b"fixture answer" in client.get(path,headers=alice).data
         first, followup = turn_requests
+        system=json.dumps(first["messages"][0],ensure_ascii=False)
+        assert "Smoke memory note" in system and "memory_suggestions" in system
         assert first["stream_options"]["include_usage"] is True
         assert first["tools"] == followup["tools"]
         assert followup["messages"][:len(first["messages"])] == first["messages"]

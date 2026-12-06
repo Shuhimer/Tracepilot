@@ -1,0 +1,145 @@
+"""Long-term memory: notes the user approved, added to the prompts of later runs."""
+from uuid import UUID
+
+from flask import abort, g, redirect, render_template, request, url_for
+
+from .i18n import tr
+
+
+NOTE_LIMIT = 500
+SCOPE_LIMIT = 50
+
+
+def note_text(value):
+    text = value.strip() if isinstance(value, str) else ""
+    return text if 0 < len(text) <= NOTE_LIMIT else None
+
+
+def validated_suggestions(value):
+    """At most five distinct notes proposed by the agent; the user approves each one."""
+    if not isinstance(value, list):
+        return None
+    notes = []
+    for item in value:
+        text = note_text(item)
+        if text and text not in notes:
+            notes.append(text)
+    return notes[:5] or None
+
+
+def for_run(c, session):
+    """Personal notes of the session owner and notes of the session's workspace."""
+    rows = c.execute("""SELECT m.storage_id IS NULL AS personal,m.body FROM analysis_session a
+        JOIN memory_note m ON (m.storage_id IS NULL AND m.author_id=a.owner_id) OR m.storage_id=a.storage_id
+        WHERE a.id=%s ORDER BY m.created_at,m.id""", (session,)).fetchall()
+    personal = [row["body"] for row in rows if row["personal"]][:SCOPE_LIMIT]
+    workspace = [row["body"] for row in rows if not row["personal"]][:SCOPE_LIMIT]
+    return {"personal": personal, "workspace": workspace}
+
+
+def saved_suggestions(c, runs, owner):
+    """Mark suggestions already saved from each turn so the form is not offered twice."""
+    ids = [run["id"] for run in runs if (run.get("interaction") or {}).get("memory_suggestions")]
+    saved = {}
+    if ids:
+        for row in c.execute("""SELECT source_run_id,body FROM memory_note
+                WHERE source_run_id=ANY(%s::uuid[]) AND author_id=%s""", (ids, owner)):
+            saved.setdefault(row["source_run_id"], set()).add(row["body"])
+    for run in runs:
+        run["saved_memory"] = saved.get(run["id"], set())
+
+
+def editable_storage(c, storage):
+    """Editors and owners manage workspace notes; the lock orders this with revocation."""
+    c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE", (storage,))
+    if not c.execute("""SELECT 1 FROM workspace_access WHERE storage_id=%s AND member_id=%s
+            AND role IN ('editor','owner')""", (storage, g.owner)).fetchone():
+        abort(404)
+
+
+def parse_uuid(value):
+    try:
+        return UUID(value)
+    except (TypeError, ValueError):
+        abort(400)
+
+
+def init_app(app, db, visible_stores):
+    @app.route("/settings/memory", methods=["GET", "POST"])
+    def manage_memory():
+        with db() as c:
+            if request.method == "GET":
+                personal = c.execute("""SELECT id,body,source_run_id FROM memory_note
+                    WHERE storage_id IS NULL AND author_id=%s ORDER BY created_at,id""", (g.owner,)).fetchall()
+                spaces = [store for store in visible_stores(c) if store["role"] in ("editor", "owner")]
+                notes = {}
+                if spaces:
+                    for row in c.execute("""SELECT id,storage_id,author_id,body FROM memory_note
+                            WHERE storage_id=ANY(%s::uuid[]) ORDER BY created_at,id""", ([s["id"] for s in spaces],)):
+                        notes.setdefault(row["storage_id"], []).append(row)
+                for store in spaces:
+                    store["notes"] = notes.get(store["id"], [])
+                return render_template("memory.html", personal=personal, spaces=spaces,
+                                       notice=tr(request.args["notice"]) if request.args.get("notice") in
+                                       ("Note saved.", "Note deleted.") else None)
+
+            action = request.form.get("action")
+            scope = request.form.get("scope", "personal")
+            storage = None if scope == "personal" else parse_uuid(scope)
+            if storage:
+                editable_storage(c, storage)
+            if action == "save":
+                body = note_text(request.form.get("body"))
+                if body is None:
+                    abort(400, description=tr("Enter a note of up to 500 characters."))
+                if request.form.get("id"):
+                    target = parse_uuid(request.form["id"])
+                    if storage:
+                        updated = c.execute("""UPDATE memory_note SET body=%s,updated_at=now()
+                            WHERE id=%s AND storage_id=%s RETURNING id""", (body, target, storage)).fetchone()
+                    else:
+                        updated = c.execute("""UPDATE memory_note SET body=%s,updated_at=now()
+                            WHERE id=%s AND storage_id IS NULL AND author_id=%s RETURNING id""",
+                            (body, target, g.owner)).fetchone()
+                    if not updated:
+                        abort(404)
+                else:
+                    source_run = source_session = None
+                    if request.form.get("source_run"):
+                        # A suggestion is saved from a turn of the user's own chat, into
+                        # their personal memory or the workspace of that chat.
+                        source_run = parse_uuid(request.form["source_run"])
+                        origin = c.execute("""SELECT a.id,a.storage_id FROM analysis_run r
+                            JOIN authorized_session a ON a.id=r.session_id
+                            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now()""",
+                            (source_run, g.owner)).fetchone()
+                        if not origin or (storage and storage != origin["storage_id"]):
+                            abort(404)
+                        source_session = origin["id"]
+                    if storage:
+                        count = c.execute("SELECT count(*) AS n FROM memory_note WHERE storage_id=%s",
+                                          (storage,)).fetchone()["n"]
+                    else:
+                        count = c.execute("""SELECT count(*) AS n FROM memory_note
+                            WHERE storage_id IS NULL AND author_id=%s""", (g.owner,)).fetchone()["n"]
+                    if count >= SCOPE_LIMIT:
+                        abort(409, description=tr("The note limit for this scope has been reached."))
+                    c.execute("""INSERT INTO memory_note(author_id,storage_id,body,source_run_id)
+                        VALUES (%s,%s,%s,%s)""", (g.owner, storage, body, source_run))
+                    if source_session:
+                        return redirect(url_for("conversation", sid=source_session, _anchor=f"run-{source_run}"))
+                notice = "Note saved."
+            elif action == "delete":
+                target = parse_uuid(request.form.get("id"))
+                if storage:
+                    deleted = c.execute("DELETE FROM memory_note WHERE id=%s AND storage_id=%s RETURNING id",
+                                        (target, storage)).fetchone()
+                else:
+                    deleted = c.execute("""DELETE FROM memory_note WHERE id=%s AND storage_id IS NULL
+                        AND author_id=%s RETURNING id""", (target, g.owner)).fetchone()
+                if not deleted:
+                    abort(404)
+                notice = "Note deleted."
+            else:
+                abort(400)
+        return redirect(url_for("manage_memory", notice=notice))
