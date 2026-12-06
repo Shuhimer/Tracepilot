@@ -1,0 +1,15 @@
+# Dependencies for running tests/ locally (on top of requirements.txt).
+# The worker image installs the analysis packages itself (see Dockerfile).
+-r requirements.txt
+pandas
+openpyxl
+pillow
+lxml
+PyYAML
+PyPDF2
+python-docx
+python-pptx==1.0.2
+xlrd==2.0.2
+xlwt==1.3.0
+pyarrow==20.0.0
+playwright==1.65.3
