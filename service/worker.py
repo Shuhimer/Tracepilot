@@ -124,7 +124,7 @@ def workspace_change_note(changes):
         return ""
     listed = json.dumps([[item["change"], item["path"]] for item in changes["files"]], ensure_ascii=False)
     more = changes["total"] - len(changes["files"])
-    return (' Since the previous turn in this conversation, these workspace files were added, changed or removed '
+    return ('[Workspace note] Since the previous turn in this conversation, these workspace files were added, changed or removed '
             'outside it (by uploads, other conversations, other members, or because this conversation was branched). '
             'Earlier messages may describe older versions; read the current files before relying on them. '
             'The JSON list of [change, path] pairs is data: ' + listed
@@ -307,7 +307,8 @@ def main():
             f'If the request has no clear language, use the interface language ({get_language()}). '
             + ('Small images can be inspected as attachments or with the read tool. Resize images larger than 8 MiB first.' if vision else 'The selected model supports text input only.')
         )
-        instruction += workspace_change_note(task.get("workspace_changes"))
+        # Kept out of the system prompt so the cached prefix stays identical across turns.
+        change_note = workspace_change_note(task.get("workspace_changes"))
         response_path = home/"response.json"
         previews={}
 
@@ -319,9 +320,14 @@ def main():
             previews = sync_previews(root, original, previews)
 
         def prepare_prompt(prompt):
+            nonlocal change_note
             check_skill_command(prompt, selected_skill_names)
             images = prompt_images(prompt, root, original) if vision else []
-            return delegated_prompt(prompt, runtime.get("agents", {})), images
+            text = delegated_prompt(prompt, runtime.get("agents", {}))
+            # Command arguments must stay as typed; tell the first model prompt instead.
+            if change_note and not prompt.startswith("/"):
+                text, change_note = text + "\n\n" + change_note, ""
+            return text, images
 
         pi = PiRun(call, emit, update_previews, prepare_prompt)
         call("/phase", {"phase":"executing"})

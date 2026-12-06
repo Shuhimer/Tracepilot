@@ -389,6 +389,12 @@ def main():
         assert first["stream_options"]["include_usage"] is True
         assert first["tools"] == followup["tools"]
         assert followup["messages"][:len(first["messages"])] == first["messages"]
+        # A rename between turns is reported in the new user prompt, never the cached prefix.
+        # The chat's own earlier writes are not reported as outside changes.
+        note=followup["messages"][-1]["content"]
+        note=note if isinstance(note,str) else "".join(part.get("text","") for part in note)
+        assert "[Workspace note]" in note, note
+        assert note.endswith('[["removed", "icon.gif"], ["added", "renamed.gif"]].'), note
         with db() as c:
             saved = c.execute("SELECT report FROM analysis_run WHERE id=%s", (report_id,)).fetchone()["report"]
             assert ["Missing sample", None] in saved["rows"]
