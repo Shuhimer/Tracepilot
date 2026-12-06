@@ -655,5 +655,7 @@
   "Enter a note of up to 500 characters.": "500자 이내로 메모를 입력하세요.",
   "The note limit for this scope has been reached.": "이 범위에 저장할 수 있는 메모 수를 모두 채웠습니다.",
   "Note saved.": "메모를 저장했습니다.",
-  "Note deleted.": "메모를 삭제했습니다."
+  "Note deleted.": "메모를 삭제했습니다.",
+  "Edit in a new branch": "새 분기에서 질문 수정",
+  "This turn cannot be branched because its saved conversation history is incomplete.": "저장된 대화 기록이 완전하지 않아 이 턴에서는 분기할 수 없습니다."
 }

@@ -38,6 +38,7 @@
 .space-switch[open] summary::after {transform:rotate(225deg)}
 #content .chat-heading>a {display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--muted);overflow-wrap:anywhere}
 #content .chat-heading>a:hover {color:var(--accent);text-decoration:underline}
+#content .branch-run {display:inline-block;margin:0 6px 4px 0}
 #content .branch-run button {background:transparent;color:var(--muted);border:1px solid var(--line);font-size:var(--text-label)}
 #content .branch-run button:hover {background:var(--soft);color:var(--ink)}
 #content .artifact-links button {border-color:color-mix(in srgb,var(--accent) 36%,var(--line));background:var(--selected);color:var(--accent)}

@@ -655,5 +655,7 @@
   "Enter a note of up to 500 characters.": "500文字以内でメモを入力してください。",
   "The note limit for this scope has been reached.": "この範囲に保存できるメモの上限に達しました。",
   "Note saved.": "メモを保存しました。",
-  "Note deleted.": "メモを削除しました。"
+  "Note deleted.": "メモを削除しました。",
+  "Edit in a new branch": "新しい分岐で質問を編集",
+  "This turn cannot be branched because its saved conversation history is incomplete.": "保存された会話履歴が不完全なため、このターンからは分岐できません。"
 }

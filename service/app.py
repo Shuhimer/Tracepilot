@@ -1192,6 +1192,16 @@ def conversation(sid):
         if request.args.get("fragment")!="1":
             labels,defaults=catalog.available(c,g.owner)
             session.update(branches.lineage(c,session,g.owner))
+            draft=None
+            if request.args.get("draft"):
+                try: draft_run=UUID(request.args["draft"])
+                except ValueError: abort(400)
+                # Only a prompt from the user's own current chats is copied into the composer.
+                row=c.execute("""SELECT r.prompt FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+                    WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now()""",(draft_run,g.owner)).fetchone()
+                draft=row["prompt"] if row else None
+            notice=tr("This turn cannot be branched because its saved conversation history is incomplete.") \
+                if request.args.get("notice")=="branch-unavailable" else None
             sessions=recent_sessions(c)
             stores=visible_stores(c)
         events_by_run={}
@@ -1222,7 +1232,7 @@ def conversation(sid):
             record_workspace_access(c,current)
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session),200,{"X-More-Turns":str(int(more))}
-    return render_template("session.html", session=session, more=more, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"])
+    return render_template("session.html", session=session, more=more, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"],draft=draft,notice=notice)
 
 
 @app.post("/runs/<uuid:rid>/cancel")

@@ -119,6 +119,27 @@ def main():
         lineage = c.execute("SELECT parent_session_id,branched_from_run_id FROM analysis_session WHERE id=%s",
                             (branch,)).fetchone()
     assert lineage == {"parent_session_id": source, "branched_from_run_id": first}
+    # Editing a later prompt branches at the previous turn and reopens the prompt in the composer.
+    revised = client.post(f"/runs/{second}/revise", headers=alice)
+    assert revised.status_code == 303 and f"draft={second}" in revised.location
+    revised_page = client.get(revised.location, headers=alice).data.decode()
+    composer = revised_page.split('name="prompt"', 1)[1].split("</textarea>", 1)[0]
+    assert composer.endswith(">later question"), composer
+    assert "old answer" in revised_page and "later answer" not in revised_page
+    assert f"/sessions/{source}?around={first}" in revised_page
+    # Editing the first prompt starts an empty chat linked to the source.
+    restart = client.post(f"/runs/{first}/revise", headers={**alice, "Accept": "application/json"})
+    assert restart.status_code == 201
+    restart_page = client.get(restart.get_json()["url"], headers=alice).data.decode()
+    assert restart_page.split('name="prompt"', 1)[1].split("</textarea>", 1)[0].endswith(">분기 시작")
+    assert "old answer" not in restart_page and f"/sessions/{source}?around={first}" in restart_page
+    with db() as c:
+        fresh = c.execute("SELECT transcript,tool_settings FROM analysis_session WHERE id=%s",
+                          (restart.get_json()["url"].split("?")[0].split("/")[-1],)).fetchone()
+    assert fresh == {"transcript": None, "tool_settings": {"reasoning_effort": "low"}}
+    for stranger in (bob, operator):
+        assert client.post(f"/runs/{second}/revise", headers=stranger).status_code == 404
+    assert client.post(f"/runs/{skipped}/revise", headers=alice).status_code == 404
     with db() as c:
         state = c.execute("SELECT owner_id,storage_id,tool_settings,transcript FROM analysis_session WHERE id=%s", (branch,)).fetchone()
         turn = c.execute("SELECT id,inherited,transcript_checkpoint FROM analysis_run WHERE session_id=%s", (branch,)).fetchone()
@@ -192,6 +213,9 @@ def main():
         c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s", (history(editor_header, *legacy_entries), editor))
         c.execute("UPDATE analysis_run SET answer='legacy answer' WHERE id IN (%s,%s)", (older, latest))
         c.execute("UPDATE analysis_run SET answer='RPC answer',transcript_checkpoint='a3' WHERE id=%s", (newer,))
+    # Another user's prompt is never copied into the composer, even in the viewer's own chat.
+    leaked = client.get(f"/sessions/{editor}?draft={second}", headers=bob)
+    assert leaked.status_code == 200 and b"later question" not in leaked.data
     editor_branch = client.post(f"/runs/{older}/branch", headers=bob)
     assert editor_branch.status_code == 303, editor_branch.data
     editor_path = editor_branch.headers["Location"]
@@ -202,6 +226,11 @@ def main():
         c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s", (ambiguous, editor))
     assert [json.loads(line) for line in snapshot.splitlines()[1:]] == legacy_entries[:2]
     assert client.post(f"/runs/{older}/branch", headers=bob).status_code == 409
+    # Browsers return to the turn with an explanation instead of an error page.
+    explained = client.post(f"/runs/{older}/branch", headers={**bob, "Accept": "text/html"})
+    assert explained.status_code == 303 and explained.location.endswith(f"notice=branch-unavailable#run-{older}")
+    assert b'class="branch-notice"' in client.get(explained.location, headers=bob).data
+    assert client.post(f"/runs/{latest}/revise", headers=bob).status_code == 409
     with db() as c:
         c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s", (history(editor_header), editor))
     assert client.post(f"/runs/{newer}/branch", headers=bob).status_code == 409

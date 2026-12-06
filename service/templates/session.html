@@ -12,6 +12,7 @@
 {% if session.parent %}<a href="{{url_for('conversation',sid=session.parent.id,around=session.branched_from_run_id) if session.branched_from_run_id else url_for('conversation',sid=session.parent.id)}}">{{ tr('Branched from {title}').format(title=session.parent.title or tr('New chat')) }}</a>{% endif %}
 {% if session.branches %}<span>{{ tr('Branches') }}</span><ul>{% for branch in session.branches %}<li><a href="{{url_for('conversation',sid=branch.id)}}">{{branch.title or tr('New chat')}}</a></li>{% endfor %}</ul>{% endif %}
 </nav>{% endif %}
+{% if notice %}<p role="alert" class="branch-notice">{{notice}}</p>{% endif %}
 {% if session %}<dialog id="title-dialog" aria-labelledby="title-label">
 <form method="post" action="{{url_for('rename_conversation',sid=session.id)}}"><label id="title-label">{{ tr('Chat title ') }}<input name="title" value="{{session.title or ''}}" maxlength="100" required autofocus></label>
 <footer><button type="button" id="cancel-title">{{ tr('Cancel') }}</button><button>{{ tr('Save') }}</button></footer></form></dialog>{% endif %}
@@ -31,7 +32,7 @@
 </div><div id="suggestions" role="listbox" hidden aria-label="{{ tr('Input suggestions') }}"></div><input type="hidden" name="key" value="{{key}}">
 {%- set reference = request.args.get("reference", "")[:1024] -%}
 <div class="message-entry">
-<textarea aria-label="{{ tr('Message') }}" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="{{ tr('Message · / commands · @ mentions') }}" maxlength="16000">{% if not runs and reference %}{{ tr('Analyze this file: {file}').format(file='@"' ~ reference|replace('\\', '\\\\')|replace('"', '\\"') ~ '"') }}{% endif %}</textarea>
+<textarea aria-label="{{ tr('Message') }}" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="{{ tr('Message · / commands · @ mentions') }}" maxlength="16000">{% if draft %}{{draft}}{% elif not runs and reference %}{{ tr('Analyze this file: {file}').format(file='@"' ~ reference|replace('\\', '\\\\')|replace('"', '\\"') ~ '"') }}{% endif %}</textarea>
 <footer class="message-actions">
   <button type="button" id="show-upload" aria-haspopup="dialog" aria-label="{{ tr('Upload files') }}" title="{{ tr('Add to workspace') }}">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 13 6.5-6.5a2.4 2.4 0 0 1 3.4 3.4L10 17.8a4 4 0 0 1-5.7-5.7L13 3.4a5.6 5.6 0 0 1 7.9 7.9l-9 9"/></svg>

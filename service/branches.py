@@ -148,37 +148,93 @@ def lineage(c, session, owner):
     return {"parent": parent, "branches": children}
 
 
+class BranchUnavailable(Exception):
+    def __init__(self, session, run):
+        super().__init__()
+        self.session, self.run = session, run
+
+
+def locked_source(c, rid, owner):
+    """The succeeded turn's chat, locked in the order workspace revocation uses."""
+    space = c.execute("""SELECT a.storage_id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'""", (rid, owner)).fetchone()
+    if not space:
+        abort(404)
+    # Recheck authorization after taking the lock shared with workspace revocation.
+    c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE", (space["storage_id"],))
+    source = c.execute("""SELECT a.id,a.storage_id,a.dataset_id,a.tool_settings,a.transcript,a.title
+        FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'
+        FOR SHARE OF a""", (rid, owner)).fetchone()
+    if not source:
+        abort(404)
+    return source
+
+
+def branch_title(source):
+    return tr("Branch of {title}").format(title=source["title"])[:100] if source["title"] else None
+
+
+def create_branch(c, rid, source):
+    runs = c.execute("""SELECT id,prompt,transcript_checkpoint,
+        EXISTS (SELECT 1 FROM run_rpc WHERE run_id=analysis_run.id) AS rpc_run FROM analysis_run
+        WHERE session_id=%s AND status='succeeded' ORDER BY created_at,id""", (source["id"],)).fetchall()
+    branch_id = uuid4()
+    transcript = branch_transcript(source["transcript"], runs, rid, branch_id)
+    if transcript is None:
+        raise BranchUnavailable(source["id"], rid)
+    c.execute("""INSERT INTO analysis_session(id,owner_id,storage_id,dataset_id,tool_settings,transcript,title,
+            parent_session_id,branched_from_run_id)
+        SELECT %s,owner_id,storage_id,dataset_id,tool_settings,%s,%s,id,%s FROM analysis_session WHERE id=%s""",
+        (branch_id, transcript, branch_title(source), rid, source["id"]))
+    position = next(i for i, run in enumerate(runs) if run["id"] == rid)
+    copy_turns(c, branch_id, runs[:position + 1], checkpoint_id(transcript))
+    return branch_id
+
+
+def respond(url):
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify(url=url), 201
+    return redirect(url, code=303)
+
+
+def unavailable(error):
+    """Browsers return to the turn with an explanation; API clients get a conflict."""
+    if request.accept_mimetypes.best == "text/html":
+        return redirect(url_for("conversation", sid=error.session, notice="branch-unavailable",
+                                _anchor=f"run-{error.run}"), code=303)
+    abort(409, description=tr("The conversation history for this turn is unavailable."))
+
+
 def init_app(app, db):
     @app.post("/runs/<uuid:rid>/branch")
     def branch_conversation(rid):
-        with db() as c:
-            space = c.execute("""SELECT a.storage_id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-                WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'""", (rid, g.owner)).fetchone()
-            if not space:
-                abort(404)
-            # Recheck authorization after taking the lock shared with workspace revocation.
-            c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE", (space["storage_id"],))
-            source = c.execute("""SELECT a.id,a.storage_id,a.dataset_id,a.tool_settings,a.transcript,a.title
-                FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-                WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'
-                FOR SHARE OF a""", (rid, g.owner)).fetchone()
-            if not source:
-                abort(404)
-            runs = c.execute("""SELECT id,prompt,transcript_checkpoint,
-                EXISTS (SELECT 1 FROM run_rpc WHERE run_id=analysis_run.id) AS rpc_run FROM analysis_run
-                WHERE session_id=%s AND status='succeeded' ORDER BY created_at,id""", (source["id"],)).fetchall()
-            branch_id = uuid4()
-            transcript = branch_transcript(source["transcript"], runs, rid, branch_id)
-            if transcript is None:
-                abort(409, description=tr("The conversation history for this turn is unavailable."))
-            title = tr("Branch of {title}").format(title=source["title"])[:100] if source["title"] else None
-            c.execute("""INSERT INTO analysis_session(id,owner_id,storage_id,dataset_id,tool_settings,transcript,title,
-                    parent_session_id,branched_from_run_id)
-                SELECT %s,owner_id,storage_id,dataset_id,tool_settings,%s,%s,id,%s FROM analysis_session WHERE id=%s""",
-                (branch_id, transcript, title, rid, source["id"]))
-            position = next(i for i, run in enumerate(runs) if run["id"] == rid)
-            copy_turns(c, branch_id, runs[:position + 1], checkpoint_id(transcript))
-        url = url_for("conversation", sid=branch_id)
-        if request.accept_mimetypes.best == "application/json":
-            return jsonify(url=url), 201
-        return redirect(url, code=303)
+        try:
+            with db() as c:
+                branch_id = create_branch(c, rid, locked_source(c, rid, g.owner))
+        except BranchUnavailable as error:
+            return unavailable(error)
+        return respond(url_for("conversation", sid=branch_id))
+
+    @app.post("/runs/<uuid:rid>/revise")
+    def revise_prompt(rid):
+        """Branch before a turn and reopen its prompt for editing; the source chat is unchanged."""
+        try:
+            with db() as c:
+                source = locked_source(c, rid, g.owner)
+                previous = c.execute("""SELECT p.id FROM analysis_run p, analysis_run r
+                    WHERE r.id=%s AND p.session_id=r.session_id AND p.status='succeeded'
+                      AND (p.created_at,p.id)<(r.created_at,r.id)
+                    ORDER BY p.created_at DESC,p.id DESC LIMIT 1""", (rid,)).fetchone()
+                if previous:
+                    branch_id = create_branch(c, previous["id"], source)
+                else:
+                    # Editing the first turn starts an empty chat linked to the source.
+                    branch_id = c.execute("""INSERT INTO analysis_session(owner_id,storage_id,dataset_id,tool_settings,title,
+                            parent_session_id,branched_from_run_id)
+                        SELECT owner_id,storage_id,dataset_id,tool_settings,%s,id,%s FROM analysis_session WHERE id=%s
+                        RETURNING id""", (branch_title(source), rid, source["id"])).fetchone()["id"]
+        except BranchUnavailable as error:
+            error.run = rid
+            return unavailable(error)
+        return respond(url_for("conversation", sid=branch_id, draft=rid))

@@ -219,6 +219,7 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 .memory-suggestion, .memory-suggestion label { display: grid; gap: .5rem; }
 .memory-suggestion { margin-top: 1rem; }
 .memory-suggestion textarea { width: 100%; }
+.branch-notice { margin: 0 0 16px; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .5rem; }
 .memory-saved { color: var(--muted, inherit); }
 
 #turns, #work-status {

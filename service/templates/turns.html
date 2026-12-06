@@ -17,7 +17,7 @@
 {% elif ui.method == 'editor' %}<label>{{tr('Your response')}}<textarea name="value" rows="6" placeholder="{{ui.placeholder or ''}}">{{ui.prefill or ''}}</textarea></label>
 {% else %}<label>{{tr('Your response')}}<input name="value" placeholder="{{ui.placeholder or ''}}" value="{{ui.prefill or ''}}"></label>{% endif %}
 <button type="submit">{{tr('Send answer')}}</button> <button type="button" class="cancel-live-ui">{{tr('Cancel')}}</button><small role="status"></small></fieldset></form>{% endfor %}
-{% if r.can_branch %}<form class="branch-run" method="post" action="{{url_for('branch_conversation',rid=r.id)}}"><button type="submit">{{tr('Branch from here')}}</button></form>{% endif %}
+{% if r.can_branch %}<form class="branch-run" method="post" action="{{url_for('branch_conversation',rid=r.id)}}"><button type="submit">{{tr('Branch from here')}}</button></form>{% endif %}{% if r.can_branch %}<form class="branch-run" method="post" action="{{url_for('revise_prompt',rid=r.id)}}"><button type="submit">{{tr('Edit in a new branch')}}</button></form>{% endif %}
 {% macro preview_button(item, label) -%}
 <button type="button" data-preview-order="{{ r.previews.index(item) }}" data-url="{{ item.url }}" data-kind="{{ item.kind }}" data-path="{{ item.path }}">{{ label }}</button>
 {%- endmacro %}
