@@ -21,7 +21,7 @@
 .question label{display:block;margin:6px 0}.question legend{font-weight:bold}
 .terminal:has(.question) #compose{position:static}
 .chat-heading,.chat-heading>div,#artifact-panel>header{display:flex;align-items:center;gap:16px;justify-content:space-between}
-.chat-heading{margin-bottom:18px}.chat-heading h1{font-size:1.3rem}
+.chat-heading{margin-bottom:18px}.branch-lineage{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:-10px 0 16px;font-size:.875rem}.branch-lineage ul{display:contents;list-style:none}.branch-lineage li{margin:0}.chat-heading h1{font-size:1.3rem}
 #chat-workbench:has(#artifact-panel:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
 #chat-workbench .terminal{min-width:0}.artifact-links{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.artifact-links button{overflow-wrap:anywhere}
 .artifact-links [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}

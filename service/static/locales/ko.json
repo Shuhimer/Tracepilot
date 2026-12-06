@@ -631,5 +631,8 @@
   "{label} chart": "{label} 차트",
   "{removed} deletion requests processed · {skipped} in-use files retained": "{removed}개 삭제 요청 처리 · 현재 사용 중인 {skipped}개 보존",
   "↑ Parent": "↑ 상위",
-  "↓ Latest messages": "↓ 최신 대화"
+  "↓ Latest messages": "↓ 최신 대화",
+  "Branched from {title}": "{title}에서 분기됨",
+  "Branches": "분기된 대화",
+  "Conversation branches": "대화 분기"
 }

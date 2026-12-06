@@ -136,6 +136,18 @@ def copy_turns(c, sid, runs, checkpoint):
         JOIN run_preview p ON p.run_id=copies.original_id""", ([run["id"] for run in runs], ids, sid, runs[-1]["id"], checkpoint))
 
 
+def lineage(c, session, owner):
+    """Visible parent and child branches; expired or deleted sessions are omitted."""
+    parent = c.execute("""SELECT a.id,a.title FROM authorized_session a
+        WHERE a.id=%s AND a.owner_id=%s AND a.expires_at>now()""", (session["parent_session_id"], owner)).fetchone() \
+        if session.get("parent_session_id") else None
+    children = c.execute("""SELECT a.id,a.title FROM authorized_session a
+        LEFT JOIN analysis_run r ON r.id=a.branched_from_run_id
+        WHERE a.parent_session_id=%s AND a.owner_id=%s AND a.expires_at>now()
+        ORDER BY r.created_at NULLS LAST,a.id LIMIT 20""", (session["id"], owner)).fetchall()
+    return {"parent": parent, "branches": children}
+
+
 def init_app(app, db):
     @app.post("/runs/<uuid:rid>/branch")
     def branch_conversation(rid):
@@ -160,9 +172,10 @@ def init_app(app, db):
             if transcript is None:
                 abort(409, description=tr("The conversation history for this turn is unavailable."))
             title = tr("Branch of {title}").format(title=source["title"])[:100] if source["title"] else None
-            c.execute("""INSERT INTO analysis_session(id,owner_id,storage_id,dataset_id,tool_settings,transcript,title)
-                SELECT %s,owner_id,storage_id,dataset_id,tool_settings,%s,%s FROM analysis_session WHERE id=%s""",
-                (branch_id, transcript, title, source["id"]))
+            c.execute("""INSERT INTO analysis_session(id,owner_id,storage_id,dataset_id,tool_settings,transcript,title,
+                    parent_session_id,branched_from_run_id)
+                SELECT %s,owner_id,storage_id,dataset_id,tool_settings,%s,%s,id,%s FROM analysis_session WHERE id=%s""",
+                (branch_id, transcript, title, rid, source["id"]))
             position = next(i for i, run in enumerate(runs) if run["id"] == rid)
             copy_turns(c, branch_id, runs[:position + 1], checkpoint_id(transcript))
         url = url_for("conversation", sid=branch_id)

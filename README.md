@@ -16,7 +16,7 @@ The sample contains two sales channels over three months. A quick check on the r
 
 ## Working in TracePilot
 
-- **Files and conversations.** Upload files and folders together to personal or shared workspaces. Reopen a chat or branch from a completed turn to try a different analysis. Each new analysis request renews the chat’s 30-day retention period. Workspace files and published reports have a separate lifetime.
+- **Files and conversations.** Upload files and folders together to personal or shared workspaces. Reopen a chat or branch from a completed turn to try a different analysis. A branch links back to the turn it came from, and the source chat lists its branches. The next turn in any chat is told which workspace files were added, changed or removed since the chat last saw them, including changes made after a branch point. Each new analysis request renews the chat’s 30-day retention period. Workspace files and published reports have a separate lifetime.
 - **Agent controls.** Choose a model and reasoning level, steer a running analysis, answer a question from an extension, or queue a follow-up. Reuse a procedure as a skill and connect tools or other agents through MCP and A2A.
 - **Run status.** Reopen a conversation to see whether a run is queued, preparing its environment, executing, waiting for your input, or saving results. If it fails, bring the prompt back into the composer to edit and retry.
 - **Result files.** Open or download outputs from the turn that created them. File details show the model, reasoning setting, and input versions supplied to the worker. If someone later replaces an output, the original turn marks it as changed. [Run status and result files](docs/user-guide.md#run-status-and-result-files)

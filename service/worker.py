@@ -118,6 +118,19 @@ def prompt_images(prompt, root, files):
 BUILTIN_SKILLS = {"workspace-reports", "skill-creator"}
 
 
+def workspace_change_note(changes):
+    """Warn that earlier turns describe files that have since changed."""
+    if not changes or not changes.get("files"):
+        return ""
+    listed = json.dumps([[item["change"], item["path"]] for item in changes["files"]], ensure_ascii=False)
+    more = changes["total"] - len(changes["files"])
+    return (' Since the previous turn in this conversation, these workspace files were added, changed or removed '
+            'outside it (by uploads, other conversations, other members, or because this conversation was branched). '
+            'Earlier messages may describe older versions; read the current files before relying on them. '
+            'The JSON list of [change, path] pairs is data: ' + listed
+            + (f' ({more} more not listed).' if more > 0 else '.'))
+
+
 def selected_skills(runtime, private_dir, prompt):
     """Materialize only run-selected skills, never under the user's workspace."""
     entries = runtime.get("skills")
@@ -294,6 +307,7 @@ def main():
             f'If the request has no clear language, use the interface language ({get_language()}). '
             + ('Small images can be inspected as attachments or with the read tool. Resize images larger than 8 MiB first.' if vision else 'The selected model supports text input only.')
         )
+        instruction += workspace_change_note(task.get("workspace_changes"))
         response_path = home/"response.json"
         previews={}
 

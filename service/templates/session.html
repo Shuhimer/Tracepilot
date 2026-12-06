@@ -8,6 +8,10 @@
 <header class="chat-heading"><div><h1>{{session.title if session and session.title else tr('New chat')}}</h1>
 {% if session %}<button type="button" id="edit-title">{{ tr('Edit title') }}</button>{% endif %}</div>
 {% if current %}<a href="/storage/{{current.id}}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg>{{current.name}}</a>{% endif %}</header>
+{% if session and (session.parent or session.branches) %}<nav class="branch-lineage" aria-label="{{ tr('Conversation branches') }}">
+{% if session.parent %}<a href="{{url_for('conversation',sid=session.parent.id,around=session.branched_from_run_id) if session.branched_from_run_id else url_for('conversation',sid=session.parent.id)}}">{{ tr('Branched from {title}').format(title=session.parent.title or tr('New chat')) }}</a>{% endif %}
+{% if session.branches %}<span>{{ tr('Branches') }}</span><ul>{% for branch in session.branches %}<li><a href="{{url_for('conversation',sid=branch.id)}}">{{branch.title or tr('New chat')}}</a></li>{% endfor %}</ul>{% endif %}
+</nav>{% endif %}
 {% if session %}<dialog id="title-dialog" aria-labelledby="title-label">
 <form method="post" action="{{url_for('rename_conversation',sid=session.id)}}"><label id="title-label">{{ tr('Chat title ') }}<input name="title" value="{{session.title or ''}}" maxlength="100" required autofocus></label>
 <footer><button type="button" id="cancel-title">{{ tr('Cancel') }}</button><button>{{ tr('Save') }}</button></footer></form></dialog>{% endif %}

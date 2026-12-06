@@ -1157,7 +1157,7 @@ def add_run_lifecycle(c, runs):
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,s.name,a.transcript IS NOT NULL AS has_transcript FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,a.parent_session_id,a.branched_from_run_id,s.name,a.transcript IS NOT NULL AS has_transcript FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         direction=next((key for key in ("before","after","around") if key in request.args),None)
@@ -1188,6 +1188,7 @@ def conversation(sid):
         if ordering=="DESC": runs.reverse()
         if request.args.get("fragment")!="1":
             labels,defaults=catalog.available(c,g.owner)
+            session.update(branches.lineage(c,session,g.owner))
             sessions=recent_sessions(c)
             stores=visible_stores(c)
         events_by_run={}
@@ -1415,6 +1416,7 @@ def job_input(rid):
         settings=row.pop("tool_settings")
         row["runtime"]=catalog.worker_settings(settings)
         row["files"]=run_files.capture_inputs(c,rid,row["storage_id"],row["dataset_id"],row["runtime"]["model"],settings.get("reasoning_effort"))
+        row["workspace_changes"]=run_files.changes_since_previous_turn(c,rid,row["sid"])
         row["folders"]=[r["path"] for r in c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s",(row["storage_id"],))]
         if row["dataset_id"]:
             row["legacy_path"]=c.execute("SELECT csv_text FROM dataset WHERE id=%s",(row["dataset_id"],)).fetchone()["csv_text"]

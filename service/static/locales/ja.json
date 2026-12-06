@@ -631,5 +631,8 @@
   "{label} chart": "{label}グラフ",
   "{removed} deletion requests processed · {skipped} in-use files retained": "{removed}件の削除リクエストを処理 · 使用中の{skipped}件を保持",
   "↑ Parent": "↑ 親フォルダー",
-  "↓ Latest messages": "↓ 最新のメッセージ"
+  "↓ Latest messages": "↓ 最新のメッセージ",
+  "Branched from {title}": "{title}から分岐",
+  "Branches": "分岐した会話",
+  "Conversation branches": "会話の分岐"
 }

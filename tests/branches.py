@@ -1,10 +1,14 @@
 """Branch regression against a dedicated, migrated PostgreSQL database."""
 import json
 import os
+from unittest.mock import patch
 from uuid import uuid4
 
 from cancel_run import auth
 from smoke import CompletedJobs, app, controller, db, token
+
+with patch.dict(os.environ, RUN_URL="http://test", RUN_TOKEN="test"):
+    from service.worker import workspace_change_note
 
 
 def session(storage, owner="alice"):
@@ -40,6 +44,36 @@ def finish(client, rid, answer, transcript, *, artifact=False):
                           data=b"# Historical artifact").status_code == 204
     assert client.post(f"/internal/{rid}/result", headers=credentials, json=result).status_code == 204
     controller.reconcile(None, CompletedJobs(), rid)
+
+
+def workspace_changes(client, alice):
+    """A turn learns which files changed since the conversation last saw them."""
+    blob = {name: uuid4() for name in ("keep", "edit", "edit2", "gone", "own", "own2", "made", "new")}
+    with db() as c:
+        storage = c.execute("INSERT INTO personal_storage(owner_id) VALUES ('alice') RETURNING id").fetchone()["id"]
+    sid = session(storage)
+    first = run(storage, sid, "first")
+    job = client.get(f"/internal/{first}/input", headers={"Authorization": "Bearer " + token(first)}).get_json()
+    assert job["workspace_changes"] is None
+    with db() as c:
+        c.execute("UPDATE analysis_run SET status='succeeded' WHERE id=%s", (first,))
+        c.execute("""INSERT INTO run_input_file(run_id,path,blob,size_bytes) VALUES
+            (%s,'keep.txt',%s,1),(%s,'edit.txt',%s,1),(%s,'gone.txt',%s,1),(%s,'own.txt',%s,1)""",
+            (first, blob["keep"], first, blob["edit"], first, blob["gone"], first, blob["own"]))
+        c.execute("""INSERT INTO run_output_file(run_id,path,blob,size_bytes,action) VALUES
+            (%s,'own.txt',%s,1,'updated'),(%s,'made.txt',%s,1,'created')""", (first, blob["own2"], first, blob["made"]))
+        c.execute("""INSERT INTO workspace_file(storage_id,path,blob,size_bytes) VALUES
+            (%s,'keep.txt',%s,1),(%s,'edit.txt',%s,1),(%s,'own.txt',%s,1),(%s,'made.txt',%s,1),(%s,'new.txt',%s,1)""",
+            (storage, blob["keep"], storage, blob["edit2"], storage, blob["own2"], storage, blob["made"], storage, blob["new"]))
+    second = run(storage, sid, "second")
+    job = client.get(f"/internal/{second}/input", headers={"Authorization": "Bearer " + token(second)}).get_json()
+    expected = [{"path": "edit.txt", "change": "changed"}, {"path": "gone.txt", "change": "removed"},
+                {"path": "new.txt", "change": "added"}]
+    assert job["workspace_changes"] == {"files": expected, "total": 3}, job["workspace_changes"]
+    note = workspace_change_note(job["workspace_changes"])
+    assert '["removed", "gone.txt"]' in note and "own.txt" not in note and "more not listed" not in note
+    assert workspace_change_note(None) == "" and workspace_change_note({"files": [], "total": 0}) == ""
+    assert "(2 more not listed)" in workspace_change_note({"files": expected[:1], "total": 3})
 
 
 def main():
@@ -78,6 +112,13 @@ def main():
     assert b"accepted steering" in page and b"rejected follow-up" not in page
     assert b"later question" not in page and b"later answer" not in page and b"failed turn" not in page
     assert client.get(location, headers=bob).status_code == 404
+    # The branch records its source turn and both conversations link to each other.
+    assert f"/sessions/{source}?around={first}".encode() in page
+    assert f"/sessions/{branch}".encode() in client.get(f"/sessions/{source}", headers=alice).data
+    with db() as c:
+        lineage = c.execute("SELECT parent_session_id,branched_from_run_id FROM analysis_session WHERE id=%s",
+                            (branch,)).fetchone()
+    assert lineage == {"parent_session_id": source, "branched_from_run_id": first}
     with db() as c:
         state = c.execute("SELECT owner_id,storage_id,tool_settings,transcript FROM analysis_session WHERE id=%s", (branch,)).fetchone()
         turn = c.execute("SELECT id,inherited,transcript_checkpoint FROM analysis_run WHERE session_id=%s", (branch,)).fetchone()
@@ -97,6 +138,9 @@ def main():
 
     nested = client.post(f"/runs/{turn['id']}/branch", headers={**alice, "Accept": "application/json"})
     assert nested.status_code == 201 and nested.get_json()["url"] != location
+    # An expired source is no longer linked; the nested branch points at this branch.
+    assert f"/sessions/{source}".encode() not in client.get(location, headers=alice).data
+    assert f"/sessions/{branch}?around={turn['id']}".encode() in client.get(nested.get_json()["url"], headers=alice).data
     reply = client.post(f"{location}/answer/{turn['id']}", headers=alice, data={"choice": "Month"})
     assert reply.status_code == 302
     with db() as c:
@@ -172,6 +216,7 @@ def main():
     assert client.post(f"/storage/{storage}/sharing", headers=alice, data={"member": "bob", "role": "viewer"}).status_code == 302
     assert client.get(editor_path, headers=bob).status_code == 404
     assert client.post(f"/runs/{older}/branch", headers=bob).status_code == 404
+    workspace_changes(client, alice)
     print("Branch boundaries, independent history and artifacts, legacy history, and workspace authorization passed.")
 
 

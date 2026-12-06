@@ -85,3 +85,38 @@ def inputs(c, run, baseline):
         ORDER BY path""", (baseline["id"] if baseline and baseline["input_manifest_captured"] else None,
                             run["id"], run["dataset_id"], bool(baseline and baseline["input_manifest_captured"]),
                             run["storage_id"])).fetchall()
+
+
+CHANGE_LIMIT = 50
+
+
+def changes_since_previous_turn(c, rid, session):
+    """Files that differ from what the conversation's last successful turn left behind.
+
+    The baseline is that turn's input manifest with its own writes applied, so
+    uploads, other conversations, other members and branch divergence all show up
+    while the conversation's own results do not. Branches inherit the manifest of
+    their branch point. Returns None when no baseline exists."""
+    previous = c.execute("""SELECT p.id FROM analysis_run p, analysis_run r
+        WHERE r.id=%s AND p.session_id=%s AND p.status='succeeded' AND p.input_manifest_captured
+          AND (p.created_at,p.id)<(r.created_at,r.id)
+        ORDER BY p.created_at DESC,p.id DESC LIMIT 1""", (rid, session)).fetchone()
+    if not previous:
+        return None
+    rows = c.execute("""WITH known AS (
+            SELECT i.path,coalesce(i.blob,i.legacy_id) AS version FROM run_input_file i
+            WHERE i.run_id=%(prev)s AND NOT i.virtual
+              AND NOT EXISTS (SELECT FROM run_output_file o WHERE o.run_id=%(prev)s AND o.path=i.path)
+            UNION ALL
+            SELECT path,blob FROM run_output_file WHERE run_id=%(prev)s AND blob IS NOT NULL
+        ), present AS (
+            SELECT path,coalesce(blob,legacy_id) AS version FROM run_input_file WHERE run_id=%(run)s AND NOT virtual
+        )
+        SELECT coalesce(n.path,k.path) AS path,
+            CASE WHEN k.path IS NULL THEN 'added' WHEN n.path IS NULL THEN 'removed' ELSE 'changed' END AS change,
+            count(*) OVER () AS total
+        FROM present n FULL JOIN known k ON k.path=n.path
+        WHERE n.version IS DISTINCT FROM k.version
+        ORDER BY 1 LIMIT %(limit)s""", {"prev": previous["id"], "run": rid, "limit": CHANGE_LIMIT}).fetchall()
+    return {"files": [{"path": row["path"], "change": row["change"]} for row in rows],
+            "total": rows[0]["total"] if rows else 0}
