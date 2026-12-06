@@ -215,6 +215,11 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 .skill-draft form, .skill-draft label { display: grid; gap: .5rem; }
 .skill-draft form { gap: 1rem; }
 .skill-draft textarea { width: 100%; }
+.memory-suggestions { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: .5rem; }
+.memory-suggestion, .memory-suggestion label { display: grid; gap: .5rem; }
+.memory-suggestion { margin-top: 1rem; }
+.memory-suggestion textarea { width: 100%; }
+.memory-saved { color: var(--muted, inherit); }
 
 #turns, #work-status {
   max-inline-size: 48rem;

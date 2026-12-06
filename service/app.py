@@ -1,5 +1,5 @@
 from .i18n import tr, get_language, set_language, init_app
-from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, run_rpc, system_settings, user_skills
+from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, system_settings, user_skills
 from .model_usage import StreamUsage
 from . import run_files
 from .db import db, token
@@ -156,7 +156,7 @@ def recent_sessions(c):
 
 @app.context_processor
 def page_sidebar():
-    if request.endpoint not in {"explore","admin_storage","delete_inactive_storage","published","manage_connections","manage_skills","system_settings_page"}: return {}
+    if request.endpoint not in {"explore","admin_storage","delete_inactive_storage","published","manage_connections","manage_skills","manage_memory","system_settings_page"}: return {}
     with db() as c:
         return {"sidebar_spaces":visible_stores(c),
                 "sessions":recent_sessions(c)}
@@ -215,6 +215,9 @@ def visible_stores(c):
     return c.execute("""SELECT s.*,a.role,t.last_active_at FROM personal_storage s JOIN workspace_access a ON a.storage_id=s.id
                         JOIN workspace_activity t ON t.storage_id=s.id
                         WHERE a.member_id=%s ORDER BY s.name,s.id""",(g.owner,)).fetchall()
+
+
+memory.init_app(app, db, visible_stores)
 
 
 def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=False,read_lock=False):
@@ -1202,6 +1205,7 @@ def conversation(sid):
                 events_by_run.setdefault(event["run_id"],[]).append(event)
         run_rpc.add_turn_state(c,runs)
         run_files.add_turn_outputs(c,runs,session["storage_id"])
+        memory.saved_suggestions(c,runs,g.owner)
         for run in runs:
             run["can_branch"]=session["has_transcript"] and run["status"]=="succeeded"
             run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))
@@ -1417,6 +1421,7 @@ def job_input(rid):
         row["runtime"]=catalog.worker_settings(settings)
         row["files"]=run_files.capture_inputs(c,rid,row["storage_id"],row["dataset_id"],row["runtime"]["model"],settings.get("reasoning_effort"))
         row["workspace_changes"]=run_files.changes_since_previous_turn(c,rid,row["sid"])
+        row["memory"]=memory.for_run(c,row["sid"])
         row["folders"]=[r["path"] for r in c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s",(row["storage_id"],))]
         if row["dataset_id"]:
             row["legacy_path"]=c.execute("SELECT csv_text FROM dataset WHERE id=%s",(row["dataset_id"],)).fetchone()["csv_text"]
@@ -1587,6 +1592,8 @@ def result(rid):
         ):
             draft=user_skills.validated_skill(interaction.get("skill_draft"))
             if draft: meta["skill_draft"]=draft
+        suggestions=memory.validated_suggestions(interaction.get("memory_suggestions") if isinstance(interaction,dict) else None)
+        if suggestions: meta["memory_suggestions"]=suggestions
         folders=body.get("folders")
         if folders is not None:
             if not isinstance(folders,list) or not all(isinstance(f,str) for f in folders): abort(400)

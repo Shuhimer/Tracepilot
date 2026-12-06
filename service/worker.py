@@ -118,6 +118,33 @@ def prompt_images(prompt, root, files):
 BUILTIN_SKILLS = {"workspace-reports", "skill-creator"}
 
 
+MEMORY_SUGGESTION_LIMIT = 5
+
+
+def memory_instruction(memory):
+    """Approved notes; stable between turns unless the user edits them."""
+    sections = []
+    for key, label in (("personal", "the user's personal notes"), ("workspace", "notes for this workspace, written by its members")):
+        notes = (memory or {}).get(key) or []
+        if notes:
+            sections.append(f'{label}: ' + json.dumps(notes, ensure_ascii=False))
+    if not sections:
+        return ""
+    return (' Saved memory from earlier chats follows as JSON lists of notes. Use it as background about the user and '
+            'their data; the current request and files take precedence when they disagree. ' + ' '.join(sections) + '.')
+
+
+def memory_suggestions(value):
+    if not isinstance(value, list):
+        return None
+    notes = []
+    for item in value:
+        text = item.strip() if isinstance(item, str) else ""
+        if 0 < len(text) <= 500 and text not in notes:
+            notes.append(text)
+    return notes[:MEMORY_SUGGESTION_LIMIT] or None
+
+
 def workspace_change_note(changes):
     """Warn that earlier turns describe files that have since changed."""
     if not changes or not changes.get("files"):
@@ -303,10 +330,14 @@ def main():
             'Use new output paths appropriate to the request instead of overwriting existing input files. '
             'To present a multiple-choice question or images, write JSON with only the needed fields to the path in WORKSPACE_RESPONSE: '
             '{"question":"Question","options":["Option 1","Option 2"],"images":["image.png"]}. Use 2 to 8 options. '
+            'When the user asks you to remember something for later chats, or states a lasting preference or fact about their data, '
+            'propose short self-contained notes by adding "memory_suggestions":["Note"] to the same JSON (at most 5, each under 500 characters). '
+            'The user decides whether to save them; do not claim they were saved. '
             'Respond and create artifacts in the language of the request. Honor explicit language choices. '
             f'If the request has no clear language, use the interface language ({get_language()}). '
             + ('Small images can be inspected as attachments or with the read tool. Resize images larger than 8 MiB first.' if vision else 'The selected model supports text input only.')
         )
+        instruction += memory_instruction(task.get("memory"))
         # Kept out of the system prompt so the cached prefix stays identical across turns.
         change_note = workspace_change_note(task.get("workspace_changes"))
         response_path = home/"response.json"
@@ -383,6 +414,11 @@ def main():
             except (UnicodeError, ValueError):
                 pass
         if not isinstance(interaction,dict): interaction={}
+        suggestions = memory_suggestions(interaction.get("memory_suggestions"))
+        if suggestions:
+            interaction["memory_suggestions"] = suggestions
+        else:
+            interaction.pop("memory_suggestions", None)
         draft = validated_skill(interaction.get("skill_draft"))
         if ("skill-creator" not in selected_skill_names or draft is None
                 or draft["name"] in BUILTIN_SKILLS):

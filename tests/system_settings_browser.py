@@ -14,8 +14,9 @@ def main():
         page = admin.new_page()
         page.goto(host + '/')
         page.get_by_role('link', name='System settings').click()
-        assert page.url.endswith('/admin/system')
-        assert page.get_by_role('heading', name='System settings').is_visible()
+        # Wait for the navigation the click started before reading the new page.
+        page.wait_for_url('**/admin/system')
+        expect(page.get_by_role('heading', name='System settings')).to_be_visible()
         assert page.locator('[name=max_runtimes]').input_value()
         assert page.locator('[name=revision]').input_value()
         page.locator('[name=max_runtimes]').fill('3')
@@ -40,7 +41,7 @@ def main():
         page.set_viewport_size({'width': 375, 'height': 700})
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.locator('#nav-toggle').click()
-        assert page.locator('#mobile-navigation').get_by_role('link', name='System settings').is_visible()
+        expect(page.locator('#mobile-navigation').get_by_role('link', name='System settings')).to_be_visible()
         user = browser.new_page(http_credentials={'username': 'alice', 'password': 'pw'})
         user.goto(host + '/')
         assert user.get_by_role('link', name='System settings').count() == 0
