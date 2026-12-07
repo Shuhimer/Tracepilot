@@ -120,6 +120,25 @@ def form_config(form, kind, personal, previous):
     return config
 
 
+EMBEDDED_IPV4=(ipaddress.ip_network("::/96"),ipaddress.ip_network("64:ff9b::/96"))
+
+
+def public_address(ip):
+    """A routable unicast address whose embedded IPv4 address, if any, is public too.
+
+    IPv4-compatible (::/96) and NAT64 (64:ff9b::/96) addresses look global to the
+    standard library, but a NAT64 gateway delivers them to the embedded IPv4 address,
+    for example 64:ff9b::a9fe:a9fe to the link-local metadata address."""
+    if not ip.is_global or ip.is_multicast:
+        return False
+    if ip.version==6:
+        if ip.ipv4_mapped is not None:
+            return public_address(ip.ipv4_mapped)
+        if any(ip in network for network in EMBEDDED_IPV4):
+            return public_address(ipaddress.IPv4Address(int(ip)&0xFFFFFFFF))
+    return True
+
+
 class PublicHTTPS(requests.adapters.HTTPAdapter):
     """Use the validated IP for the connection while verifying TLS for the hostname."""
     def get_connection_with_tls_context(self, request, verify, proxies=None, cert=None):
@@ -128,7 +147,7 @@ class PublicHTTPS(requests.adapters.HTTPAdapter):
         try: records=socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)
         except OSError as exc: raise requests.ConnectionError("Endpoint DNS lookup failed") from exc
         ips=[ipaddress.ip_address(record[4][0]) for record in records]
-        if not ips or any(not ip.is_global or ip.is_multicast for ip in ips):
+        if not ips or not all(public_address(ip) for ip in ips):
             raise requests.ConnectionError("Personal endpoint requires a public IP")
         request.headers["Host"]=dest.netloc
         return HTTPSConnectionPool(str(ips[0]),port,assert_hostname=host,server_hostname=host)
