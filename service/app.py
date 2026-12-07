@@ -537,8 +537,8 @@ def preview(sid):
         return file_response(open_workspace_file(c,sid,valid_path(request.args["path"])),image=True)
 
 
-def writable(c,sid):
-    accessible_storage(c,sid,lock=True,edit=True)
+def writable(c,sid,lock=True):
+    accessible_storage(c,sid,lock=lock,edit=True)
     if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
         abort(409,description=tr('Try again after the analysis finishes.'))
 
@@ -625,25 +625,44 @@ def upload(sid):
     def destination(relative):
         valid_path(relative)
         return valid_path(folder+"/"+relative if folder else relative)
-    with db() as c:
-        if sid is None: sid=personal_space(c)["id"]
-        writable(c,sid)
+    def check_targets(c):
         for directory in directories:
             path=destination(directory)
             if c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND (path=%s OR starts_with(%s,path||'/'))",(sid,path,path)).fetchone():
                 abort(409)
-            c.execute("INSERT INTO workspace_folder VALUES (%s,%s) ON CONFLICT DO NOTHING",(sid,path))
         for source in sources:
-            path=destination(source.filename)
-            check_destination(c,sid,path,replace=True)
+            check_destination(c,sid,destination(source.filename),replace=True)
+    with db() as c:
+        if sid is None: sid=personal_space(c)["id"]
+        # Refuse early without the lock; the locked transaction below decides.
+        writable(c,sid,lock=False)
+        check_targets(c)
+    # Copy bodies without holding the workspace lock, which chats, downloads and
+    # branches in the same workspace also need. A body that is not recorded below
+    # is removed again; one left by a crash appears in the owner's object cleanup.
+    copied=[]
+    try:
+        for source in sources:
             size=source.stream.seek(0,os.SEEK_END)
             if size>FILE_LIMIT: abort(413)
             source.stream.seek(0)
             blob=uuid4()
             blobs.put(sid,blob,source.stream)
-            c.execute("INSERT INTO workspace_blob_name VALUES (%s,%s,%s)",(sid,blob,path))
-            c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
-                ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,size))
+            copied.append((destination(source.filename),blob,size))
+        with db() as c:
+            writable(c,sid)
+            check_targets(c)
+            for directory in directories:
+                c.execute("INSERT INTO workspace_folder VALUES (%s,%s) ON CONFLICT DO NOTHING",(sid,destination(directory)))
+            for path,blob,size in copied:
+                c.execute("INSERT INTO workspace_blob_name VALUES (%s,%s,%s)",(sid,blob,path))
+                c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
+                    ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,size))
+    except Exception:
+        for _,blob,_ in copied:
+            try: blobs.remove(sid,blob)
+            except Exception: app.logger.exception("Could not remove an unrecorded upload in %s",sid)
+        raise
     if request.headers.get("Accept")=="application/json":
         return jsonify(storage=str(sid))
     return redirect(url_for("explore",sid=sid,folder=folder))

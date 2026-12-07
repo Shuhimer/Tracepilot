@@ -27,7 +27,7 @@ Start planning and complex implementation with Sol. When escalating to Astra, pr
 - Install test dependencies with `pip install -r requirements-dev.txt`; `tests/smoke.py` needs `xlwt` and `pyarrow`, browser tests need Python `playwright` plus Chromium (`CHROMIUM_PATH`), and worker tests need the `pi` CLI (`scripts/install-pi.sh`).
 - Run from the repository root. Verify the harness itself on Python 3.11 or newer with `python tests/dev_harness.py`. Use the relevant fast app checks among `PYTHONPATH=. python tests/charts.py`, `PYTHONPATH=. python tests/review.py`, and `PYTHONPATH=. python tests/agent_mentions.py`.
 - Use `tests/smoke.py`, `tests/workspace_access.py`, and `tests/recovery.py` for end-to-end work, permissions, and recovery. Apply migrations to a dedicated test PostgreSQL first. Check browser input changes with `tests/composer_browser.py` and Chromium. For tab dragging, check moves between groups, edge splits, center merges, shared previews, and narrow screens in a real browser.
-- Use `tests/branches.py` for branch lineage and workspace change notes, and `tests/memory.py` for personal and workspace memory, suggestion approval, and revocation.
+- Use `tests/branches.py` for branch lineage and workspace change notes, and `tests/memory.py` for personal and workspace memory, suggestion approval, and revocation. Use `tests/upload_locking.py` for upload concurrency: bodies are copied outside the workspace lock, and refused uploads leave no objects.
 - Run the network-dependent `tests/public_mcp.py` and `tests/public_a2a.py` and disk-intensive `tests/large_file.py` separately when verifying the corresponding features. Record commands, success or failure, and coverage not checked.
 
 ## Running local roles
