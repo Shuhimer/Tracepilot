@@ -112,10 +112,26 @@ def main():
                                                                  "id": note_id("Exclude test stores.")}).status_code == 302
     assert "Exclude test stores." not in notes(storage)
 
-    # Each scope has a limit.
+    # Each scope has a note limit and a character budget, since every run carries all notes.
     with db() as c:
         c.execute("INSERT INTO memory_note(author_id,body) SELECT 'bob','n'||g FROM generate_series(2,50) g")
     assert save(bob, "one too many").status_code == 409
+    with db() as c:
+        c.execute("DELETE FROM memory_note WHERE author_id='bob' AND storage_id IS NULL")
+    for index in range(7):
+        assert save(bob, str(index) * 500).status_code == 302
+    assert "3500 of 4000 characters used" in client.get("/settings/memory", headers=bob).data.decode()
+    assert save(bob, "x" * 501).status_code == 400 and save(bob, "x" * 500).status_code == 302
+    assert save(bob, "y").status_code == 409
+    full = note_id("0" * 500)
+    assert save(bob, "0" * 499, id=full).status_code == 302 and save(bob, "z").status_code == 302
+    assert save(bob, "0" * 500, id=full).status_code == 409
+    # Notes saved before the budget existed are trimmed when a run is prepared.
+    with db() as c:
+        c.execute("INSERT INTO memory_note(author_id,storage_id,body) SELECT 'alice',%s,repeat('w',500) FROM generate_series(1,12)", (storage,))
+    budget_chat = session(storage, "alice")
+    workspace = job(client, run(storage, budget_chat, "budget"))["memory"]["workspace"]
+    assert sum(map(len, workspace)) <= 4000 and workspace[0] == "Revenue is in KRW thousands (VAT excluded)."
 
     # The worker formats notes for the system prompt and screens agent output too.
     assert memory_instruction(None) == "" and memory_instruction({"personal": [], "workspace": []}) == ""

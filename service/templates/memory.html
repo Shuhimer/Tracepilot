@@ -7,10 +7,10 @@
 {% block body %}<div class="connections skills-page memory-page">
 <header class="connections-head"><div><h1>{{ tr('My memory') }}</h1><p>{{ tr('Saved notes are given to the assistant at the start of each run. Personal notes apply to all of your chats. Workspace notes apply to every chat in that workspace and can be changed by its editors.') }}</p></div></header>
 {% if notice %}<p role="status" class="connection-notice">{{notice}}</p>{% endif %}
-<h2>{{ tr('Personal') }}</h2>
+<h2>{{ tr('Personal') }}</h2><p class="memory-usage">{{ tr('{used} of {limit} characters used').format(used=personal_chars, limit=budget) }}</p>
 {% for note in personal %}{{ note_card(note, 'personal') }}{% else %}<p>{{ tr('No notes yet.') }}</p>{% endfor %}
 {{ add_form('personal') }}
-{% for store in spaces %}<h2>{{ tr('Workspace memory · {name}').format(name=store.name) }}</h2>
+{% for store in spaces %}<h2>{{ tr('Workspace memory · {name}').format(name=store.name) }}</h2><p class="memory-usage">{{ tr('{used} of {limit} characters used').format(used=store.chars, limit=budget) }}</p>
 {% for note in store.notes %}{{ note_card(note, store.id) }}{% else %}<p>{{ tr('No notes yet.') }}</p>{% endfor %}
 {{ add_form(store.id) }}{% endfor %}
 </div>{% endblock %}

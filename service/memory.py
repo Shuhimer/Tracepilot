@@ -8,6 +8,8 @@ from .i18n import tr
 
 NOTE_LIMIT = 500
 SCOPE_LIMIT = 50
+# Every run carries all notes of both scopes in its system prompt.
+SCOPE_CHARS = 4000
 
 
 def note_text(value):
@@ -32,9 +34,19 @@ def for_run(c, session):
     rows = c.execute("""SELECT m.storage_id IS NULL AS personal,m.body FROM analysis_session a
         JOIN memory_note m ON (m.storage_id IS NULL AND m.author_id=a.owner_id) OR m.storage_id=a.storage_id
         WHERE a.id=%s ORDER BY m.created_at,m.id""", (session,)).fetchall()
-    personal = [row["body"] for row in rows if row["personal"]][:SCOPE_LIMIT]
-    workspace = [row["body"] for row in rows if not row["personal"]][:SCOPE_LIMIT]
-    return {"personal": personal, "workspace": workspace}
+    return {"personal": within_budget(row["body"] for row in rows if row["personal"]),
+            "workspace": within_budget(row["body"] for row in rows if not row["personal"])}
+
+
+def within_budget(bodies):
+    """Oldest notes first; notes saved before a limit existed cannot enlarge the prompt."""
+    kept, chars = [], 0
+    for body in bodies:
+        if len(kept) >= SCOPE_LIMIT or chars + len(body) > SCOPE_CHARS:
+            break
+        kept.append(body)
+        chars += len(body)
+    return kept
 
 
 def saved_suggestions(c, runs, owner):
@@ -47,6 +59,29 @@ def saved_suggestions(c, runs, owner):
             saved.setdefault(row["source_run_id"], set()).add(row["body"])
     for run in runs:
         run["saved_memory"] = saved.get(run["id"], set())
+
+
+def usage(c, storage, owner):
+    if storage:
+        return c.execute("""SELECT count(*) AS notes,coalesce(sum(length(body)),0) AS chars FROM memory_note
+            WHERE storage_id=%s""", (storage,)).fetchone()
+    return c.execute("""SELECT count(*) AS notes,coalesce(sum(length(body)),0) AS chars FROM memory_note
+        WHERE storage_id IS NULL AND author_id=%s""", (owner,)).fetchone()
+
+
+def ensure_capacity(c, storage, body, replacing=None):
+    """Serialize writes to one scope, then keep it within the note and prompt budgets."""
+    c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+              (f"memory:{storage}" if storage else f"memory:personal:{g.owner}",))
+    used = usage(c, storage, g.owner)
+    chars, notes = used["chars"], used["notes"]
+    if replacing:
+        old = c.execute("SELECT length(body) AS n FROM memory_note WHERE id=%s", (replacing,)).fetchone()
+        chars -= old["n"] if old else 0
+    elif notes >= SCOPE_LIMIT:
+        abort(409, description=tr("The note limit for this scope has been reached."))
+    if chars + len(body) > SCOPE_CHARS:
+        abort(409, description=tr("This memory is full. Shorten or delete notes to save more."))
 
 
 def editable_storage(c, storage):
@@ -79,7 +114,9 @@ def init_app(app, db, visible_stores):
                         notes.setdefault(row["storage_id"], []).append(row)
                 for store in spaces:
                     store["notes"] = notes.get(store["id"], [])
-                return render_template("memory.html", personal=personal, spaces=spaces,
+                    store["chars"] = sum(len(note["body"]) for note in store["notes"])
+                return render_template("memory.html", personal=personal, spaces=spaces, budget=SCOPE_CHARS,
+                                       personal_chars=sum(len(note["body"]) for note in personal),
                                        notice=tr(request.args["notice"]) if request.args.get("notice") in
                                        ("Note saved.", "Note deleted.") else None)
 
@@ -94,6 +131,7 @@ def init_app(app, db, visible_stores):
                     abort(400, description=tr("Enter a note of up to 500 characters."))
                 if request.form.get("id"):
                     target = parse_uuid(request.form["id"])
+                    ensure_capacity(c, storage, body, replacing=target)
                     if storage:
                         updated = c.execute("""UPDATE memory_note SET body=%s,updated_at=now()
                             WHERE id=%s AND storage_id=%s RETURNING id""", (body, target, storage)).fetchone()
@@ -116,14 +154,7 @@ def init_app(app, db, visible_stores):
                         if not origin or (storage and storage != origin["storage_id"]):
                             abort(404)
                         source_session = origin["id"]
-                    if storage:
-                        count = c.execute("SELECT count(*) AS n FROM memory_note WHERE storage_id=%s",
-                                          (storage,)).fetchone()["n"]
-                    else:
-                        count = c.execute("""SELECT count(*) AS n FROM memory_note
-                            WHERE storage_id IS NULL AND author_id=%s""", (g.owner,)).fetchone()["n"]
-                    if count >= SCOPE_LIMIT:
-                        abort(409, description=tr("The note limit for this scope has been reached."))
+                    ensure_capacity(c, storage, body)
                     c.execute("""INSERT INTO memory_note(author_id,storage_id,body,source_run_id)
                         VALUES (%s,%s,%s,%s)""", (g.owner, storage, body, source_run))
                     if source_session:
