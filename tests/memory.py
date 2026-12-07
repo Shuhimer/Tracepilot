@@ -88,14 +88,22 @@ def main():
     assert stored["memory_suggestions"] == ["Fiscal year starts in April.", "Store 12 closed in 2025."]
     chat = client.get(f"/sessions/{sid}", headers=alice).data.decode()
     assert chat.count('class="memory-suggestion"') == 2 and 'name="source_run"' in chat
-    saved = save(alice, "Fiscal year starts in April.", storage, source_run=first)
+    # The user edits the first suggestion before saving it; it still counts as saved.
+    saved = save(alice, "Fiscal year starts in April (FY2026).", storage, source_run=first, suggestion="0")
     assert saved.status_code == 302 and saved.location.endswith(f"/sessions/{sid}#run-{first}")
     assert notes(ALL)[-1]["source_run_id"] == first and notes(ALL)[-1]["author_id"] == "alice"
     chat = client.get(f"/sessions/{sid}", headers=alice).data.decode()
     assert chat.count('class="memory-suggestion"') == 1 and "memory-saved" in chat
+    assert 'name="suggestion" value="1"' in chat and 'name="suggestion" value="0"' not in chat
+    # A second submission of the same suggestion saves nothing new.
+    count = len(notes(ALL))
+    assert save(alice, "Fiscal year starts in April.", "personal", source_run=first, suggestion="0").status_code == 302
+    assert len(notes(ALL)) == count
+    for bad in ("", "5", "x"):
+        assert save(alice, "Store 12 closed in 2025.", source_run=first, suggestion=bad).status_code == 400
     # A suggestion cannot be saved from someone else's chat or into another workspace.
-    assert save(bob, "Store 12 closed in 2025.", source_run=first).status_code == 404
-    assert save(alice, "Store 12 closed in 2025.", other, source_run=first).status_code == 404
+    assert save(bob, "Store 12 closed in 2025.", source_run=first, suggestion="1").status_code == 404
+    assert save(alice, "Store 12 closed in 2025.", other, source_run=first, suggestion="1").status_code == 404
     # Branches keep the answer but not the pending suggestions.
     branch = client.post(f"/runs/{first}/branch", headers=alice)
     assert branch.status_code == 303

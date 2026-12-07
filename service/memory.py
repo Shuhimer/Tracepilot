@@ -54,9 +54,9 @@ def saved_suggestions(c, runs, owner):
     ids = [run["id"] for run in runs if (run.get("interaction") or {}).get("memory_suggestions")]
     saved = {}
     if ids:
-        for row in c.execute("""SELECT source_run_id,body FROM memory_note
-                WHERE source_run_id=ANY(%s::uuid[]) AND author_id=%s""", (ids, owner)):
-            saved.setdefault(row["source_run_id"], set()).add(row["body"])
+        for row in c.execute("""SELECT source_run_id,source_suggestion FROM memory_note
+                WHERE source_run_id=ANY(%s::uuid[]) AND author_id=%s AND source_suggestion IS NOT NULL""", (ids, owner)):
+            saved.setdefault(row["source_run_id"], set()).add(row["source_suggestion"])
     for run in runs:
         run["saved_memory"] = saved.get(run["id"], set())
 
@@ -154,9 +154,21 @@ def init_app(app, db, visible_stores):
                         if not origin or (storage and storage != origin["storage_id"]):
                             abort(404)
                         source_session = origin["id"]
+                        try:
+                            suggestion = int(request.form.get("suggestion", ""))
+                        except ValueError:
+                            abort(400)
+                        if not 0 <= suggestion < 5:
+                            abort(400)
+                    if source_run and c.execute("""SELECT 1 FROM memory_note
+                            WHERE author_id=%s AND source_run_id=%s AND source_suggestion=%s""",
+                            (g.owner, source_run, suggestion)).fetchone():
+                        return redirect(url_for("conversation", sid=source_session, _anchor=f"run-{source_run}"))
                     ensure_capacity(c, storage, body)
-                    c.execute("""INSERT INTO memory_note(author_id,storage_id,body,source_run_id)
-                        VALUES (%s,%s,%s,%s)""", (g.owner, storage, body, source_run))
+                    # Saving a suggestion again (a double click or a stale page) changes nothing.
+                    c.execute("""INSERT INTO memory_note(author_id,storage_id,body,source_run_id,source_suggestion)
+                        VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                        (g.owner, storage, body, source_run, suggestion if source_run else None))
                     if source_session:
                         return redirect(url_for("conversation", sid=source_session, _anchor=f"run-{source_run}"))
                 notice = "Note saved."
