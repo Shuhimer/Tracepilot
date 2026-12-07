@@ -55,7 +55,15 @@ When an extension asks a question, select an option, confirm, or enter your resp
 
 A saved conversation checkpoint has a 5 MB limit, including embedded image data. If you reach it, start a new chat in the same workspace to continue using its files.
 
-Type `/` to see additional commands discovered from the selected packages. The list becomes available after a worker loads those packages in the conversation. To try another approach from a completed turn, choose **Branch from here**. The new chat starts with the conversation through that turn and uses the current files in the same workspace. Changes to those files are visible to both conversations.
+Type `/` to see additional commands discovered from the selected packages. The list becomes available after a worker loads those packages in the conversation. To try another approach from a completed turn, choose **Branch from here**. The new chat starts with the conversation through that turn and uses the current files in the same workspace. Changes to those files are visible to both conversations. To rephrase a question instead, choose **Edit in a new branch** under its answer: the chat is branched just before that turn (or a new linked chat starts, for the first question) and the question is placed back in the composer. A branch shows **Branched from …**, which opens the source chat at the branch point, and the source chat lists its branches. If a turn's saved history is incomplete, the chat explains that it cannot branch there.
+
+At the start of each turn, the assistant is told which workspace files were added, changed or removed since the chat's previous completed turn, for example by an upload, another chat, another member, or a branch whose source kept working. Files the chat wrote itself are not reported.
+
+## Memory
+
+Save short notes in **My memory** so later runs start with them, for example the language and format you prefer or how a column should be read. **Personal** notes apply to all of your chats. Each workspace you can edit has its own notes that apply to every chat in that workspace; its editors and owner can add, change and delete them, and the note shows who added it. Each scope holds up to 4,000 characters, because every run carries all notes in its prompt. The current request and files take precedence over a note.
+
+When you ask the assistant to remember something, or state a lasting preference, it proposes notes under its answer in **Review memory suggestions**. Edit a note, choose **My memory** or the chat's workspace, and save it. Nothing is saved until you do, and a saved suggestion is marked **Saved**. Losing edit permission on a workspace removes your access to its notes; the notes stay with the workspace and are deleted with it.
 
 ## Personal skills
 
@@ -107,7 +115,7 @@ Set the analysis and probe deadlines independently, in seconds. Longer analysis 
 
 When a supported report is generated, review its tables, evidence and differences from the previous publication. In **Publish results**, the workspace owner selects one or more readers by name or ID. The owner and selected readers can open the published URL. Remove a reader and publish again to revoke their access. The publication includes tables and supporting evidence. Publishing again from the same conversation updates the content and audience at the existing URL. The owner can restore an earlier version or unpublish it from the publishing screen.
 
-Each new analysis request renews the conversation's 30-day retention period. Simply viewing it does not extend it; check expiration in **Chats**. Workspace files and publications remain separately after the conversation expires. Publish important results or download needed files before expiration.
+Each new analysis request renews the conversation's 30-day retention period. Simply viewing it does not extend it; check expiration in **Chats**, where chats that expire within 7 days are marked. During those 7 days the chat itself shows its deletion date and **Keep for 30 more days**, which renews retention without a new request. Saved memory notes are kept when a chat expires. Workspace files and publications remain separately after the conversation expires. Publish important results or download needed files before expiration.
 
 ## Troubleshooting
 
