@@ -148,7 +148,7 @@ def health():
 
 
 def recent_sessions(c):
-    return c.execute("""SELECT a.id,s.name,a.expires_at,latest.status,a.title AS topic
+    return c.execute("""SELECT a.id,s.name,a.expires_at,a.expires_at<now()+interval '7 days' AS expiring,latest.status,a.title AS topic
             FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id
             LEFT JOIN LATERAL (SELECT status FROM analysis_run WHERE session_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1) latest ON true
             WHERE a.owner_id=%s AND expires_at>now() ORDER BY expires_at DESC""",(g.owner,)).fetchall()
@@ -1160,7 +1160,7 @@ def add_run_lifecycle(c, runs):
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,a.parent_session_id,a.branched_from_run_id,s.name,a.transcript IS NOT NULL AS has_transcript FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,a.parent_session_id,a.branched_from_run_id,a.expires_at,a.expires_at<now()+interval '7 days' AS expiring,s.name,a.transcript IS NOT NULL AS has_transcript FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         direction=next((key for key in ("before","after","around") if key in request.args),None)
@@ -1233,6 +1233,16 @@ def conversation(sid):
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session),200,{"X-More-Turns":str(int(more))}
     return render_template("session.html", session=session, more=more, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"],draft=draft,notice=notice)
+
+
+@app.post("/sessions/<uuid:sid>/keep")
+def keep_conversation(sid):
+    """Renew retention without a new request, on the same terms a request renews it."""
+    with db() as c:
+        if not c.execute("""UPDATE authorized_session SET expires_at=clock_timestamp()+interval '720 hours'
+            WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id""",(sid,g.owner)).fetchone():
+            abort(404)
+    return redirect(url_for("conversation",sid=sid),code=303)
 
 
 @app.post("/runs/<uuid:rid>/cancel")

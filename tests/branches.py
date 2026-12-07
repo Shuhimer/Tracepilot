@@ -76,6 +76,32 @@ def workspace_changes(client, alice):
     assert "(2 more not listed)" in workspace_change_note({"files": expected[:1], "total": 3})
 
 
+def retention(client, alice, bob):
+    """Chats close to deletion warn their owner, who can keep them without a new request."""
+    with db() as c:
+        storage = c.execute("INSERT INTO personal_storage(owner_id) VALUES ('alice') RETURNING id").fetchone()["id"]
+        c.execute("INSERT INTO workspace_share VALUES (%s,'bob','editor')", (storage,))
+    expiring, healthy, gone, shared = session(storage), session(storage), session(storage), session(storage, "bob")
+    with db() as c:
+        c.execute("UPDATE analysis_session SET expires_at=now()+interval '3 days' WHERE id IN (%s,%s)", (expiring, shared))
+        c.execute("UPDATE analysis_session SET expires_at=now() WHERE id=%s", (gone,))
+    assert b'class="branch-notice expiry-notice"' in client.get(f"/sessions/{expiring}", headers=alice).data
+    assert b"expiry-notice" not in client.get(f"/sessions/{healthy}", headers=alice).data
+    listing = client.get("/?view=chats", headers=alice).data
+    assert listing.count(b'class="expiring"') == 1
+    assert client.post(f"/sessions/{expiring}/keep", headers=bob).status_code == 404
+    assert client.post(f"/sessions/{gone}/keep", headers=alice).status_code == 404
+    assert client.post(f"/sessions/{expiring}/keep", headers=alice).status_code == 303
+    with db() as c:
+        days = c.execute("SELECT extract(epoch FROM expires_at-now())/86400 AS d FROM analysis_session WHERE id=%s",
+                         (expiring,)).fetchone()["d"]
+    assert 29.9 < days <= 30.1, days
+    assert b"expiry-notice" not in client.get(f"/sessions/{expiring}", headers=alice).data
+    # A member who can no longer analyze in the workspace cannot extend their chat there.
+    assert client.post(f"/storage/{storage}/sharing", headers=alice, data={"member": "bob", "role": "viewer"}).status_code == 302
+    assert client.post(f"/sessions/{shared}/keep", headers=bob).status_code == 404
+
+
 def main():
     os.environ.setdefault("MODEL_URL", "http://unused.invalid/model")
     client = app.test_client()
@@ -246,6 +272,7 @@ def main():
     assert client.get(editor_path, headers=bob).status_code == 404
     assert client.post(f"/runs/{older}/branch", headers=bob).status_code == 404
     workspace_changes(client, alice)
+    retention(client, alice, bob)
     print("Branch boundaries, independent history and artifacts, legacy history, and workspace authorization passed.")
 
 

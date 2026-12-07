@@ -657,5 +657,8 @@
   "Note saved.": "메모를 저장했습니다.",
   "Note deleted.": "메모를 삭제했습니다.",
   "Edit in a new branch": "새 분기에서 질문 수정",
-  "This turn cannot be branched because its saved conversation history is incomplete.": "저장된 대화 기록이 완전하지 않아 이 턴에서는 분기할 수 없습니다."
+  "This turn cannot be branched because its saved conversation history is incomplete.": "저장된 대화 기록이 완전하지 않아 이 턴에서는 분기할 수 없습니다.",
+  "This chat and its history will be deleted on {date}. Saved memory and workspace files are kept.": "이 대화와 기록은 {date}에 삭제됩니다. 저장한 기억과 워크스페이스 파일은 유지됩니다.",
+  "Keep for 30 more days": "30일 더 보관",
+  "Expires soon: {date}": "곧 만료: {date}"
 }

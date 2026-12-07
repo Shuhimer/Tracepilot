@@ -657,5 +657,8 @@
   "Note saved.": "メモを保存しました。",
   "Note deleted.": "メモを削除しました。",
   "Edit in a new branch": "新しい分岐で質問を編集",
-  "This turn cannot be branched because its saved conversation history is incomplete.": "保存された会話履歴が不完全なため、このターンからは分岐できません。"
+  "This turn cannot be branched because its saved conversation history is incomplete.": "保存された会話履歴が不完全なため、このターンからは分岐できません。",
+  "This chat and its history will be deleted on {date}. Saved memory and workspace files are kept.": "この会話と履歴は{date}に削除されます。保存したメモリーとワークスペースのファイルは残ります。",
+  "Keep for 30 more days": "さらに30日保管",
+  "Expires soon: {date}": "まもなく期限切れ: {date}"
 }
