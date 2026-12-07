@@ -1,5 +1,8 @@
 const rows = [...document.querySelectorAll('tr[data-open]')];
 const byId = id => document.getElementById(id);
+// Administrators who are not members only get Open and Delete.
+const canChange = Boolean(byId('rename'));
+function bind(id,handler) {const button=byId(id); if (button) button.onclick=handler;}
 const preview = byId('preview');
 const edit = byId('edit');
 const editor = edit.querySelector('form');
@@ -15,7 +18,7 @@ function select(row) {
   row.setAttribute('aria-selected','true');
   document.querySelector('.file-status').textContent=row.dataset.name+' · '+window.tpText('Selected');
   row.querySelector('a').focus();
-  for (const id of ['open','rename','delete','copy','cut']) byId(id).disabled = false;
+  for (const id of ['open','rename','delete','copy','cut']) {const button=byId(id); if (button) button.disabled = false;}
 }
 function openRow(row) {
   if (!row.dataset.image) {location.assign(row.dataset.open); return;}
@@ -50,14 +53,14 @@ for (const [index,row] of rows.entries()) {
     if(e.key==='Enter') openRow(row);
     if(e.key==='ArrowDown') select(rows[Math.min(index+1,rows.length-1)]);
     if(e.key==='ArrowUp') select(rows[Math.max(index-1,0)]);
-    if(e.key==='F2') manage('rename');
+    if(e.key==='F2' && canChange) manage('rename');
     if(e.key==='Delete') manage('delete');
   });
 }
-for (const id of ['mkdir','rename','delete']) byId(id).onclick=()=>manage(id);
-byId('open').onclick=()=>openRow(selected);
-byId('back').onclick=()=>history.back();
-byId('forward').onclick=()=>history.forward();
+for (const id of ['mkdir','rename','delete']) bind(id,()=>manage(id));
+bind('open',()=>openRow(selected));
+bind('back',()=>history.back());
+bind('forward',()=>history.forward());
 preview.querySelector('button').onclick=()=>preview.close();
 edit.querySelector('[type=button]').onclick=()=>edit.close();
 const pane=document.querySelector('.files');
@@ -78,12 +81,11 @@ function paste() {
   editor.elements.source.value=item.source;
   editor.submit();
 }
-byId('copy').onclick=()=>remember('copy');
-byId('cut').onclick=()=>remember('move');
-byId('paste').disabled=!clipboard();
-byId('paste').onclick=paste;
+bind('copy',()=>remember('copy'));
+bind('cut',()=>remember('move'));
+if (canChange) {byId('paste').disabled=!clipboard(); bind('paste',paste);}
 document.addEventListener('keydown',event=>{
-  if (!(event.ctrlKey || event.metaKey) || event.target.closest('input, textarea, select, dialog') || window.getSelection().toString()) return;
+  if (!canChange || !(event.ctrlKey || event.metaKey) || event.target.closest('input, textarea, select, dialog') || window.getSelection().toString()) return;
   const key=event.key.toLowerCase();
   if (key==='v' && clipboard()) {event.preventDefault();paste();}
   if (selected && ['c','x'].includes(key)) {event.preventDefault();remember(key==='c'?'copy':'move');}

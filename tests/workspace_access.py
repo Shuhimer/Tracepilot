@@ -298,6 +298,27 @@ def main():
         def message(path):
             return client.post(path,headers=member,data={"key":str(uuid4()),"prompt":"분석"})
         assert client.post(loc+"/files",headers=owner,data={"file":(BytesIO(b"x"),"test.csv")}).status_code==302
+        # Administrators can view and download any workspace, but cannot change its files.
+        admin_view=client.get(loc,headers=admin)
+        assert admin_view.status_code==200 and b"test.csv" in admin_view.data and b'class="file-upload"' not in admin_view.data
+        assert client.get(loc+"/download?path=test.csv",headers=admin).data==b"x"
+        assert client.post(loc+"/files",headers=admin,data={"file":(BytesIO(b"y"),"admin.csv")}).status_code==404
+        assert client.post(loc+"/files",headers=admin,data={"file":(BytesIO(b"y"),"test.csv")}).status_code==404
+        for action,extra in (("mkdir",{"name":"관리자"}),("rename",{"source":"test.csv","name":"renamed.csv"}),
+                             ("move",{"source":"test.csv","folder":"x"}),("copy",{"source":"test.csv","folder":"x"})):
+            assert client.post(loc+"/manage",headers=admin,data={"action":action,**extra}).status_code==404,action
+        assert client.get(loc+"/download?path=test.csv",headers=owner).data==b"x"
+        with db() as c:
+            assert [r["path"] for r in c.execute("SELECT path FROM workspace_file WHERE storage_id=%s",(sid,))]==["test.csv"]
+            assert not c.execute("SELECT 1 FROM workspace_folder WHERE storage_id=%s",(sid,)).fetchone()
+        # Deleting is the one file change an administrator may make. The browser offers only Open and Delete.
+        assert b'id="delete"' in admin_view.data and b'id="open"' in admin_view.data
+        for hidden in (b'id="rename"',b'id="mkdir"',b'id="copy"',b'id="cut"',b'id="paste"',b'data-action="rename"',b'data-action="copy"'):
+            assert hidden not in admin_view.data,hidden
+        assert client.post(loc+"/files",headers=owner,data={"file":(BytesIO(b"z"),"scratch.csv")}).status_code==302
+        assert client.post(loc+"/manage",headers=admin,data={"action":"delete","source":"scratch.csv"}).status_code==302
+        with db() as c:
+            assert [r["path"] for r in c.execute("SELECT path FROM workspace_file WHERE storage_id=%s",(sid,))]==["test.csv"]
         assert client.get(loc,headers=member).status_code==404
         assert grant("viewer").status_code==302
         assert client.post(loc+"/rename",headers=member,data={"name":"Denied"}).status_code==404

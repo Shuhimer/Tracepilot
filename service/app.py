@@ -220,7 +220,7 @@ def visible_stores(c):
 memory.init_app(app, db, visible_stores)
 
 
-def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=False,read_lock=False):
+def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=False,read_lock=False,admin_delete=False):
     if lock:
         c.execute("SELECT id FROM personal_storage WHERE id=%s FOR NO KEY UPDATE",(sid,))
     row_lock=" FOR KEY SHARE OF s" if read_lock else ""
@@ -232,8 +232,11 @@ def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=Fal
         allowed=role=="owner"
     elif analysis:
         allowed=role in ("owner","editor")
+    elif edit:
+        # Administrators can view, delete files and delete workspaces, but not add or change files.
+        allowed=role in ("editor","owner") or (admin_delete and g.is_admin)
     else:
-        allowed=g.is_admin or role in (("editor","owner") if edit else ("viewer","editor","owner"))
+        allowed=g.is_admin or role in ("viewer","editor","owner")
     if not allowed: abort(404)
     return row
 
@@ -537,8 +540,8 @@ def preview(sid):
         return file_response(open_workspace_file(c,sid,valid_path(request.args["path"])),image=True)
 
 
-def writable(c,sid,lock=True):
-    accessible_storage(c,sid,lock=lock,edit=True)
+def writable(c,sid,lock=True,admin_delete=False):
+    accessible_storage(c,sid,lock=lock,edit=True,admin_delete=admin_delete)
     if c.execute("SELECT 1 FROM analysis_run WHERE storage_id=%s AND status='running'",(sid,)).fetchone():
         abort(409,description=tr('Try again after the analysis finishes.'))
 
@@ -697,7 +700,7 @@ def manage_file(sid):
     folder=valid_path(request.form.get("folder",""),empty=True)
     action=request.form["action"]
     with db() as c:
-        writable(c,sid)
+        writable(c,sid,admin_delete=action=="delete")
         if action=="mkdir":
             dest=child_path(folder,request.form["name"])
             check_destination(c,sid,dest)

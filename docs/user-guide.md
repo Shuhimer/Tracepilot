@@ -89,7 +89,7 @@ In **Share workspace**, search for a person, select the matching account, choose
 | Owner | Manage files and analysis and manage sharing permissions per user |
 | Edit and analyze | Change files and run analyses |
 | View | View and download files |
-| Administrator | Manage all storage spaces and shared connections |
+| Administrator | View and download files in any workspace, delete files or whole workspaces, and manage shared connections. Administrators cannot upload, rename, move or copy files in a workspace they are not a member of |
 
 **Workspaces** shows the last activity in your browser’s time zone. Creating a space, opening it as a member, downloading a file, and changes to files, conversations, analyses or sharing update the time. Viewing the workspace list and background polling leave it unchanged. Owners can choose **Delete** beside their own workspace and confirm its name. Shared members can see the timestamp.
 

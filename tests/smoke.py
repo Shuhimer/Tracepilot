@@ -265,7 +265,9 @@ def main():
     assert client.post(f"{directory}/{store}/rename",data={"name":"renamed"},headers=operator).status_code==302
     assert b"renamed" in client.get("/",headers=alice).data
     assert b"sales.csv" in client.get(f"/storage/{store}",headers=operator).data
-    assert client.post(f"/storage/{store}/files",headers=operator,data={"file":(BytesIO(b"demo"),"new.txt")}).status_code==302
+    # Administrators cannot add files to someone else's workspace; the owner does, and they may view and delete.
+    assert client.post(f"/storage/{store}/files",headers=operator,data={"file":(BytesIO(b"demo"),"new.txt")}).status_code==404
+    assert client.post(f"/storage/{store}/files",headers=alice,data={"file":(BytesIO(b"demo"),"new.txt")}).status_code==302
     assert client.get(f"/storage/{store}/download?path=new.txt",headers=operator).data==b"demo"
     assert client.post(f"/storage/{store}/manage",headers=bob,data={"action":"delete","source":"new.txt"}).status_code==404
     assert client.post(f"/storage/{store}/manage",headers=operator,data={"action":"delete","source":"new.txt"}).status_code==302
