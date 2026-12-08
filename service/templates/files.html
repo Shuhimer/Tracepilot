@@ -1,22 +1,22 @@
 {% extends 'base.html' %}{% from 'user_picker.html' import picker with context %}{% block title %}{{store.name}}{% endblock %}{% block body %}
-{% set editable=store.role in ("owner","editor") %}{% set can_delete=editable or g.is_admin %}
+{% set editable=store.role in ("owner","admin","editor") %}{% set manager=store.role in ("owner","admin") %}{% set can_delete=editable or g.is_admin %}
 <div class="explorer-head"><h1>{{store.name}}</h1><div class="explorer-head-actions">
-{% if store.owner_id==g.owner %}<a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Clean up unreferenced files') }}</a>{% endif %}{% if store.role in ("owner","editor") %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>{{ tr('New chat in this space') }}</button></form>{% endif %}</div></div>
-{% if store.role=="owner" %}<details id="sharing" class="workspace-sharing" {% if request.args.get('panel')=='sharing' %}open{% endif %}><summary>{{ tr('Share workspace') }}</summary>
+{% if manager %}<a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Clean up unreferenced files') }}</a>{% endif %}{% if editable %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>{{ tr('New chat in this space') }}</button></form>{% endif %}</div></div>
+{% if manager %}<details id="sharing" class="workspace-sharing" {% if request.args.get('panel')=='sharing' %}open{% endif %}><summary>{{ tr('Share workspace') }}</summary>
 <p>{{ tr('Viewers can view and download files. Editors can also modify files and run analyses.') }}</p>
 <form class="share-add" method="post" action="{{url_for('share_workspace',sid=store.id)}}">{{ picker('member') }}
-<label>{{ tr('Permission ') }}<select name="role"><option value="viewer">{{ tr('View') }}</option><option value="editor">{{ tr('Edit and analyze') }}</option></select></label> <button>{{ tr('Save permission') }}</button></form>
+<label>{{ tr('Permission ') }}<select name="role"><option value="viewer">{{ tr('View') }}</option><option value="editor">{{ tr('Edit and analyze') }}</option><option value="admin">{{ tr('Project administrator') }}</option></select></label> <button>{{ tr('Save permission') }}</button></form>
 <h2>{{ tr('People with access') }}</h2>
 <ul class="share-list">{% for grant in grants %}<li>
 <strong class="share-member">{{ grant.name or grant.member_id }}{% if grant.name and grant.name != grant.member_id %} ({{ grant.member_id }}){% endif %}</strong>
 <form class="share-permission" method="post" action="{{url_for('share_workspace',sid=store.id)}}">
 <input type="hidden" name="member" value="{{grant.member_id}}"><label><span class="share-label">{{ tr('Permission for {member}').format(member=grant.member_id) }}</span>
-<select name="role"><option value="viewer" {% if grant.role=='viewer' %}selected{% endif %}>{{ tr('View') }}</option><option value="editor" {% if grant.role=='editor' %}selected{% endif %}>{{ tr('Edit and analyze') }}</option></select></label>
+<select name="role"><option value="viewer" {% if grant.role=='viewer' %}selected{% endif %}>{{ tr('View') }}</option><option value="editor" {% if grant.role=='editor' %}selected{% endif %}>{{ tr('Edit and analyze') }}</option><option value="admin" {% if grant.role=='admin' %}selected{% endif %}>{{ tr('Project administrator') }}</option></select></label>
 <button>{{ tr('Save permission') }}</button></form>
 <form method="post" action="{{url_for('share_workspace',sid=store.id)}}"><input type="hidden" name="member" value="{{grant.member_id}}"><button name="role" value="remove" aria-label="{{ tr('Remove access for {member}').format(member=grant.member_id) }}">{{ tr('Remove access') }}</button></form>
 </li>{% else %}<li>{{ tr('No one else has access yet.') }}</li>{% endfor %}</ul></details>
-{% elif store.role %}<p>{{ tr('Shared by {owner} · ').format(owner=store.owner_id) }}{{tr('Edit and analyze') if store.role=='editor' else tr('View')}}</p>{% endif %}
-{% if store.role=='owner' and not g.is_admin %}<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_owned_storage',sid=store.id)}}">
+{% elif store.role %}<p>{{ tr('Shared by {owner} · ').format(owner=store.owner_id) }}{{tr('Project administrator') if store.role=='admin' else tr('Edit and analyze') if store.role=='editor' else tr('View')}}</p>{% endif %}
+{% if manager and not g.is_admin %}<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_owned_storage',sid=store.id)}}">
 <label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details>{% endif %}
 {% if g.is_admin %}<nav class="toolbar"><a href="{{url_for('admin_storage')}}">{{ tr('Manage all storage') }}</a><span>{{ tr('Owner') }} {{store.owner_id}}</span>
 <details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_storage',sid=store.id)}}">

@@ -1,0 +1,99 @@
+"""Project roles: owner, project administrator, developer, project viewer and global viewer."""
+import base64
+import json
+import os
+import tempfile
+import uuid
+from io import BytesIO
+from werkzeug.security import generate_password_hash
+
+USERS = ["alice", "bob", "carol", "dave", "erin", "operator"]
+os.environ.update(USERS_JSON=json.dumps({u: generate_password_hash("pw") for u in USERS}),
+                  ADMIN_USERS_JSON='["operator"]', VIEWER_USERS_JSON='["erin"]',
+                  WORKER_SECRET=uuid.uuid4().hex, PUBLIC_ORIGIN="https://test",
+                  MODEL_ID="test-model", MODEL_KEY="test", MODEL_URL="http://localhost/unused")
+from service.app import app, db
+
+
+def main():
+    client = app.test_client()
+
+    def headers(name):
+        return {"Origin": "https://test", "Authorization": "Basic " + base64.b64encode((name + ":pw").encode()).decode()}
+    owner, developer, manager, viewer, global_viewer, admin = map(headers, ("alice", "bob", "carol", "dave", "erin", "operator"))
+    with tempfile.TemporaryDirectory() as root:
+        os.environ["BLOB_ROOT"] = root
+        name = "Project roles"
+        loc = client.post("/storage", data={"name": name}, headers=owner).location
+        sid = loc.split("/")[-1]
+        assert client.post(loc + "/files", headers=owner, data={"file": (BytesIO(b"a,b\n1,2\n"), "data.csv")}).status_code == 302
+
+        def grant(member, role, who=owner):
+            return client.post(loc + "/sharing", headers=who, data={"member": member, "role": role})
+        assert grant("bob", "editor").status_code == 302
+        assert grant("carol", "admin").status_code == 302
+        assert grant("dave", "viewer").status_code == 302
+        assert grant("carol", "owner").status_code == 400
+
+        # Sharing is a project-administrator task; developers and viewers cannot see or change it.
+        assert grant("dave", "editor", manager).status_code == 302
+        assert grant("dave", "viewer", manager).status_code == 302
+        assert grant("alice", "viewer", manager).status_code == 400
+        assert grant("dave", "editor", developer).status_code == 404
+        assert grant("dave", "editor", viewer).status_code == 404
+        assert grant("dave", "editor", global_viewer).status_code == 404
+        assert b'id="sharing"' in client.get(loc, headers=manager).data
+        assert b'id="sharing"' not in client.get(loc, headers=developer).data
+
+        # Files: owner, project administrator and developer change them; viewers do not.
+        def upload(who, filename):
+            return client.post(loc + "/files", headers=who, data={"file": (BytesIO(b"x\n1\n"), filename)}).status_code
+        assert upload(manager, "by-manager.csv") == 302 and upload(developer, "by-developer.csv") == 302
+        assert upload(viewer, "by-viewer.csv") == 404 and upload(global_viewer, "by-global.csv") == 404
+        assert upload(admin, "by-site-admin.csv") == 404
+
+        # Global viewers read everything and change nothing; project viewers read their own projects.
+        for who in (viewer, global_viewer):
+            assert client.get(loc, headers=who).status_code == 200
+            assert client.get(loc + "/download?path=data.csv", headers=who).data == b"a,b\n1,2\n"
+        assert name.encode() in client.get("/?view=files", headers=global_viewer).data
+        assert client.get("/admin/storage", headers=global_viewer).status_code == 403
+        assert client.get("/admin/settings", headers=global_viewer).status_code in (403, 404)
+        delete_file = {"action": "delete", "path": "data.csv"}
+        assert client.post(loc + "/manage", headers=global_viewer, data=delete_file).status_code in (403, 404)
+        with db() as c:
+            assert c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND path='data.csv'", (sid,)).fetchone()
+
+        # Chats: any editor starts one; a project administrator manages other members' chats.
+        chat = client.post("/sessions", headers=developer, data={"storage": sid}).location
+        session = chat.split("/")[-1]
+        assert client.post("/sessions", headers=viewer, data={"storage": sid}).status_code in (403, 404)
+        assert client.post("/sessions", headers=global_viewer, data={"storage": sid}).status_code in (403, 404)
+        assert client.post(f"/sessions/{session}/title", headers=manager, data={"title": "Renamed by admin"}).status_code == 302
+        assert client.post(f"/sessions/{session}/title", headers=owner, data={"title": "Renamed by owner"}).status_code == 302
+        assert client.post(f"/sessions/{session}/title", headers=viewer, data={"title": "no"}).status_code == 404
+        assert client.post(f"/sessions/{session}/keep", headers=manager).status_code == 303
+        with db() as c:
+            assert c.execute("SELECT title FROM analysis_session WHERE id=%s", (session,)).fetchone()["title"] == "Renamed by owner"
+        # A developer who is not the chat's owner cannot manage it.
+        assert grant("dave", "editor").status_code == 302
+        assert client.post(f"/sessions/{session}/title", headers=viewer, data={"title": "no"}).status_code == 404
+
+        # Demotion ends analysis access at once.
+        assert grant("carol", "viewer").status_code == 302
+        assert client.post(f"/sessions/{session}/title", headers=manager, data={"title": "no"}).status_code == 404
+        assert upload(manager, "after-demotion.csv") == 404
+        assert grant("carol", "admin").status_code == 302
+
+        # A project administrator renames and deletes the workspace; a developer cannot.
+        assert client.post(loc + "/rename", headers=developer, data={"name": "x"}).status_code == 404
+        assert client.post(loc + "/rename", headers=manager, data={"name": "Renamed project"}).status_code == 302
+        assert client.post(f"/storage/{sid}/delete", headers=developer, data={"confirm_name": "Renamed project"}).status_code == 404
+        assert client.post(f"/storage/{sid}/delete", headers=manager, data={"confirm_name": "Renamed project"}).status_code == 302
+        with db() as c:
+            assert not c.execute("SELECT 1 FROM personal_storage WHERE id=%s", (sid,)).fetchone()
+    print("Project roles passed.")
+
+
+if __name__ == "__main__":
+    main()

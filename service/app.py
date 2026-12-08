@@ -4,7 +4,7 @@ from .model_usage import StreamUsage
 from . import run_files
 from .db import db, token
 from .site_identity import (
-    DirectoryUser, ProviderUnavailable, call_provider, load_site_providers,
+    DirectoryUser, ProviderUnavailable, call_provider, load_site_providers, load_viewers,
     lookup_user, search_users, valid_id,
 )
 from .file_limits import FILE_LIMIT, IO_CHUNK
@@ -34,6 +34,7 @@ app = Flask(__name__)
 init_app(app)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 identity_provider, directory_provider, administrators = load_site_providers(os.environ)
+viewers = load_viewers(os.environ, administrators)
 
 
 branches.init_app(app, db)
@@ -60,6 +61,7 @@ def authenticate():
         raise ProviderUnavailable
     g.owner = owner
     g.is_admin = owner in administrators
+    g.is_viewer = owner in viewers and not g.is_admin
     if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("Origin") != os.environ["PUBLIC_ORIGIN"]:
         abort(403)
 
@@ -211,10 +213,17 @@ def valid_path(value, empty=False):
     return value
 
 
+# Workspace roles. "owner" is implicit; "admin" (project administrator), "editor" (developer)
+# and "viewer" are granted through workspace_share. Global viewers read every workspace.
+MANAGERS = ("owner", "admin")
+EDITORS = ("owner", "admin", "editor")
+
+
 def visible_stores(c):
-    return c.execute("""SELECT s.*,a.role,t.last_active_at FROM personal_storage s JOIN workspace_access a ON a.storage_id=s.id
+    return c.execute("""SELECT s.*,coalesce(a.role,'viewer') AS role,t.last_active_at FROM personal_storage s
                         JOIN workspace_activity t ON t.storage_id=s.id
-                        WHERE a.member_id=%s ORDER BY s.name,s.id""",(g.owner,)).fetchall()
+                        LEFT JOIN workspace_access a ON a.storage_id=s.id AND a.member_id=%s
+                        WHERE a.member_id IS NOT NULL OR %s ORDER BY s.name,s.id""",(g.owner,g.is_viewer)).fetchall()
 
 
 memory.init_app(app, db, visible_stores)
@@ -229,14 +238,14 @@ def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=Fal
     if not row: abort(404)
     role=row["role"]
     if owner_only:
-        allowed=role=="owner"
+        allowed=role in MANAGERS
     elif analysis:
-        allowed=role in ("owner","editor")
+        allowed=role in EDITORS
     elif edit:
-        # Administrators can view, delete files and delete workspaces, but not add or change files.
-        allowed=role in ("editor","owner") or (admin_delete and g.is_admin)
+        # Site administrators can view, delete files and delete workspaces, but not add or change files.
+        allowed=role in EDITORS or (admin_delete and g.is_admin)
     else:
-        allowed=g.is_admin or role in ("viewer","editor","owner")
+        allowed=g.is_admin or g.is_viewer or role in ("viewer",)+EDITORS
     if not allowed: abort(404)
     return row
 
@@ -253,8 +262,8 @@ def share_workspace(sid):
     member=request.form.get("member","").strip()
     role=request.form.get("role","")
     with db() as c:
-        accessible_storage(c,sid,lock=True,owner_only=True)
-        if member==g.owner or role not in ("viewer","editor","remove") or not valid_id(member):
+        store=accessible_storage(c,sid,lock=True,owner_only=True)
+        if member in (g.owner,store["owner_id"]) or role not in ("viewer","editor","admin","remove") or not valid_id(member):
             abort(400)
         if role!="remove" and lookup_user(directory_provider,g.owner,member) is None:
             abort(400)
@@ -263,7 +272,7 @@ def share_workspace(sid):
         else:
             c.execute("""INSERT INTO workspace_share VALUES (%s,%s,%s) ON CONFLICT(storage_id,member_id)
                          DO UPDATE SET role=excluded.role""",(sid,member,role))
-        if role!="editor":
+        if role not in ("editor","admin"):
             c.execute("""UPDATE analysis_run r SET access_revoked=true,
                 status=CASE WHEN status='queued' THEN 'canceled' ELSE status END,
                 failure_reason=%s
@@ -332,8 +341,9 @@ def delete_owned_storage(sid):
 
 def lock_workspace_for_deletion(c,sid,owner_only=False):
     return c.execute("""SELECT id,name,owner_id FROM personal_storage
-                        WHERE id=%s AND (NOT %s OR owner_id=%s) FOR UPDATE NOWAIT""",
-                    (sid,owner_only,g.owner)).fetchone()
+                        WHERE id=%s AND (NOT %s OR owner_id=%s OR EXISTS (SELECT FROM workspace_share
+                            WHERE storage_id=personal_storage.id AND member_id=%s AND role='admin')) FOR UPDATE NOWAIT""",
+                    (sid,owner_only,g.owner,g.owner)).fetchone()
 
 
 def stage_workspace_deletion(c,store,selection=None,inactive_days=None):
@@ -376,7 +386,9 @@ def delete_single_storage(sid,owner_only):
                     abort(409,description=busy)
     except psycopg.errors.LockNotAvailable:
         abort(409,description=busy)
-    if not finish_workspace_deletion(sid,name,owner_only) and not store:
+    # A request that staged the deletion itself may finish it, even for a project administrator whose
+    # grant disappeared with the workspace; a retry later is limited to the recorded owner.
+    if not finish_workspace_deletion(sid,name,owner_only and not store) and not store:
         abort(404)
     return redirect(url_for("home",view="files") if owner_only else url_for("admin_storage"))
 
@@ -457,7 +469,7 @@ def explore(sid):
     prefix=folder+"/" if folder else ""
     with db() as c:
         store=accessible_storage(c,sid,read_lock=True)
-        grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"]=="owner" else []
+        grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"] in MANAGERS else []
         query=request.args.get("find","").strip()[:1024]
         matches=matching_files(c,sid,query) if query else []
         rows=c.execute("SELECT path,size_bytes FROM workspace_file WHERE storage_id=%s AND starts_with(path,%s) ORDER BY path",(sid,prefix)).fetchall()
@@ -1257,12 +1269,17 @@ def conversation(sid):
     return render_template("session.html", session=session, more=more, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"],draft=draft,notice=notice)
 
 
+# Owner of a chat, or a project administrator of the chat's workspace, may manage it.
+MANAGE_SESSION="""(owner_id=%s OR EXISTS (SELECT FROM workspace_access w WHERE w.storage_id=authorized_session.storage_id
+    AND w.member_id=%s AND w.role IN ('owner','admin')))"""
+
+
 @app.post("/sessions/<uuid:sid>/keep")
 def keep_conversation(sid):
     """Renew retention without a new request, on the same terms a request renews it."""
     with db() as c:
         if not c.execute("""UPDATE authorized_session SET expires_at=clock_timestamp()+interval '720 hours'
-            WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id""",(sid,g.owner)).fetchone():
+            WHERE id=%s AND """+MANAGE_SESSION+""" AND expires_at>now() RETURNING id""",(sid,g.owner,g.owner)).fetchone():
             abort(404)
     return redirect(url_for("conversation",sid=sid),code=303)
 
@@ -1318,8 +1335,8 @@ def rename_conversation(sid):
     title=request.form.get("title","").strip()
     if not 0<len(title)<=100: abort(400)
     with db() as c:
-        if not c.execute("UPDATE authorized_session SET title=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
-                         (title,sid,g.owner)).fetchone(): abort(404)
+        if not c.execute("UPDATE authorized_session SET title=%s WHERE id=%s AND "+MANAGE_SESSION+" AND expires_at>now() RETURNING id",
+                         (title,sid,g.owner,g.owner)).fetchone(): abort(404)
     return redirect(url_for("conversation",sid=sid))
 
 
@@ -1327,8 +1344,8 @@ def rename_conversation(sid):
 def session_settings(sid):
     with db() as c:
         settings=selected_tools(c)
-        if not c.execute("UPDATE authorized_session SET tool_settings=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
-                         (Jsonb(settings),sid,g.owner)).fetchone(): abort(404)
+        if not c.execute("UPDATE authorized_session SET tool_settings=%s WHERE id=%s AND "+MANAGE_SESSION+" AND expires_at>now() RETURNING id",
+                         (Jsonb(settings),sid,g.owner,g.owner)).fetchone(): abort(404)
     return redirect(url_for("conversation",sid=sid))
 
 

@@ -79,6 +79,8 @@ To exercise the deployed model and analysis Job, run `python3 scripts/launch.py 
 
 Branch links, workspace change notes and memory use migrations 026–028. Roll them out with matching web and worker images: the worker reads memory and change notes from the run input and returns memory suggestions. To decide whether branch copies need shared preview storage, run the read-only `psql "$DATABASE_URL" -f scripts/branch_copy_usage.sql` on a replica or off-peak.
 
+Project roles use migration 029 (project administrator in `workspace_share`); roll it out with the matching web image. Apply it before the web image: older web code rejects the new `admin` role value only when it is granted.
+
 For run timing and file versions, roll out migrations 024–025 and matching web, controller, and worker images. Reapply the controller Role in `deploy/platform.yaml` for Pod-list access in the run namespace. **System settings** shows startup observations and median stage times for recent measured runs.
 
 Before upgrading, back up PostgreSQL and file storage together and verify the restoration procedure. The web initContainer acquires a DB advisory lock, applies unapplied numbered SQL files in `db/`, and records them in `schema_migrations`. For a DB where 001 was applied manually, inspect the schema and record that filename, or start with an empty DB. Deploy new web and worker image tags together and verify migration, rollout, file round trip and analysis. Retain manual manifests and the PVC patch for PVC installations. To restore connection tokens, securely retain `CONNECTION_SECRET` if used; otherwise retain `WORKER_SECRET`, which is used as a fallback.

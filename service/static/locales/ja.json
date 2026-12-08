@@ -662,5 +662,6 @@
   "Keep for 30 more days": "さらに30日保管",
   "Expires soon: {date}": "まもなく期限切れ: {date}",
   "This memory is full. Shorten or delete notes to save more.": "メモリーがいっぱいです。メモを短くするか削除してから保存してください。",
-  "{used} of {limit} characters used": "{limit}文字中{used}文字を使用"
+  "{used} of {limit} characters used": "{limit}文字中{used}文字を使用",
+  "Project administrator": "プロジェクト管理者"
 }

@@ -88,7 +88,7 @@ def editable_storage(c, storage):
     """Editors and owners manage workspace notes; the lock orders this with revocation."""
     c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE", (storage,))
     if not c.execute("""SELECT 1 FROM workspace_access WHERE storage_id=%s AND member_id=%s
-            AND role IN ('editor','owner')""", (storage, g.owner)).fetchone():
+            AND role IN ('editor','admin','owner')""", (storage, g.owner)).fetchone():
         abort(404)
 
 
@@ -106,7 +106,7 @@ def init_app(app, db, visible_stores):
             if request.method == "GET":
                 personal = c.execute("""SELECT id,body,source_run_id FROM memory_note
                     WHERE storage_id IS NULL AND author_id=%s ORDER BY created_at,id""", (g.owner,)).fetchall()
-                spaces = [store for store in visible_stores(c) if store["role"] in ("editor", "owner")]
+                spaces = [store for store in visible_stores(c) if store["role"] in ("editor", "admin", "owner")]
                 notes = {}
                 if spaces:
                     for row in c.execute("""SELECT id,storage_id,author_id,body FROM memory_note

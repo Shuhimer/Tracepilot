@@ -19,7 +19,7 @@
 {% for s in group %}<div class="workspace-record"><a class="item" href="{{url_for('explore',sid=s.id)}}">
 <svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg>
 <span>{{ s.name }}{% if not is_owner %}<small>{{ tr('Owner') }} · {{ s.owner_id }}</small>{% endif %}<small>{{ tr('Last activity') }} · <time data-local-time datetime="{{ s.last_active_at.isoformat() }}">{{ s.last_active_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></span>
-{% if not is_owner %}<small>{{ tr('Edit and analyze') if s.role=='editor' else tr('View') }}</small>{% endif %}<span aria-hidden="true">›</span></a>
+{% if not is_owner %}<small>{{ tr('Project administrator') if s.role=='admin' else tr('Edit and analyze') if s.role=='editor' else tr('View') }}</small>{% endif %}<span aria-hidden="true">›</span></a>
 {% if is_owner %}<button type="button" class="workspace-remove" aria-haspopup="dialog" data-url="{{url_for('delete_owned_storage',sid=s.id)}}" data-name="{{s.name}}" data-owner="{{g.owner}}" aria-label="{{tr('Delete {name}').format(name=s.name)}}">{{tr('Delete')}}</button>{% endif %}</div>
 {% else %}<p>{{ tr('Your workspaces will appear here.') }}</p>{% endfor %}</section>{% endif %}
 {% endfor %}

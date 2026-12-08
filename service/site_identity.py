@@ -111,6 +111,14 @@ def load_site_providers(environ):
     return identity, directory, frozenset(admins)
 
 
+def load_viewers(environ, administrators=frozenset()):
+    """Global viewers: read-only access to every workspace, configured like administrators."""
+    viewers = json.loads(environ.get("VIEWER_USERS_JSON", "[]"))
+    if not isinstance(viewers, list) or not all(valid_id(uid) for uid in viewers):
+        raise ValueError("VIEWER_USERS_JSON must be an array of user IDs")
+    return frozenset(viewers) - frozenset(administrators)
+
+
 def call_provider(function, *args):
     try:
         return function(*args)

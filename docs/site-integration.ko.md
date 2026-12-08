@@ -10,6 +10,7 @@
 | 로그인 | HTTPS Basic, `USERS_JSON`의 비밀번호 해시 | `env.TRACEPILOT_IDENTITY_PROVIDER`에 사내 인증 팩토리를 지정합니다. |
 | 사용자 검색 | `USERS_JSON`의 ID | `env.TRACEPILOT_DIRECTORY_PROVIDER`에 조직도 팩토리를 지정합니다. |
 | 관리자 | `env.ADMIN_USERS_JSON` | 인증이 확인된 고정 사용자 ID 목록을 JSON 배열 문자열로 지정합니다. 빈 배열이면 관리자 권한을 가진 계정이 없습니다. |
+| 전체 뷰어 | `env.VIEWER_USERS_JSON` | 모든 워크스페이스를 읽기만 할 수 있는 사용자 ID의 선택적 JSON 배열입니다. 관리자로 지정된 ID는 관리자 권한을 유지합니다. |
 
 두 팩토리는 독립적으로 선택합니다. 외부 로그인만 구성하고 로컬 사용자도 등록하지 않으면 사용자는 로그인할 수 있고 공유 대상 검색 결과는 비어 있습니다. 부서 필터로 사람을 찾은 다음 개별 계정에 권한을 부여합니다.
 
