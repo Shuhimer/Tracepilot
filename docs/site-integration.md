@@ -11,8 +11,8 @@ Keep the TracePilot release, your private Python package and your deployment con
 | PostgreSQL | `env.DATABASE_URL` | Use a PostgreSQL URL with libpq options, or point `database_secret` at an existing Kubernetes Secret holding that URL. |
 | Sign-in | HTTPS Basic with `USERS_JSON` password hashes | Set `env.TRACEPILOT_IDENTITY_PROVIDER` to the private identity factory. |
 | People search | IDs in `USERS_JSON` | Set `env.TRACEPILOT_DIRECTORY_PROVIDER` to the private directory factory. |
-| Administrators | `env.ADMIN_USERS_JSON` | List stable, authenticated user IDs as a JSON array encoded in a string. An empty list grants no administrator access. |
-| Global viewers | `env.VIEWER_USERS_JSON` | Optional JSON array of user IDs with read-only access to every workspace. Administrators listed here keep administrator access. |
+| Site administrators | `env.ADMIN_USERS_JSON` | List stable, authenticated user IDs as a JSON array encoded in a string. An empty list grants no administrator access. |
+| Site-wide viewers | `env.VIEWER_USERS_JSON` | Optional JSON array of user IDs with read-only access to every workspace. Administrators listed here keep administrator access. |
 
 Each provider is optional. External sign-in alone works with an empty directory. Configure a directory to let owners select recipients for sharing. Workspace and report permissions belong to TracePilot. Department selection filters the people displayed and grants access to individual IDs.
 

@@ -90,8 +90,8 @@ In **Share workspace**, search for a person, select the matching account, choose
 | Project administrator | Everything a developer can do, plus sharing, cleanup, renaming and deleting the workspace, and renaming, configuring or extending retention of other members' chats. The owner always stays the owner and cannot be changed |
 | Edit and analyze (developer) | Change files and run analyses |
 | View (project viewer) | View and download files in that workspace |
-| Global viewer | Read and download files in every workspace. Cannot change, delete or share anything and has no administrator pages. Configured by `VIEWER_USERS_JSON` |
-| Administrator | View and download files in any workspace, delete files or whole workspaces, and manage shared connections. Administrators cannot upload, rename, move or copy files in a workspace they are not a member of |
+| Site-wide viewer | Read and download files in every workspace. Cannot change, delete or share anything and has no administrator pages. Configured by `VIEWER_USERS_JSON` |
+| Site administrator | View and download files in any workspace, delete files or whole workspaces, and manage shared connections. Administrators cannot upload, rename, move or copy files in a workspace they are not a member of |
 
 **Workspaces** shows the last activity in your browser’s time zone. Creating a space, opening it as a member, downloading a file, and changes to files, conversations, analyses or sharing update the time. Viewing the workspace list and background polling leave it unchanged. Owners can choose **Delete** beside their own workspace and confirm its name. Shared members can see the timestamp.
 

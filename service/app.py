@@ -214,7 +214,7 @@ def valid_path(value, empty=False):
 
 
 # Workspace roles. "owner" is implicit; "admin" (project administrator), "editor" (developer)
-# and "viewer" are granted through workspace_share. Global viewers read every workspace.
+# and "viewer" are granted through workspace_share. Site-wide viewers read every workspace.
 MANAGERS = ("owner", "admin")
 EDITORS = ("owner", "admin", "editor")
 
