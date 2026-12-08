@@ -2,6 +2,7 @@
 .explorer-head{margin:4px 0 20px;align-items:center}
 .explorer-head h1{font-size:1.65rem;letter-spacing:-.035em}
 .explorer-head-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.role-badge{margin-right:6px;padding:2px 8px;border:1px solid var(--line,#ccd);border-radius:999px;font-size:.78rem;white-space:nowrap}
 .explorer-head-actions a{font-size:.9rem}
 .workspace-sharing{margin:0 0 20px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .workspace-sharing summary{cursor:pointer;font-weight:600}

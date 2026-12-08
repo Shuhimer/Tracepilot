@@ -663,5 +663,9 @@
   "Expires soon: {date}": "곧 만료: {date}",
   "This memory is full. Shorten or delete notes to save more.": "기억 공간이 가득 찼습니다. 메모를 줄이거나 삭제한 뒤 저장하세요.",
   "{used} of {limit} characters used": "{limit}자 중 {used}자 사용",
-  "Project administrator": "프로젝트 관리자"
+  "Administrator": "관리자",
+  "Developer": "개발자",
+  "Viewer": "뷰어",
+  "Site administrator": "통합 관리자",
+  "Site-wide viewer": "통합 뷰어"
 }

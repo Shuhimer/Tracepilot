@@ -157,6 +157,15 @@ def recent_sessions(c):
 
 
 @app.context_processor
+def role_labels():
+    def role_name(role):
+        return {"owner":tr("Owner"),"admin":tr("Administrator"),"editor":tr("Developer"),"viewer":tr("Viewer")}.get(role,"")
+    def site_role():
+        return tr("Site administrator") if g.get("is_admin") else tr("Site-wide viewer") if g.get("is_viewer") else ""
+    return {"role_name":role_name,"site_role":site_role}
+
+
+@app.context_processor
 def page_sidebar():
     if request.endpoint not in {"explore","admin_storage","delete_inactive_storage","published","manage_connections","manage_skills","manage_memory","system_settings_page"}: return {}
     with db() as c:

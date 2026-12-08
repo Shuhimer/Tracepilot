@@ -663,5 +663,9 @@
   "Expires soon: {date}": "まもなく期限切れ: {date}",
   "This memory is full. Shorten or delete notes to save more.": "メモリーがいっぱいです。メモを短くするか削除してから保存してください。",
   "{used} of {limit} characters used": "{limit}文字中{used}文字を使用",
-  "Project administrator": "プロジェクト管理者"
+  "Administrator": "管理者",
+  "Developer": "開発者",
+  "Viewer": "ビューア",
+  "Site administrator": "統合管理者",
+  "Site-wide viewer": "統合ビューア"
 }
