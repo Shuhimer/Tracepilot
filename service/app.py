@@ -1278,17 +1278,12 @@ def conversation(sid):
     return render_template("session.html", session=session, more=more, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"],draft=draft,notice=notice)
 
 
-# Owner of a chat, or a project administrator of the chat's workspace, may manage it.
-MANAGE_SESSION="""(owner_id=%s OR EXISTS (SELECT FROM workspace_access w WHERE w.storage_id=authorized_session.storage_id
-    AND w.member_id=%s AND w.role IN ('owner','admin')))"""
-
-
 @app.post("/sessions/<uuid:sid>/keep")
 def keep_conversation(sid):
     """Renew retention without a new request, on the same terms a request renews it."""
     with db() as c:
         if not c.execute("""UPDATE authorized_session SET expires_at=clock_timestamp()+interval '720 hours'
-            WHERE id=%s AND """+MANAGE_SESSION+""" AND expires_at>now() RETURNING id""",(sid,g.owner,g.owner)).fetchone():
+            WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id""",(sid,g.owner)).fetchone():
             abort(404)
     return redirect(url_for("conversation",sid=sid),code=303)
 
@@ -1344,8 +1339,8 @@ def rename_conversation(sid):
     title=request.form.get("title","").strip()
     if not 0<len(title)<=100: abort(400)
     with db() as c:
-        if not c.execute("UPDATE authorized_session SET title=%s WHERE id=%s AND "+MANAGE_SESSION+" AND expires_at>now() RETURNING id",
-                         (title,sid,g.owner,g.owner)).fetchone(): abort(404)
+        if not c.execute("UPDATE authorized_session SET title=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
+                         (title,sid,g.owner)).fetchone(): abort(404)
     return redirect(url_for("conversation",sid=sid))
 
 
@@ -1353,8 +1348,8 @@ def rename_conversation(sid):
 def session_settings(sid):
     with db() as c:
         settings=selected_tools(c)
-        if not c.execute("UPDATE authorized_session SET tool_settings=%s WHERE id=%s AND "+MANAGE_SESSION+" AND expires_at>now() RETURNING id",
-                         (Jsonb(settings),sid,g.owner,g.owner)).fetchone(): abort(404)
+        if not c.execute("UPDATE authorized_session SET tool_settings=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
+                         (Jsonb(settings),sid,g.owner)).fetchone(): abort(404)
     return redirect(url_for("conversation",sid=sid))
 
 

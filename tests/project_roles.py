@@ -64,24 +64,21 @@ def main():
         with db() as c:
             assert c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND path='data.csv'", (sid,)).fetchone()
 
-        # Chats: any editor starts one; a project administrator manages other members' chats.
+        # Chats: any editor starts one; nobody else, project administrators included, manages it.
         chat = client.post("/sessions", headers=developer, data={"storage": sid}).location
         session = chat.split("/")[-1]
         assert client.post("/sessions", headers=viewer, data={"storage": sid}).status_code in (403, 404)
         assert client.post("/sessions", headers=global_viewer, data={"storage": sid}).status_code in (403, 404)
-        assert client.post(f"/sessions/{session}/title", headers=manager, data={"title": "Renamed by admin"}).status_code == 302
-        assert client.post(f"/sessions/{session}/title", headers=owner, data={"title": "Renamed by owner"}).status_code == 302
+        assert client.post(f"/sessions/{session}/title", headers=manager, data={"title": "Renamed by admin"}).status_code == 404
+        assert client.post(f"/sessions/{session}/title", headers=developer, data={"title": "Renamed by owner"}).status_code == 302
         assert client.post(f"/sessions/{session}/title", headers=viewer, data={"title": "no"}).status_code == 404
-        assert client.post(f"/sessions/{session}/keep", headers=manager).status_code == 303
+        assert client.post(f"/sessions/{session}/keep", headers=manager).status_code == 404
+        assert client.post(f"/sessions/{session}/keep", headers=developer).status_code == 303
         with db() as c:
             assert c.execute("SELECT title FROM analysis_session WHERE id=%s", (session,)).fetchone()["title"] == "Renamed by owner"
-        # A developer who is not the chat's owner cannot manage it.
-        assert grant("dave", "editor").status_code == 302
-        assert client.post(f"/sessions/{session}/title", headers=viewer, data={"title": "no"}).status_code == 404
 
         # Demotion ends analysis access at once.
         assert grant("carol", "viewer").status_code == 302
-        assert client.post(f"/sessions/{session}/title", headers=manager, data={"title": "no"}).status_code == 404
         assert upload(manager, "after-demotion.csv") == 404
         assert grant("carol", "admin").status_code == 302
 

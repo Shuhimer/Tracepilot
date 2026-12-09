@@ -87,7 +87,7 @@ In **Share workspace**, search for a person, select the matching account, choose
 | Role | Allowed actions |
 | --- | --- |
 | Owner | Manage files and analysis and manage sharing permissions per user |
-| Project administrator | Everything a developer can do, plus sharing, cleanup, renaming and deleting the workspace, and renaming, configuring or extending retention of other members' chats. The owner always stays the owner and cannot be changed |
+| Project administrator | Everything a developer can do, plus sharing, cleanup, renaming and deleting the workspace. The owner always stays the owner and cannot be changed |
 | Edit and analyze (developer) | Change files and run analyses |
 | View (project viewer) | View and download files in that workspace |
 | Site-wide viewer | Read and download files in every workspace. Cannot change, delete or share anything and has no administrator pages. Configured by `VIEWER_USERS_JSON` |
