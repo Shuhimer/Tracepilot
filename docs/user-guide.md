@@ -80,7 +80,7 @@ The built-in `workspace-reports` skill guides report generation. The built-in `s
 
 Owners can use **Rename workspace** in the file explorer. The new name appears in the workspace list and sidebar.
 
-Browse and search folders and upload or download files in a workspace. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
+Browse and search folders and upload or download files in a workspace. Review the destination and selected paths before uploading. If a selected path is already in the list, remove it before choosing another file with that path. When a stored file already exists, confirm replacement. If it changes before saving, upload again and review the current file. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
 
 In **Share workspace**, search for a person, select the matching account, choose its permission and save. If your site supplies departments, filter the results by department. Owners can change permissions or remove access from the existing member list.
 

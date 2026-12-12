@@ -1,11 +1,11 @@
 {% macro picker(name, selected=[], multiple=false) %}
 <user-picker class="user-picker" data-user-picker data-name="{{ name }}" data-multiple="{{ 'true' if multiple else 'false' }}" data-empty="{{ tr('No users found.') }}" data-error="{{ tr('Could not load users.') }}" data-remove="{{ tr('Remove {name}') }}" data-required="{{ tr('Select a user.') }}">
-  <div class="user-picker-selected" aria-label="{{ tr('Selected users') }}">
+  <div class="user-picker-selected" role="group" aria-label="{{ tr('Selected users') }}">
     {% for user in selected %}<span class="user-picker-chip" data-user-id="{{ user.id }}"><span data-user-label data-name="{{ user.name or user.id }}" data-department="{{ user.department or '' }}">{{ user.name or user.id }}{% if user.name and user.name != user.id %} ({{ user.id }}){% endif %}{% if user.department %} · {{ user.department }}{% endif %}</span><input type="hidden" name="{{ name }}" value="{{ user.id }}"><button type="button" data-remove-user aria-label="{{ tr('Remove {name}').format(name=user.name or user.id) }}">×</button></span>{% endfor %}
   </div>
   <label>{{ tr('Search people') }} <input type="search" data-user-search autocomplete="off" {% if not multiple %}required{% endif %}></label>
   <label data-department-control hidden>{{ tr('Department') }} <select data-user-department><option value="">{{ tr('All departments') }}</option></select></label>
-  <div class="user-picker-results" data-user-results aria-label="{{ tr('People') }}"></div>
+  <div class="user-picker-results" data-user-results role="group" aria-label="{{ tr('People') }}"></div>
   <p class="user-picker-status" data-user-status role="status" aria-live="polite"></p>
 </user-picker>
 {% endmacro %}

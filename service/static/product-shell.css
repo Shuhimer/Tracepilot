@@ -49,3 +49,11 @@
 }
 .app-nav .space-switch-actions a {display:flex;align-items:center;gap:.5rem;font-weight:400;color:var(--muted)}
 .space-switch-actions .shell-icon {width:14px;height:14px}
+
+@media(max-width:380px) {
+  .app-header {gap:2px;padding-inline:6px}
+  .app-header .preferences {gap:0;min-width:0}
+  .app-header .preferences span {display:none}
+  .header-pref select {max-width:75px;font-size:12px}
+  .brand-group {gap:3px;min-width:0}
+}

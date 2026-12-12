@@ -9,6 +9,7 @@
 
 <header class="connections-head"><div><h1>{{heading}}</h1><p>{{tr('Connections available to all users in chats.') if scope=='shared' else tr('Manage models and tools available only to your account.')}}</p></div>
 <a id="add-connection" class="connection-primary" href="{{url_for('manage_connections',scope=scope,new=group or 'models',group=group or none)}}">{{ tr('Add connection') }}</a></header>
+{% if scope == 'personal' %}<p class="connection-default-info">{{ tr('Shared default model') }} · {{ shared_default_model }}</p>{% endif %}
 <nav class="connection-filters" aria-label="{{ tr('Connection type') }}">{% for key,title in [('', tr('All'))]+kinds.items()|list %}
 <a href="{{url_for('manage_connections',scope=scope,group=key or none)}}" {% if group==key %}aria-current="page"{% endif %}>{{title}} <span>{{entries|length if not key else entries|selectattr('kind','equalto',key)|list|length}}</span></a>{% endfor %}</nav>
 {% if notice %}<p role="status" class="connection-notice">{{notice}}</p>{% endif %}

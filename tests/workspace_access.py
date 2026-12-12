@@ -1,5 +1,6 @@
 """Exercise workspace grants and revocation against a dedicated migrated database."""
 import base64
+import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from io import BytesIO
@@ -31,7 +32,9 @@ def delete_workspace(client, owner, member, admin):
     assert client.post(endpoint,headers={**admin,"Origin":"https://elsewhere"},data={"confirm_name":name}).status_code==403
     assert client.post(loc+"/sharing",headers=owner,data={"member":"bob","role":"editor"}).status_code==302
     assert client.post(loc+"/files",headers=owner,data={"file":(BytesIO(b"old"),"file.csv")}).status_code==302
-    assert client.post(loc+"/files",headers=member,data={"file":(BytesIO(b"new"),"file.csv"),"directory":"empty"}).status_code==302
+    checked=client.post(loc+"/files/check",headers=member,json={"paths":["file.csv"]})
+    assert checked.status_code==200
+    assert client.post(loc+"/files",headers=member,data={"file":(BytesIO(b"new"),"file.csv"),"directory":"empty","replacements":json.dumps(checked.json["conflicts"])}).status_code==302
     assert client.get(loc+"/download?path=file.csv",headers=member).data==b"new"
     other=client.post("/storage",data={"name":"Keep workspace"},headers=owner).location
     assert client.post(other+"/files",headers=owner,data={"file":(BytesIO(b"keep"),"file.csv")}).status_code==302

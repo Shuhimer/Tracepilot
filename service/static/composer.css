@@ -151,3 +151,5 @@
   #compose :is(#show-upload, #send-message, #open-tools, #live-mode, .composer-choice select) { min-height: 44px; }
   #compose :is(#show-upload, #send-message, #open-tools) { min-width: 44px; }
 }
+
+.composer-workspace{display:flex;gap:.25rem;align-items:center;color:var(--muted);font-size:var(--text-label);min-width:0}.composer-workspace a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}.composer-workspace [hidden]{display:none}

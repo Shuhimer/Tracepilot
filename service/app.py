@@ -638,6 +638,31 @@ def personal_space(c):
                 DO UPDATE SET owner_id=excluded.owner_id RETURNING id""",(g.owner,tr('Personal chat files'))).fetchone()
 
 
+@app.post("/storage/personal/files/check", defaults={"sid":None})
+@app.post("/storage/<uuid:sid>/files/check")
+def check_upload_files(sid):
+    data = request.get_json()
+    if not isinstance(data, dict) or not isinstance(data.get("paths"), list) or len(data["paths"]) > 200:
+        abort(400)
+    folder = valid_path(data.get("folder", ""), empty=True)
+    signer = URLSafeSerializer(os.environ["WORKER_SECRET"], salt="upload-replace")
+    found = {}
+    with db() as c:
+        if sid is None:
+            store = c.execute("SELECT id FROM personal_storage WHERE owner_id=%s AND is_personal_default", (g.owner,)).fetchone()
+            if not store:
+                return jsonify(conflicts={})
+            sid = store["id"]
+        writable(c, sid, lock=False)
+        for relative in data["paths"]:
+            path = valid_path(relative)
+            path = valid_path(folder + "/" + path if folder else path)
+            row = c.execute("SELECT blob,legacy_id FROM workspace_file WHERE storage_id=%s AND path=%s", (sid,path)).fetchone()
+            if row:
+                found[relative] = signer.dumps([str(sid),path,str(row["blob"]),str(row["legacy_id"])])
+    return jsonify(conflicts=found)
+
+
 @app.post("/storage/personal/files", defaults={"sid":None})
 @app.post("/storage/<uuid:sid>/files")
 def upload(sid):
@@ -645,17 +670,37 @@ def upload(sid):
     folder=valid_path(request.form.get("folder",""),empty=True)
     sources=request.files.getlist("file")
     directories=request.form.getlist("directory")
+    try:
+        replacements = json.loads(request.form.get("replacements", "{}"))
+    except ValueError:
+        abort(400)
+    if not isinstance(replacements, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k,v in replacements.items()):
+        abort(400)
+    signer = URLSafeSerializer(os.environ["WORKER_SECRET"], salt="upload-replace")
     if not sources and not directories: abort(400)
     def destination(relative):
         valid_path(relative)
         return valid_path(folder+"/"+relative if folder else relative)
+    paths = [destination(source.filename) for source in sources]
+    if len(paths) != len(set(paths)):
+        abort(409, description=tr('A file or folder with the same name already exists.'))
     def check_targets(c):
         for directory in directories:
             path=destination(directory)
             if c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND (path=%s OR starts_with(%s,path||'/'))",(sid,path,path)).fetchone():
                 abort(409)
         for source in sources:
-            check_destination(c,sid,destination(source.filename),replace=True)
+            path = destination(source.filename)
+            expected = replacements.get(source.filename)
+            if expected:
+                try:
+                    signed = signer.loads(expected)
+                except BadSignature:
+                    abort(400)
+                row = c.execute("SELECT blob,legacy_id FROM workspace_file WHERE storage_id=%s AND path=%s", (sid,path)).fetchone()
+                if not row or signed != [str(sid),path,str(row["blob"]),str(row["legacy_id"])]:
+                    abort(409)
+            check_destination(c,sid,path,replace=bool(expected))
     with db() as c:
         if sid is None: sid=personal_space(c)["id"]
         # Refuse early without the lock; the locked transaction below decides.
@@ -676,6 +721,7 @@ def upload(sid):
         with db() as c:
             writable(c,sid)
             check_targets(c)
+            storage_name = c.execute("SELECT name FROM personal_storage WHERE id=%s", (sid,)).fetchone()["name"]
             for directory in directories:
                 c.execute("INSERT INTO workspace_folder VALUES (%s,%s) ON CONFLICT DO NOTHING",(sid,destination(directory)))
             for path,blob,size in copied:
@@ -688,7 +734,7 @@ def upload(sid):
             except Exception: app.logger.exception("Could not remove an unrecorded upload in %s",sid)
         raise
     if request.headers.get("Accept")=="application/json":
-        return jsonify(storage=str(sid))
+        return jsonify(storage=str(sid), storage_name=storage_name)
     return redirect(url_for("explore",sid=sid,folder=folder))
 
 
@@ -866,6 +912,7 @@ def manage_connections(scope):
             notice="deleted" if request.form.get("action")=="delete" else "saved" if old else "created"
             return redirect(url_for("manage_connections",scope=scope,group=group or None,notice=notice))
         rows=c.execute("SELECT * FROM runtime_connection WHERE owner_id IS NOT DISTINCT FROM %s ORDER BY kind,label",(owner,)).fetchall()
+        _, connection_defaults = catalog.available(c, g.owner)
         key=request.args.get("edit") or request.args.get("remove")
         row=connection_row(c,key,owner) if key else None
     mode="delete" if request.args.get("remove") else "edit" if row else "add" if request.args.get("new") else "list"
@@ -873,7 +920,7 @@ def manage_connections(scope):
     if kind not in ("models","agents","servers"): abort(404)
     notice={"created":tr('Connection added.'),"saved":tr('Changes saved.'),"deleted":tr('Connection deleted.')}.get(request.args.get("notice"))
     return render_template("connections.html",scope=scope,entries=rows,group=group,mode=mode,kind=kind,row=row,
-                           values={},arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
+                           shared_default_model=connection_defaults["model"], values={},arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
 
 
 @app.route("/settings/skills",methods=["GET","POST"])

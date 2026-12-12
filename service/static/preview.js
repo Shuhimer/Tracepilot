@@ -71,7 +71,7 @@ async function refreshPreviews(preferred) {
   if (dismissed) return;
   panel.hidden=false;
   picker.hidden=items.length===1 && item.dataset.kind==='report';
-  picker.replaceChildren(...items.map(b=>new Option(b.textContent,artifactKey(b),false,b===item)));
+  picker.replaceChildren(...items.map(b=>new Option((b.dataset.kind || '').toUpperCase() + ' · ' + b.textContent,artifactKey(b),false,b===item)));
   if (item.dataset.url===loaded) return;
   const ticket=++generation;
   loaded=item.dataset.url;

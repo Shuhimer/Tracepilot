@@ -51,3 +51,5 @@
  .files td,.files th{padding:9px 10px}
  .upload-box{padding:14px}
 }
+
+.files td:nth-child(2),.files td:nth-child(3),.files th:nth-child(2),.files th:nth-child(3){white-space:nowrap}.upload-pending{max-height:14rem;overflow:auto;padding-left:1.5rem;overflow-wrap:anywhere}.upload-pending li{padding:.2rem 0}.upload-pending button{margin-inline-start:.5rem}.upload-pending:empty{display:none}

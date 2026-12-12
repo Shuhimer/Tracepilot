@@ -111,7 +111,7 @@ docker run --rm --network none --entrypoint python WORKER_IMAGE -c 'from io impo
 
 ## Large files
 
-Uploads are limited to 1 GiB per file. The browser sends large files in separate requests. Web spools multipart files to temporary disk and copies them to PVC or uses S3 multipart upload. The web Pod's temporary disk needs free space for the sum of large files being transferred concurrently. The installer-generated Ingress sets the ingress-nginx body size to 1025m and disables request buffering. Configure body size and time limits for other Ingresses or upstream proxies.
+Uploads are limited to 1 GiB per file. API clients replacing an existing file must first POST its relative paths and folder as JSON to /storage/{id}/files/check, then supply the returned path-to-token map in the multipart replacements field. The server rejects a replacement if the file changed since the check. The browser sends large files in separate requests. Web spools multipart files to temporary disk and copies them to PVC or uses S3 multipart upload. The web Pod's temporary disk needs free space for the sum of large files being transferred concurrently. The installer-generated Ingress sets the ingress-nginx body size to 1025m and disables request buffering. Configure body size and time limits for other Ingresses or upstream proxies.
 
 An analysis Job prepares the entire space, so inputs, intermediate files and outputs must fit on the job disk. The default analysis workspace is 4 GiB; existing workspace PVCs do not expand automatically. The default worker memory limit is 1 GiB, so process large CSV or Parquet files by batch or row group. If a large single-file upload is interrupted, resend that file from the beginning.
 
