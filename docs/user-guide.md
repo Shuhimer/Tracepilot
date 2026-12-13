@@ -4,6 +4,8 @@ English | [한국어](user-guide.ko.md)
 
 Upload files to a TracePilot workspace, analyze them in a conversation, and review and share the results. Available connections and features depend on your account permissions and administrator settings.
 
+You can also start a chat before choosing a workspace. If you upload files there, TracePilot creates or uses your personal chat-file workspace. The composer shows the destination. Uploading a file makes it available in the workspace; select it with `@` when the question needs to refer to it explicitly.
+
 ## First analysis: sales CSV
 
 1. In **Workspaces**, enter a name and select **Create workspace**. The file explorer opens immediately. To return later, choose the space under **My workspaces** or **Shared with me**.
@@ -82,7 +84,7 @@ Owners can use **Rename workspace** in the file explorer. The new name appears i
 
 Browse and search folders and upload or download files in a workspace. Review the destination and selected paths before uploading. If a selected path is already in the list, remove it before choosing another file with that path. When a stored file already exists, confirm replacement. If it changes before saving, upload again and review the current file. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
 
-In **Share workspace**, search for a person, select the matching account, choose its permission and save. If your site supplies departments, filter the results by department. Owners can change permissions or remove access from the existing member list.
+In **Share workspace**, search for a person, select the matching account, choose its permission and save. If your site supplies departments, filter the results by department. Owners and project administrators can change permissions or remove access from the existing member list.
 
 | Role | Allowed actions |
 | --- | --- |

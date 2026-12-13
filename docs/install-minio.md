@@ -111,7 +111,9 @@ docker run --rm --network none --entrypoint python WORKER_IMAGE -c 'from io impo
 
 ## Large files
 
-Uploads are limited to 1 GiB per file. API clients replacing an existing file must first POST its relative paths and folder as JSON to /storage/{id}/files/check, then supply the returned path-to-token map in the multipart replacements field. The server rejects a replacement if the file changed since the check. The browser sends large files in separate requests. Web spools multipart files to temporary disk and copies them to PVC or uses S3 multipart upload. The web Pod's temporary disk needs free space for the sum of large files being transferred concurrently. The installer-generated Ingress sets the ingress-nginx body size to 1025m and disables request buffering. Configure body size and time limits for other Ingresses or upstream proxies.
+Uploads are limited to 1 GiB per file. The browser sends large files in separate requests. Web spools multipart files to temporary disk and copies them to PVC or uses S3 multipart upload. The web Pod's temporary disk needs free space for the sum of large files being transferred concurrently. The installer-generated Ingress sets the ingress-nginx body size to 1025m and disables request buffering. Configure body size and time limits for other Ingresses or upstream proxies.
+
+API clients replacing an existing file first send `{"folder":"","paths":["sales.csv"]}` as JSON to `POST /storage/{id}/files/check`. The response's `conflicts` object maps existing relative paths to version tokens. After the user approves replacement, supply that object as a JSON-encoded `replacements` multipart field in `POST /storage/{id}/files`, together with `folder` and `file`. Authenticated POST requests require the configured `PUBLIC_ORIGIN` in the `Origin` header. A missing token for an existing path, or a file changed since the check, produces HTTP 409. Recheck the current file before retrying. Existing upload integrations that relied on automatic replacement must use this procedure.
 
 An analysis Job prepares the entire space, so inputs, intermediate files and outputs must fit on the job disk. The default analysis workspace is 4 GiB; existing workspace PVCs do not expand automatically. The default worker memory limit is 1 GiB, so process large CSV or Parquet files by batch or row group. If a large single-file upload is interrupted, resend that file from the beginning.
 
@@ -126,6 +128,8 @@ python -c 'from getpass import getpass; from werkzeug.security import generate_p
 ```
 
 Store both JSON values as strings in configuration. For MinIO, update configuration and redeploy; for manual installations, update the Secret and restart the affected Deployment. See the [user guide](user-guide.md) for personal connections and shared model and tool registration.
+
+To grant read-only access across workspaces, optionally set `VIEWER_USERS_JSON` to a JSON array of user IDs encoded as a string, for example `["auditor"]`. Users must still be able to authenticate. Site administrators and site-wide viewers are configured through deployment settings. Workspace owners and project administrators manage workspace membership in the web interface. With an external identity provider, use the stable IDs returned by that provider. [Identity and directory integration](site-integration.md)
 
 If the default model supports image input, set `MODEL_IMAGE_INPUT=true`. For a shared catalog, follow the `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON` and `A2A_AGENTS_JSON` formats in the [catalog loader](../service/catalog.py). Install additional pi packages at worker image build time using the Dockerfile's `PI_NPM_PACKAGES` argument.
 

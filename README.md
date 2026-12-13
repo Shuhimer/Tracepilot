@@ -1,6 +1,6 @@
 # TracePilot
 
-TracePilot is a self-hosted web workspace for data analysis with a coding agent. Upload a folder, ask a question about its files, and watch the agent write and run code in a Kubernetes sandbox. Review the resulting chart, table, or document beside the conversation, then ask a follow-up using the same files.
+TracePilot is a self-hosted web workspace where teams analyze files with a coding agent. Upload files or folders, ask a question in chat, and review the resulting charts, reports and files alongside the conversation. Analysis runs in Kubernetes Jobs using pi and Python.
 
 [Architecture](#architecture) · [Installation guide](docs/install-minio.md) · [User guide](docs/user-guide.md) · [Enterprise integration](docs/site-integration.md) · [한국어 README](README.ko.md)
 
@@ -32,19 +32,24 @@ flowchart TD
     Browser["Browser workspace"] <-->|HTTPS| Web["Web service"]
     Web <-->|Queue, metadata and history| DB[("PostgreSQL")]
     Web <-->|Workspace files| Storage[("S3-compatible bucket or PVC")]
-    Web <-->|Model calls| Model["Model endpoint"]
+    Web <-->|Model API| Model["Model endpoint"]
+    Web <-->|Remote tools| Tools["MCP and A2A endpoints"]
     Controller["Job controller"] <-->|Claim and reconcile runs| DB
     Controller -->|Create Job| Worker["Sandboxed worker · pi and Python"]
-    Worker <-->|Run-scoped internal API| Web
+    Worker <-->|Run-scoped internal API: files, events and model proxy| Web
 ```
 
-The web service checks workspace permissions and queues each request in PostgreSQL. The controller starts one Kubernetes Job per admitted run. Runs in the same workspace execute in sequence, while separate workspaces can run concurrently up to the administrator’s limit.
+The web service authenticates users, checks workspace permissions and queues each request in PostgreSQL. The controller starts one Kubernetes Job per admitted run. Runs in the same workspace execute in sequence, while separate workspaces can run concurrently up to the administrator’s limit.
 
-The worker restores the last completed conversation checkpoint and downloads the workspace files into a local directory. It sends progress and previews back to the web service as it works. After the Job succeeds, the controller commits the new file manifest and conversation checkpoint. Closing the browser leaves the run active.
+The worker restores the last completed conversation checkpoint and prepares workspace files in a local directory. It sends progress, model requests and results through the internal web API with a run-scoped credential. The web service connects to the selected model endpoint. After the Job succeeds, the controller commits the new file manifest and conversation checkpoint. Closing the browser leaves the run active.
+
+With S3-compatible storage, the web service stores file objects in the bucket and the worker uses an ephemeral workspace. The manual PVC deployment uses a web storage volume and a workspace-specific runtime PVC. The installation guide covers both paths and their network and resource requirements.
+
+Workspace owners and project administrators manage membership. Developers can edit files and run analyses, while project viewers can read files. Site-wide administrators and viewers have separate roles. Chats and run histories belong to their creators. A new request renews the chat's 30-day retention period. Workspace files and published reports have separate lifetimes. [Permissions and retention](docs/user-guide.md#files-and-permissions)
 
 ## Deploy
 
-You need Kubernetes with a sandbox RuntimeClass and a CNI that enforces NetworkPolicy, PostgreSQL, a tool-calling model with an OpenAI Chat Completions-compatible endpoint, and storage for workspace files. The installer supports MinIO and other S3-compatible storage. The installation guide also covers a manual PVC deployment, image builds, HTTPS ingress, and a file round-trip check. [Installation and operations guide](docs/install-minio.md)
+You need Kubernetes with a sandbox RuntimeClass and a CNI that enforces NetworkPolicy, PostgreSQL, a tool-calling model with an OpenAI Chat Completions-compatible endpoint, and storage for workspace files. The installer supports MinIO and other S3-compatible storage. The installation guide covers a manual PVC deployment, image builds, HTTPS ingress and a file round-trip check. The enterprise integration guide covers SSO, directory providers and separately managed database Secrets. [Installation and operations guide](docs/install-minio.md) · [Enterprise integration](docs/site-integration.md)
 
 After deployment, run the sales example through the configured model and a real analysis Job:
 

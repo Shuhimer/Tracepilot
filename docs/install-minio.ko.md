@@ -111,6 +111,8 @@ MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소�
 
 파일당 1 GiB까지 업로드할 수 있다. 브라우저는 큰 파일을 단독 요청으로 보낸다. 웹은 multipart 파일을 임시 디스크에 스풀하고 PVC에 복사하거나 S3 멀티파트 업로드로 저장한다. 웹 Pod의 임시 디스크에는 동시에 전송하는 대형 파일들의 합계만큼 여유가 필요하다. 설치 도구가 생성하는 Ingress에는 ingress-nginx 본문 크기 1025m와 요청 버퍼링 비활성화 설정이 포함된다. 다른 Ingress나 앞단 프록시에서는 해당 제품의 본문 크기·시간 제한을 설정한다.
 
+API 클라이언트가 기존 파일을 교체하려면 먼저 `POST /storage/{id}/files/check`에 `{"folder":"","paths":["sales.csv"]}` 형태의 JSON을 보낸다. 응답의 `conflicts` 객체에는 기존 상대 경로와 버전 토큰이 들어 있다. 사용자가 교체를 승인하면 이 객체를 JSON 문자열로 인코딩해 `POST /storage/{id}/files`의 multipart `replacements` 필드에 넣고 `folder`, `file`과 함께 전송한다. 인증된 POST 요청에는 설정된 `PUBLIC_ORIGIN`과 일치하는 `Origin` 헤더가 필요하다. 기존 파일의 토큰이 없거나 확인 후 파일이 바뀌면 HTTP 409가 반환되므로 현재 파일을 확인한 뒤 다시 시도한다. 자동 교체를 사용하던 기존 업로드 연동도 이 절차로 변경한다.
+
 분석 Job은 공간 전체를 준비하므로 입력·중간 파일·산출물의 합이 작업 디스크 안에 들어야 한다. 기본 분석 작업 공간은 4 GiB이고 기존 워크스페이스 PVC 용량은 자동 확장되지 않는다. 워커 메모리 기본 한도는 1 GiB이므로 대형 CSV나 Parquet은 배치·행 그룹 단위로 처리한다. 큰 단일 파일의 업로드가 중단되면 해당 파일을 처음부터 다시 보낸다.
 
 실제 경계값 회귀 검사는 전용 빈 DB에 마이그레이션을 적용한 후 저장소 루트에서 `PYTHONPATH=. python tests/large_file.py`로 실행한다.  로컬 파일 저장 모드에서는 테스트용 임시 디스크 여유 공간을 6 GiB 이상 확보한다.
@@ -124,6 +126,8 @@ python -c 'from getpass import getpass; from werkzeug.security import generate_p
 ```
 
 설정에서 두 JSON 값을 문자열로 저장한다. MinIO 설치는 설정을 수정한 뒤 다시 배포하고, 수동 설치는 Secret을 갱신한 뒤 해당 Deployment를 재시작한다. 사용자별 연결 및 공용 모델·도구 등록 방법은 [사용자 가이드](user-guide.ko.md)에 있다.
+
+모든 워크스페이스에 읽기 권한을 부여하려면 선택적으로 `VIEWER_USERS_JSON`에 사용자 ID의 JSON 배열을 문자열로 지정한다. 예를 들어 `["auditor"]`를 사용할 수 있다. 해당 사용자는 별도로 인증할 수 있어야 한다. 통합 관리자와 통합 뷰어는 배포 설정으로 지정하며, 워크스페이스 구성원 권한은 소유자와 프로젝트 관리자가 웹에서 관리한다. 외부 인증을 사용하면 인증 제공자가 반환하는 고정 ID를 지정한다. [인증·조직도 연동](site-integration.ko.md)
 
 기본 모델이 이미지 입력을 지원하면 `MODEL_IMAGE_INPUT=true`를 지정한다. 배포에서 공용 카탈로그를 제공할 때는 [카탈로그 로더](../service/catalog.py)의 `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON`, `A2A_AGENTS_JSON` 형식을 따른다. 추가 pi 패키지는 워커 이미지 빌드 시 Dockerfile의 `PI_NPM_PACKAGES` 인수로 설치한다.
 
