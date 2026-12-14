@@ -128,3 +128,13 @@ Each new analysis request renews the conversation's 30-day retention period. Sim
 - **Conversation won't open:** Check its expiration, your account, and edit permission in the shared space. Regain permission or start a new conversation if it has expired.
 - **Connection test failed:** Check the address, credentials, worker command and arguments, then test again. Contact an administrator if it persists.
 - **Report won't open:** Check that you are signed in to the correct account and that the publisher included your user ID. Unpublished reports cannot be opened.
+
+## Runtime profiles
+
+Administrators can manage runtime profiles in **System settings**. A profile sets the CPU limit, memory limit, temporary storage and maximum run duration. Optionally restrict a profile to selected workspaces. An empty workspace selection makes the profile available to all workspaces. The configured default applies where it is available. Otherwise, the service uses its existing runtime defaults. A queued run retains the profile settings captured at submission, even if an administrator later edits or deletes that profile.
+
+When profiles are available, select one in the chat composer before submitting a request. Package installations in the run-local Python environment or npm global prefix last for that run. Keep dependency manifests in the workspace when the environment must be recreated later. Project-local installations, including `node_modules`, are workspace files and may be synchronized.
+
+Ask the agent to restore dependencies from your manifests when needed. The runtime helper installs Python wheels and restores an npm lockfile without lifecycle scripts. Local npm dependencies and workspaces may require a project-local installation. See [runtime dependencies](runtime-dependencies.md) for details.
+
+Administrators can test the configured Python and npm registries from **System settings** by entering package names. The test uses a temporary runtime and the normal runtime capacity limit. The cluster operator configures the registries, certificates and network access as described in the [installation guide](install-minio.md). Runtime registry credentials accessible inside a worker are also accessible to code executed by that worker.

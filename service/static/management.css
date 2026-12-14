@@ -89,3 +89,25 @@
 .workspace-record time {font-variant-numeric:tabular-nums}
 .workspace-record .workspace-remove {flex:none;background:transparent;color:var(--muted)}
 .workspace-record .workspace-remove:hover {color:light-dark(#9e3436,#ffadad)}
+.runtime-profile-card {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
+.runtime-profile-card p {margin:4px 0;color:var(--muted);font-size:.875rem;overflow-wrap:anywhere}
+.runtime-profile-actions {display:flex;gap:8px;flex-wrap:wrap}
+#profile-add {margin-top:14px}
+#profile-dialog {max-width:min(40rem,calc(100vw - 2rem));max-height:calc(100vh - 2rem);overflow:auto}
+.profile-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:12px}
+.profile-fields label {display:grid;gap:4px}
+.profile-fields input {width:100%}
+.profile-fields small {color:var(--muted)}
+.profile-default {display:block;margin:16px 0}
+#profile-error:not(:empty) {color:var(--danger, #b3261e)}
+.profile-workspaces {margin:16px 0;padding:12px;display:grid;gap:8px}
+#profile-workspace-picker {display:grid;gap:8px;min-width:0}
+#profile-workspace-picker[hidden] {display:none}
+#profile-workspace-results {display:flex;flex-wrap:wrap;gap:6px;max-height:10rem;overflow:auto}
+.profile-workspace-item {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 0;overflow-wrap:anywhere}
+.runtime-usage-header {display:flex;align-items:start;justify-content:space-between;gap:16px}
+.runtime-usage-header p {color:var(--muted);margin:.4rem 0 0}
+#runtime-usage .scroll {overflow-x:auto}
+#runtime-usage table {min-width:60rem}
+#runtime-usage th,#runtime-usage td {padding:8px 12px;text-align:left;white-space:nowrap}
+@container workspace (max-width:30rem) {.runtime-usage-header {flex-wrap:wrap}}

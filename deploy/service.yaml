@@ -58,6 +58,14 @@ spec:
           valueFrom: {secretKeyRef: {name: analysis-config, key: MODEL_ID}}
         - name: WORKER_IMAGE
           valueFrom: {secretKeyRef: {name: analysis-config, key: WORKER_IMAGE}}
+        - name: RUNTIME_IMAGE_CATALOG_JSON
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_IMAGE_CATALOG_JSON, optional: true}}
+        - name: RUNTIME_PACKAGE_CACHE_PVC
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_PACKAGE_CACHE_PVC, optional: true}}
+        - name: RUNTIME_ENV_CONFIG_MAP
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_ENV_CONFIG_MAP, optional: true}}
+        - name: RUNTIME_METRICS_ENABLED
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_METRICS_ENABLED, optional: true}}
         - name: RUNTIME_CLASS
           valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_CLASS}}
         - name: MAX_JOBS
@@ -68,3 +76,9 @@ spec:
           valueFrom: {secretKeyRef: {name: analysis-config, key: S3_BUCKET, optional: true}}
         - name: RUN_NAMESPACE
           valueFrom: {secretKeyRef: {name: analysis-config, key: RUN_NAMESPACE, optional: true}}
+        - name: RUNTIME_PIP_CONFIG_MAP
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_PIP_CONFIG_MAP, optional: true}}
+        - name: RUNTIME_NPM_CONFIG_MAP
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_NPM_CONFIG_MAP, optional: true}}
+        - name: RUNTIME_CA_CONFIG_MAP
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_CA_CONFIG_MAP, optional: true}}

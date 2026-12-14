@@ -1,0 +1,137 @@
+"""Verify configured package indexes inside an ordinary isolated runtime pod."""
+import json
+import hmac
+import os
+import re
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+NPM_NAME = re.compile(r"(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]{0,127}\Z")
+
+
+def init_app(app, db):
+    from flask import abort, g, jsonify, request
+    from psycopg.types.json import Jsonb
+    from .db import token
+    @app.post('/admin/runtime/diagnostics')
+    def runtime_diagnostic_start():
+        if not g.is_admin:
+            abort(403)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            abort(400)
+        pip_name, npm_name = data.get('pip_package', ''), data.get('npm_package', '')
+        profile_id = data.get('profile_id')
+        if profile_id is not None and (not isinstance(profile_id, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,47}', profile_id)):
+            abort(400)
+        if (not isinstance(pip_name, str) or not isinstance(npm_name, str)
+                or not (pip_name or npm_name) or (pip_name and not NAME.fullmatch(pip_name))
+                or (npm_name and not NPM_NAME.fullmatch(npm_name))):
+            abort(400)
+        with db() as c:
+            c.execute('SELECT pg_advisory_xact_lock(hashtext(%s))', (g.owner,))
+            if c.execute("SELECT 1 FROM connection_probe WHERE actor=%s AND status IN ('queued','running') AND expires_at>now()", (g.owner,)).fetchone():
+                return jsonify(message='A connection test is already in progress.'), 409
+            profile = None
+            if profile_id is not None:
+                profile = c.execute('SELECT id,name,cpu_millis,memory_mib,temporary_mib,timeout_seconds FROM runtime_profile WHERE id=%s', (profile_id,)).fetchone()
+                if not profile:
+                    return jsonify(message='Runtime profile unavailable.'), 404
+            row = c.execute("INSERT INTO connection_probe(actor,scope,kind,config,status) VALUES (%s,'admin','runtime',%s,'queued') RETURNING id,status", (g.owner, Jsonb({'pip_package': pip_name, 'npm_package': npm_name, 'profile': profile}))).fetchone()
+        return jsonify(row)
+
+    @app.get('/internal/<uuid:pid>/runtime-probe')
+    def runtime_diagnostic_config(pid):
+        if not hmac.compare_digest(request.headers.get('Authorization', ''), 'Bearer ' + token('probe-' + str(pid))):
+            abort(403)
+        with db() as c:
+            row = c.execute("SELECT config FROM connection_probe WHERE id=%s AND kind='runtime' AND status='running' AND expires_at>now()", (pid,)).fetchone()
+            if not row:
+                abort(404)
+        return jsonify(row['config'])
+
+    @app.post('/internal/<uuid:pid>/runtime-probe')
+    def runtime_diagnostic_stage(pid):
+        if not hmac.compare_digest(request.headers.get('Authorization', ''), 'Bearer ' + token('probe-' + str(pid))):
+            abort(403)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            abort(400)
+        if set(data) != {'stage', 'status'} or data['stage'] not in ('environment', 'python', 'npm') or data['status'] not in ('running', 'passed', 'failed', 'timeout'):
+            abort(400)
+        with db() as c:
+            row = c.execute("""UPDATE connection_probe SET config = jsonb_set(config, '{stages}',
+                COALESCE(config->'stages','{}'::jsonb) || %s::jsonb, true)
+                WHERE id=%s AND kind='runtime' AND status='running' AND expires_at>now() RETURNING id""",
+                (Jsonb({data['stage']: data['status']}), pid)).fetchone()
+            if not row:
+                abort(404)
+        return '', 204
+
+    @app.get('/admin/runtime/diagnostics/<uuid:pid>')
+    def runtime_diagnostic_status(pid):
+        if not g.is_admin:
+            abort(403)
+        with db() as c:
+            row = c.execute("SELECT status, COALESCE(config->'stages','{}'::jsonb) AS stages FROM connection_probe WHERE id=%s AND kind='runtime' AND actor=%s AND expires_at>now()", (pid, g.owner)).fetchone()
+            if not row:
+                abort(404)
+        return jsonify(row)
+
+
+def report(stage, status):
+    request = urllib.request.Request(os.environ['RUN_URL'] + '/runtime-probe',
+        data=json.dumps({'stage': stage, 'status': status}).encode(),
+        headers={'Authorization': 'Bearer ' + os.environ['RUN_TOKEN'], 'Content-Type': 'application/json'}, method='POST')
+    try:
+        with urllib.request.urlopen(request, timeout=3):
+            pass
+    except (OSError, ValueError):
+        # Reporting never changes the actual installation result.
+        pass
+
+
+def run(config, emit=lambda _stage, _status: None, timeout=60):
+    deadline = time.monotonic() + max(1, timeout - 5)
+    def remaining():
+        return max(0.001, deadline - time.monotonic())
+    def stage(name, action):
+        emit(name, 'running')
+        try:
+            action()
+        except subprocess.TimeoutExpired:
+            emit(name, 'timeout')
+            raise
+        except Exception:
+            emit(name, 'failed')
+            raise
+        emit(name, 'passed')
+    with tempfile.TemporaryDirectory() as directory:
+        from .worker import agent_environment
+        values = {}
+        def prepare():
+            values['env'] = agent_environment(directory, timeout=remaining())
+            values['env']['PIP_DISABLE_PIP_VERSION_CHECK'] = '1'
+        stage('environment', prepare)
+        commands = []
+        if config.get('pip_package'):
+            commands.append(('python', ['python', '-m', 'pip', 'install', '--ignore-installed', '--no-compile', '--', config['pip_package']]))
+        if config.get('npm_package'):
+            commands.append(('npm', ['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', directory + '/npm-project', '--', config['npm_package']]))
+        if not commands:
+            raise ValueError('No package specified')
+        for name, command in commands:
+            def install():
+                subprocess.run(command, env=values['env'], cwd=directory, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=remaining())
+            stage(name, install)
+
+
+if __name__ == '__main__':
+    req = urllib.request.Request(os.environ['RUN_URL'] + '/runtime-probe', headers={'Authorization': 'Bearer ' + os.environ['RUN_TOKEN']})
+    with urllib.request.urlopen(req, timeout=10) as response:
+        run(json.load(response), emit=report, timeout=int(os.getenv('RUNTIME_PROBE_TIMEOUT', '60')))

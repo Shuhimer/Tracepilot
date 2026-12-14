@@ -54,6 +54,7 @@ def initial_config(path):
 def validate(config):
     required = json.loads(TEMPLATE.read_text())
     env = config["env"]
+    build_options(config)
     for key in required:
         if key not in ("env", "pi_version") and not str(config.get(key, "")).strip():
             raise ValueError(f"{key} is required.")
@@ -106,11 +107,39 @@ def validate(config):
         raise ValueError("MAX_JOBS must be positive and WORKER_SECRET must be at least 32 bytes.")
     if not all(isinstance(v, str) for v in env.values()):
         raise ValueError("All env values must be strings.")
+    try:
+        images = json.loads(env.get("RUNTIME_IMAGE_CATALOG_JSON") or "{}")
+    except json.JSONDecodeError:
+        raise ValueError("RUNTIME_IMAGE_CATALOG_JSON must be a JSON object.") from None
+    if not isinstance(images, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not v or
+            len(v) > 2048 or any(c.isspace() or ord(c) < 32 for c in v) for k, v in images.items()):
+        raise ValueError("RUNTIME_IMAGE_CATALOG_JSON must map profile IDs to image references.")
+
+
+def build_options(config):
+    """Return optional BuildKit mirror settings without embedding credentials in images."""
+    options = config.get("build", {})
+    if not isinstance(options, dict) or set(options) - {"web_base_image", "worker_base_image", "pip_config_file", "npm_config_file"}:
+        raise ValueError("Invalid build settings.")
+    args = []
+    for key, arg in (("web_base_image", "WEB_BASE_IMAGE"), ("worker_base_image", "WORKER_BASE_IMAGE")):
+        if key in options:
+            value = options[key]
+            if not isinstance(value, str) or not value or any(c.isspace() or ord(c) < 32 for c in value):
+                raise ValueError(f"Invalid build.{key}.")
+            args += ["--build-arg", f"{arg}={value}"]
+    for key, secret_id in (("pip_config_file", "pip_config"), ("npm_config_file", "npm_config")):
+        if key in options:
+            value = options[key]
+            if not isinstance(value, str) or not value or "," in value or not Path(value).is_file():
+                raise ValueError(f"build.{key} must name an existing file without commas.")
+            args += ["--secret", f"id={secret_id},src={value}"]
+    return args
 
 
 def ingress(config):
     host = urlsplit(config["env"]["PUBLIC_ORIGIN"]).hostname
-    public = ["/", "/storage", "/sessions", "/settings", "/runs", "/admin", "/publish", "/p", "/static", "/assets", "/health", "/auth", "/directory"]
+    public = ["/", "/storage", "/sessions", "/settings", "/runs", "/admin", "/runtime-profiles", "/publish", "/p", "/static", "/assets", "/health", "/auth", "/directory"]
     paths = [{"path": path, "pathType": "Exact" if path == "/" else "Prefix",
               "backend": {"service": {"name": "web", "port": {"number": 8080}}}} for path in public]
     return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",
@@ -272,7 +301,7 @@ def launch(action, config, run_timeout=None):
         return
     if action == "build":
         for target, image in (("web", config["web_image"]), ("worker", env["WORKER_IMAGE"])):
-            command = ["docker", "build", "--target", target, "-t", image]
+            command = ["docker", "build", "--target", target, "-t", image, *build_options(config)]
             if target == "worker":
                 version = config.get("pi_version", "")
                 command += ["--build-arg", "PI_VERSION=" + (version or "latest")]

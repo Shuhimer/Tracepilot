@@ -15,9 +15,9 @@ from service.file_limits import FILE_LIMIT, IO_CHUNK
 
 
 class Multipart:
-    def __init__(self, size):
+    def __init__(self, size, filename="numbers.bin"):
         self.size=size
-        self.header=b'--large\r\nContent-Disposition: form-data; name="file"; filename="numbers.bin"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        self.header=f'--large\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode('ascii')
         self.footer=b'\r\n--large--\r\n'
         self.digest=hashlib.sha256()
 
@@ -71,7 +71,7 @@ def main():
         reply=client.post(url,data=exact,headers=headers)
         reply.raise_for_status()
         sid=reply.json()["storage"]
-        assert client.post(url,data=Multipart(FILE_LIMIT+1),headers=headers).status_code==413
+        assert client.post(url,data=Multipart(FILE_LIMIT+1, "oversized.bin"),headers=headers).status_code==413
         page=client.post(host+"/sessions",data={"storage":sid}).url
         assert client.post(page,data={"key":str(uuid4()),"prompt":"Count unit values in numbers.bin and save a copy."}).ok
         with db() as c: rid=c.execute("SELECT id FROM claim_analysis()").fetchone()["id"]

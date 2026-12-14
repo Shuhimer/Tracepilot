@@ -1,4 +1,5 @@
 import logging
+import json
 import os
 import time
 from kubernetes import client, config
@@ -9,6 +10,7 @@ from .branches import checkpoint_id
 from .run_files import capture_outputs
 from .i18n import tr, set_language
 from .system_settings import RUNTIME_ADMISSION_LOCK, current_settings
+from . import runtime_metrics
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
 
@@ -68,7 +70,19 @@ def ensure(create, body):
             raise
 
 
-def schedule(core,batch,run,probe=False,*,timeout_seconds=None):
+def worker_image(profile):
+    """Resolve operator-approved images, never an image supplied by an end user."""
+    catalog = json.loads(os.environ.get("RUNTIME_IMAGE_CATALOG_JSON") or "{}")
+    if not isinstance(catalog, dict) or any(
+        not isinstance(k, str) or not isinstance(v, str) or not v or
+        len(v) > 2048 or any(c.isspace() or ord(c) < 32 for c in v)
+        for k, v in catalog.items()
+    ):
+        raise ValueError("Invalid runtime image catalog")
+    return catalog.get(profile.get("id"), os.environ["WORKER_IMAGE"]) if profile else os.environ["WORKER_IMAGE"]
+
+
+def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
     rid = str(run["id"])
     name = ("probe-" if probe else "run-")+rid
     if probe or os.getenv("S3_BUCKET"):
@@ -80,7 +94,7 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None):
             "metadata":{"name":pvc},"spec":{"accessModes":["ReadWriteOncePod"],
             "storageClassName":os.environ["STORAGE_CLASS"],"resources":{"requests":{"storage":"4Gi"}}}})
     env = {"RUN_URL":os.environ["INTERNAL_URL"]+"/internal/"+rid,"RUN_TOKEN":token(rid),"MODEL_ID":os.environ["MODEL_ID"]}
-    container = {"name":"analysis","image":os.environ["WORKER_IMAGE"],"command":["python","-m","service.worker"],
+    container = {"name":"analysis","image":worker_image(profile if not probe or run.get("kind") == "runtime" else None),"command":["python","-m","service.worker"],
         "env":[{"name":k,"value":v} for k,v in env.items()],
         "securityContext":{"allowPrivilegeEscalation":False,"readOnlyRootFilesystem":True,"capabilities":{"drop":["ALL"]}},
         "resources":{"limits":{"cpu":"1","memory":"1Gi","ephemeral-storage":"1Gi" if probe else "5Gi"},"requests":{"cpu":"100m","memory":"256Mi"}},
@@ -93,15 +107,47 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None):
         ])
         container["volumeMounts"][0]["subPathExpr"]="tracepilot-runs/$(POD_UID)"
     if probe:
-        container["command"]=["python","-m","service.mcp_probe"]
+        container["command"]=["python","-m","service.runtime_diagnostics" if run.get("kind") == "runtime" else "service.mcp_probe"]
         env["RUN_TOKEN"]=token("probe-"+rid)
         container["env"]=[{"name":k,"value":v} for k,v in env.items() if k!="MODEL_ID"]
+    if not probe or run.get("kind") == "runtime":
+        container["env"].append({"name":"TRACEPILOT_TEMPORARY_MIB", "value":str(profile["temporary_mib"] if profile else 512)})
     pod = {"restartPolicy":"Never","automountServiceAccountToken":False,"runtimeClassName":os.environ["RUNTIME_CLASS"],
         "securityContext":{"runAsNonRoot":True,"runAsUser":10001,"fsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},
         "containers":[container],"volumes":[{"name":"workspace",**volume},
                                            {"name":"tmp","emptyDir":{"sizeLimit":"512Mi"}}]}
+    if (not probe or run.get("kind") == "runtime") and os.getenv("RUNTIME_PACKAGE_CACHE_PVC"):
+        pod["volumes"].append({"name": "package-cache", "persistentVolumeClaim": {
+            "claimName": os.environ["RUNTIME_PACKAGE_CACHE_PVC"], "readOnly": True}})
+        container["volumeMounts"].append({"name": "package-cache", "mountPath": "/opt/tracepilot/package-cache", "readOnly": True})
+    if (not probe or run.get("kind") == "runtime") and os.getenv("RUNTIME_ENV_CONFIG_MAP"):
+        # Explicit env entries always override envFrom, including run credentials.
+        container["envFrom"] = [{"configMapRef": {"name": os.environ["RUNTIME_ENV_CONFIG_MAP"]}}]
+    if (not probe or run.get("kind") == "runtime") and profile:
+        temporary = int(profile["temporary_mib"])
+        container["resources"]["limits"].update({"cpu": str(profile["cpu_millis"]) + "m",
+            "memory": str(profile["memory_mib"]) + "Mi",
+            "ephemeral-storage": str(temporary + 4096) + "Mi"})
+        pod["volumes"][1]["emptyDir"]["sizeLimit"] = str(temporary) + "Mi"
+        if not probe:
+            timeout_seconds = profile["timeout_seconds"]
+    if not probe or run.get("kind") == "runtime":
+        # These names are set by the cluster operator, not by workspace users.
+        # Referenced ConfigMaps must exist in the run namespace.
+        for setting, volume_name, key, path, variables in (
+            ("RUNTIME_PIP_CONFIG_MAP", "pip-config", "pip.conf", "/etc/tracepilot/pip.conf", ("PIP_CONFIG_FILE",)),
+            ("RUNTIME_NPM_CONFIG_MAP", "npm-config", "npmrc", "/etc/tracepilot/npmrc", ("NPM_CONFIG_USERCONFIG",)),
+            ("RUNTIME_CA_CONFIG_MAP", "runtime-ca", "ca-bundle.crt", "/etc/tracepilot/ca-bundle.crt", ("PIP_CERT", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")),
+        ):
+            config_map = os.getenv(setting)
+            if config_map:
+                pod["volumes"].append({"name": volume_name, "configMap": {"name": config_map, "items": [{"key": key, "path": key}]}})
+                container["volumeMounts"].append({"name": volume_name, "mountPath": path, "subPath": key, "readOnly": True})
+                container["env"].extend({"name": variable, "value": path} for variable in variables)
     if timeout_seconds is None:
         timeout_seconds = 60 if probe else 900
+    if probe and run.get("kind") == "runtime":
+        container["env"].append({"name": "RUNTIME_PROBE_TIMEOUT", "value": str(timeout_seconds)})
     return ensure(batch.create_namespaced_job,{"metadata":{"name":name},"spec":{"backoffLimit":0,"activeDeadlineSeconds":timeout_seconds,
         **({"ttlSecondsAfterFinished":180} if probe else {}),
         "template":{"metadata":{"labels":{"app":"analysis-run"}},"spec":pod}}})
@@ -131,7 +177,7 @@ def reconcile(core, batch, rid, startup_pods=None):
     name = "run-" + str(rid)
     with db() as c:
         run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, cancel_requested,
-            pending_transcript, pending_folders, tool_settings, worker_started_at, startup_reason
+            pending_transcript, pending_folders, tool_settings, runtime_profile_snapshot, worker_started_at, startup_reason
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
@@ -145,7 +191,8 @@ def reconcile(core, batch, rid, startup_pods=None):
                 raise
             if not run["cancel_requested"] and not run["job_uid"] and not run["access_revoked"]:
                 try:
-                    job = schedule(core, batch, run, timeout_seconds=current_settings(c)["analysis_timeout_seconds"])
+                    profile = run["runtime_profile_snapshot"]
+                    job = schedule(core, batch, run, timeout_seconds=current_settings(c)["analysis_timeout_seconds"], profile=profile)
                 except ApiException as create_error:
                     if create_error.status not in (400, 403, 422):
                         raise
@@ -239,7 +286,7 @@ def cleanup_workspace_pvcs(core):
 
 def reconcile_probe(core, batch, pid):
     with db() as c:
-        probe = c.execute("""SELECT id, job_uid, expires_at<=now() AS expired
+        probe = c.execute("""SELECT id, kind, config, job_uid, expires_at<=now() AS expired
             FROM connection_probe WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (pid,)).fetchone()
         if not probe:
             return
@@ -252,7 +299,8 @@ def reconcile_probe(core, batch, pid):
             if not probe["job_uid"] and not probe["expired"]:
                 try:
                     job = schedule(core, batch, probe, probe=True,
-                                   timeout_seconds=current_settings(c)["probe_timeout_seconds"])
+                                   timeout_seconds=current_settings(c)["probe_timeout_seconds"],
+                                   profile=(probe["config"].get("profile") if probe["kind"] == "runtime" else None))
                 except ApiException as create_error:
                     if create_error.status not in (400, 403, 404, 422):
                         raise
@@ -284,14 +332,14 @@ def reconcile_probes(core, batch, probes):
 
 def check_probes(core, batch, capacity=None):
     with db() as c:
-        running = c.execute("SELECT id FROM connection_probe WHERE kind='servers' AND status='running'").fetchall()
+        running = c.execute("SELECT id FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running'").fetchall()
     reconcile_probes(core, batch, running)
     with db() as c:
         c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
         c.execute("DELETE FROM connection_probe WHERE expires_at<=now() AND status<>'running'")
         max_runtimes = current_settings(c)["max_runtimes"]
         analyses = c.execute("SELECT count(*) AS n FROM analysis_run WHERE status='running'").fetchone()["n"]
-        probes = c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind='servers' AND status='running'").fetchone()["n"]
+        probes = c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running'").fetchone()["n"]
         probe_capacity = max_runtimes - analyses
         if capacity is not None:
             probe_capacity = min(probe_capacity, capacity)
@@ -299,7 +347,7 @@ def check_probes(core, batch, capacity=None):
             return
         # Commit reservations before calling Kubernetes so another controller sees them.
         admitted = c.execute("""UPDATE connection_probe SET status='running' WHERE id IN (
-            SELECT id FROM connection_probe WHERE kind='servers' AND status='queued' AND expires_at>now()
+            SELECT id FROM connection_probe WHERE kind IN ('servers','runtime') AND status='queued' AND expires_at>now()
             ORDER BY expires_at,id LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING id""",
             (probe_capacity - probes,)).fetchall()
     reconcile_probes(core, batch, admitted)
@@ -311,7 +359,7 @@ def tick(core,batch):
         running = c.execute("""SELECT id, worker_started_at IS NULL AND NOT cancel_requested
             AND NOT access_revoked AND job_uid IS NOT NULL AS observe_startup
             FROM analysis_run WHERE status='running'""").fetchall()
-        probing=c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind='servers' AND status='running'").fetchone()["n"]
+        probing=c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running'").fetchone()["n"]
         if len(running) + probing < current_settings(c)["max_runtimes"]:
             running += c.execute("SELECT id FROM claim_analysis()").fetchall()
     startup_pods = observe_startup_pods(core) if any(run.get("observe_startup") for run in running) else None
@@ -320,6 +368,10 @@ def tick(core,batch):
             reconcile(core, batch, run["id"], startup_pods)
         except Exception:
             logging.exception("Could not reconcile run %s", run["id"])
+    try:
+        runtime_metrics.collect(core, ns)
+    except Exception:
+        logging.exception("Could not update runtime metrics")
     cleanup_jobs(batch)
     cleanup_workspace_pvcs(core)
     check_probes(core,batch)

@@ -1,0 +1,38 @@
+# Example only. Replace hosts and IPs with your organization's approved values.
+# Apply only after the analysis-runs namespace exists.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runtime-pip
+  namespace: analysis-runs
+data:
+  pip.conf: |
+    [global]
+    index-url = https://packages.example.internal/pypi/simple/
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runtime-npm
+  namespace: analysis-runs
+data:
+  npmrc: |
+    registry=https://packages.example.internal/npm/
+    strict-ssl=true
+---
+# NetworkPolicies are additive. Replace this address and port with the actual
+# package gateway endpoint. DNS names cannot be used in standard NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-runtime-package-gateway
+  namespace: analysis-runs
+spec:
+  podSelector:
+    matchLabels: {app: analysis-run}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - ipBlock: {cidr: 192.0.2.10/32}
+    ports:
+    - {protocol: TCP, port: 443}

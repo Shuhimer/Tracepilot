@@ -1,5 +1,5 @@
 from .i18n import tr, get_language, set_language, init_app
-from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, system_settings, user_skills
+from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, system_settings, runtime_profiles, user_skills
 from .model_usage import StreamUsage
 from . import run_files
 from .db import db, token
@@ -39,6 +39,9 @@ viewers = load_viewers(os.environ, administrators)
 
 branches.init_app(app, db)
 system_settings.init_app(app, db)
+from . import runtime_diagnostics
+runtime_diagnostics.init_app(app, db)
+runtime_profiles.init_app(app, db)
 
 
 @app.before_request
@@ -975,7 +978,7 @@ def manage_skills():
     return redirect(url_for("manage_skills"))
 
 
-def selected_tools(c):
+def selected_tools(c, storage_id):
     c.execute("SELECT pg_advisory_xact_lock_shared(51983419)")
     labels,defaults=catalog.available(c,g.owner)
     model=request.form.get("model","")
@@ -983,6 +986,12 @@ def selected_tools(c):
     effort=request.form.get("reasoning_effort","")
     if effort not in ("","low","medium","high"): abort(400)
     settings={"model":model,"reasoning_effort":effort,"language":get_language()}
+    profile = request.form.get("runtime_profile", "")
+    if profile:
+        if not c.execute("""SELECT 1 FROM runtime_profile p WHERE id=%s AND
+            (NOT p.restricted OR
+             EXISTS(SELECT 1 FROM runtime_profile_workspace w WHERE w.profile_id=p.id AND w.storage_id=%s))""", (profile, storage_id)).fetchone(): abort(400)
+        settings["runtime_profile"] = profile
     for group in ("packages","servers","agents"):
         available=labels[group]
         selected=set(request.form.getlist(group))
@@ -1037,14 +1046,14 @@ def create_session():
             prompt=chat_prompt(c)
             try: key=UUID(request.form["key"])
             except ValueError: abort(400)
-            c.execute("INSERT INTO analysis_session(id,owner_id,storage_id,tool_settings) VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"],Jsonb(selected_tools(c))))
+            c.execute("INSERT INTO analysis_session(id,owner_id,storage_id,tool_settings) VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",(key,g.owner,store["id"],Jsonb(selected_tools(c,store["id"]))))
             row=c.execute("SELECT id FROM analysis_session WHERE id=%s AND owner_id=%s AND storage_id=%s AND expires_at>now()",(key,g.owner,store["id"])).fetchone()
             if not row: abort(409)
             set_submission_language(c,key,key)
             try: submit_analysis(c,key,key,prompt)
             except psycopg.errors.RaiseException: abort(409)
         else:
-            row=c.execute("INSERT INTO analysis_session(owner_id,storage_id,tool_settings) VALUES (%s,%s,%s) RETURNING id",(g.owner,store["id"],Jsonb(selected_tools(c)))).fetchone()
+            row=c.execute("INSERT INTO analysis_session(owner_id,storage_id,tool_settings) VALUES (%s,%s,%s) RETURNING id",(g.owner,store["id"],Jsonb(selected_tools(c,store["id"])))).fetchone()
     return redirect(url_for("conversation",sid=row["id"],reference=reference or None))
 
 
@@ -1213,7 +1222,7 @@ def add_run_lifecycle(c, runs):
     if any(run["status"] == "queued" and not run["workspace_busy"] for run in runs):
         capacity = system_settings.current_settings(c)["max_runtimes"]
         occupied = c.execute("""SELECT (SELECT count(*) FROM analysis_run WHERE status='running') +
-            (SELECT count(*) FROM connection_probe WHERE kind='servers' AND status='running') AS total""").fetchone()["total"]
+            (SELECT count(*) FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running') AS total""").fetchone()["total"]
         if capacity == 0:
             queue_reason = "runtimes_paused"
         elif occupied >= capacity:
@@ -1394,7 +1403,9 @@ def rename_conversation(sid):
 @app.post("/sessions/<uuid:sid>/settings")
 def session_settings(sid):
     with db() as c:
-        settings=selected_tools(c)
+        session = c.execute("SELECT storage_id FROM authorized_session WHERE id=%s AND owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        if not session: abort(404)
+        settings=selected_tools(c, session["storage_id"])
         if not c.execute("UPDATE authorized_session SET tool_settings=%s WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id",
                          (Jsonb(settings),sid,g.owner)).fetchone(): abort(404)
     return redirect(url_for("conversation",sid=sid))
@@ -1406,8 +1417,9 @@ def submit(sid):
         with db() as c:
             key=UUID(request.form["key"])
             if "reasoning_effort" in request.form:
-                settings=selected_tools(c)
-                if not c.execute("SELECT id FROM authorized_session WHERE id=%s AND owner_id=%s AND expires_at>now() FOR UPDATE",(sid,g.owner)).fetchone(): abort(404)
+                session=c.execute("SELECT storage_id FROM authorized_session WHERE id=%s AND owner_id=%s AND expires_at>now() FOR UPDATE",(sid,g.owner)).fetchone()
+                if not session: abort(404)
+                settings=selected_tools(c, session["storage_id"])
                 repeated=c.execute("SELECT 1 FROM analysis_run WHERE session_id=%s AND request_key=%s",(sid,key)).fetchone()
                 if not repeated:
                     c.execute("UPDATE analysis_session SET tool_settings=%s WHERE id=%s",(Jsonb(settings),sid))

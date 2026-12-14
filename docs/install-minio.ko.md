@@ -2,6 +2,8 @@
 
 [English](install-minio.md) | 한국어
 
+사내 패키지 저장소를 사용하는 이미지 빌드는 [폐쇄망 이미지 빌드 가이드](offline-build.md)를 참고한다.
+
 이 안내는 저장소 루트에서 실행한다. 기존 Kubernetes, PostgreSQL 및 HTTPS Ingress가 필요하다. PostgreSQL은 사용자 공간의 파일 목록과 대화·작업 상태를 저장하고, 파일 본문은 MinIO 또는 PVC에 저장한다. 설치 방법은 다음 중 하나를 선택한다.
 
 - **MinIO**: `scripts/launch.py`로 설정 검증, 이미지 빌드, 배포 및 검수를 돕는다. 비공개 S3 호환 버킷이 필요하다.
@@ -107,6 +109,22 @@ MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소�
 
     docker run --rm --network none --entrypoint python WORKER_IMAGE -c 'from io import BytesIO; import pyarrow as pa, pyarrow.parquet as pq; stream=BytesIO(); pq.write_table(pa.table({"value":[2,3]}),stream); stream.seek(0); assert sum(pq.read_table(stream)["value"].to_pylist())==5'
 
+## 내부 패키지 저장소
+
+운영자가 [런타임 저장소 예제](../deploy/runtime-registries.example.yaml)의 주소와 IP를 환경에 맞게 수정해 `analysis-runs` 네임스페이스에 적용한다. 기본 네트워크 정책은 저장소 접근을 허용하지 않는다. 예제 정책은 기존 정책에 허용 대상을 추가하며, CNI의 정책 적용 여부와 실제 게이트웨이 주소를 확인해야 한다.
+
+컨트롤러의 `analysis-config` Secret에 다음 선택 항목을 설정한다. MinIO 설치에서는 로컬 설정의 `env`에 문자열로 추가하고 재배포한다. 수동 설치에서는 Secret을 갱신하고 컨트롤러를 재시작한다. ConfigMap은 `analysis-runs`에 있어야 한다.
+
+| 설정 | ConfigMap 키 | 용도 |
+|---|---|---|
+| `RUNTIME_PIP_CONFIG_MAP` | `pip.conf` | pip 설정 |
+| `RUNTIME_NPM_CONFIG_MAP` | `npmrc` | npm 설정 |
+| `RUNTIME_CA_CONFIG_MAP` | `ca-bundle.crt` | pip, Python HTTP 클라이언트, Node.js 인증서 번들 |
+
+예를 들어 `kubectl --context <context> -n analysis-runs create configmap runtime-ca --from-file=ca-bundle.crt=/path/to/ca-bundle.crt`로 CA를 생성하고 `RUNTIME_CA_CONFIG_MAP`을 `runtime-ca`로 설정한다. 필요한 경우 공인 CA와 사내 CA를 함께 포함한다. 설정은 새 작업에 적용되고 참조한 ConfigMap이나 키가 없으면 Pod가 시작되지 않는다. MCP 테스트 작업에는 적용되지 않는다.
+
+사용자 코드가 이 설정을 읽을 수 있으므로 공용 비밀번호나 토큰을 넣지 않는다. 읽기 전용 익명 미러나 자격 증명을 별도로 관리하는 게이트웨이를 사용한다. 사용자는 패키지 관리자 설정을 변경할 수 있으므로 허용 목적지는 네트워크 정책으로 제한한다. 이미지 빌드는 별도이며 내부 빌드 환경이나 사전 준비한 이미지를 사용한다. 배포 후 승인된 작은 패키지를 각각 설치하는 분석 작업으로 연결을 확인한다.
+
 ## 대용량 파일
 
 파일당 1 GiB까지 업로드할 수 있다. 브라우저는 큰 파일을 단독 요청으로 보낸다. 웹은 multipart 파일을 임시 디스크에 스풀하고 PVC에 복사하거나 S3 멀티파트 업로드로 저장한다. 웹 Pod의 임시 디스크에는 동시에 전송하는 대형 파일들의 합계만큼 여유가 필요하다. 설치 도구가 생성하는 Ingress에는 ingress-nginx 본문 크기 1025m와 요청 버퍼링 비활성화 설정이 포함된다. 다른 Ingress나 앞단 프록시에서는 해당 제품의 본문 크기·시간 제한을 설정한다.
@@ -142,3 +160,13 @@ Python 3.11 이상 가상환경에서 `python -m pip install -r requirements.txt
 대화형 확장은 pi 1.7.0으로 검증했습니다. 사용자 입력은 명령이나 도구 핸들러에서 요청하세요. 이 버전에서 최초 `session_start` 훅은 CLI가 RPC 입력을 읽기 전에 실행되므로 여기서 사용자 응답을 기다리면 진행이 막힙니다.
 
 마이그레이션 021이 시스템 설정을 PostgreSQL에 저장할 테이블을 생성합니다. 관리자가 처음 저장하기 전에는 전체 런타임 한도로 `MAX_JOBS` 값(기본 8)을 사용합니다. 분석과 MCP stdio 테스트의 초기 제한 시간은 각각 900초와 60초입니다. 설정이 실제 배정에 반영되도록 웹과 컨트롤러를 함께 업데이트하세요.
+
+시스템 설정의 런타임 사용 현황은 현재 실행 중인 작업과 최근 24시간 동안 완료된 작업을 제출 시점의 프로파일별로 집계합니다. 총 실행 시간에는 시작 및 종료 시각이 기록된 완료 작업만 포함됩니다. 실행 중인 CPU와 메모리 수치는 작업에 설정된 제한의 합계이며 실제 사용량이나 예약된 용량이 아닙니다. 프로파일이 없는 이전 작업은 기본 런타임으로 집계합니다. 복사된 브랜치 이력은 제외하며 서비스의 이력 보존 기간을 따릅니다. 아래의 선택적 Kubernetes Metrics Server 수집을 활성화하면 서비스에서도 실제 사용량을 확인할 수 있습니다.
+
+Metrics Server가 설치되어 있다면 운영자는 `kubectl top pods -n analysis-runs -l app=analysis-run --containers`로 현재 사용량을 확인할 수 있습니다. 이력은 클러스터의 Prometheus에서 kubelet/cAdvisor를 수집하고 `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`를 `analysis-runs` 네임스페이스와 `analysis` 컨테이너로 필터링합니다. Pod와 Job의 연결 및 보존 기간은 클러스터 모니터링 구성에 따릅니다. TracePilot 자체 집계에는 Kubernetes 메트릭 조회 권한이 필요하지 않습니다.
+
+서비스에서 현재 CPU와 메모리 사용량을 확인하려면 Metrics Server를 설치하고 `kubectl apply -f deploy/runtime-metrics-rbac.example.yaml`을 적용한 뒤 운영자 배포 설정의 `env.RUNTIME_METRICS_ENABLED`를 `true`로 지정하고 다시 배포합니다. 선택적 네임스페이스 Role은 Pod 메트릭 목록 조회만 허용합니다. 컨트롤러는 최대 30초마다 수집하며 Job UID가 일치하고 메트릭이 제공되는 실행 중인 분석 컨테이너만 집계합니다. 화면에 수집 건수와 실행 건수, 가장 오래된 샘플 시각이 표시됩니다. 샘플이 누락되면 일부 작업만 반영되며 90초가 지난 샘플은 제외합니다. 실제 수치는 최근 관측값이며 이력상 최대값이 아닙니다. API 또는 RBAC가 없어도 분석은 계속되며 모니터링은 사용 불가로 표시됩니다.
+
+## 런타임 업그레이드
+
+마이그레이션 030과 032를 먼저 적용하고 웹과 컨트롤러, 워커 이미지를 함께 업데이트하세요. Ingress에는 `/runtime-profiles` 경로가 필요합니다. 공용 캐시는 실행 네임스페이스에 운영자가 준비한 PVC 이름을 `env.RUNTIME_PACKAGE_CACHE_PVC`에 지정하면 읽기 전용으로 연결됩니다. [캐시 구조와 크기 제한](runtime-dependencies.md) 및 [승인 이미지와 환경변수 설정](offline-build.md)을 참고하세요. 캐시만으로 설치가 성공할 수 있으므로 저장소 연결을 확인할 때는 캐시에 없는 승인 패키지를 사용하세요.

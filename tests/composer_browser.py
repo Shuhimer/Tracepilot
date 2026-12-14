@@ -134,10 +134,18 @@ def main():
         prompt.fill('/external')
         assert page.get_by_role('option', name='/external.report　외부 보고서').count() == 0
         command_queries.clear()
+        with db() as c:
+            c.execute("""INSERT INTO runtime_profile(id,name,cpu_millis,memory_mib,temporary_mib,timeout_seconds)
+                         VALUES ('fast-run','Fast run',1000,1024,1024,600)""")
+        page.reload()
+        page.locator('[name=runtime_profile]').select_option("fast-run")
+        page.route("**/runtime-profiles*", lambda route: route.abort())
         prompt.fill("/reasoning high")
         with page.expect_navigation():
             page.get_by_role("button", name=compose_label("Send"), exact=True).click()
         assert page.locator('[name=reasoning_effort]').input_value()=="high"
+        assert page.locator('[name=runtime_profile]').input_value()=="fast-run"
+        page.unroute("**/runtime-profiles*")
         with db() as c:
             assert c.execute("SELECT count(*) AS n FROM analysis_run WHERE session_id=%s",(path.split("/")[-1],)).fetchone()["n"]==0
         sent=[]

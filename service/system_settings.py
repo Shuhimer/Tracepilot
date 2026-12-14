@@ -62,10 +62,10 @@ def init_app(app, db):
             values = current_settings(c)
             counts = c.execute("""SELECT
                 (SELECT count(*) FROM analysis_run WHERE status='running') AS analyses,
-                (SELECT count(*) FROM connection_probe WHERE kind='servers' AND status='running') AS probes,
+                (SELECT count(*) FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running') AS probes,
                 (SELECT count(*) FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
                     WHERE r.status='queued' AND a.expires_at>now()) +
-                (SELECT count(*) FROM connection_probe WHERE kind='servers' AND status='queued'
+                (SELECT count(*) FROM connection_probe WHERE kind IN ('servers','runtime') AND status='queued'
                     AND expires_at>now()) AS queued""").fetchone()
             startups = c.execute("""SELECT r.id,s.name,r.status,r.startup_reason,r.created_at
                 FROM analysis_run r JOIN personal_storage s ON s.id=r.storage_id

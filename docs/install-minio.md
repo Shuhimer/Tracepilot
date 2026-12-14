@@ -2,6 +2,8 @@
 
 English | [한국어](install-minio.ko.md)
 
+For builds using internal package mirrors, see [offline image builds](offline-build.md).
+
 Run this guide from the repository root. An existing Kubernetes cluster, PostgreSQL and HTTPS Ingress are required. PostgreSQL stores workspace file lists and conversation and job state; file contents are stored in MinIO or a PVC. Choose one installation method:
 
 - **MinIO:** `scripts/launch.py` assists with configuration validation, image builds, deployment and verification. A private S3-compatible bucket is required.
@@ -109,6 +111,24 @@ You can add readers for internal proprietary formats to the worker image. Base a
 docker run --rm --network none --entrypoint python WORKER_IMAGE -c 'from io import BytesIO; import pyarrow as pa, pyarrow.parquet as pq; stream=BytesIO(); pq.write_table(pa.table({"value":[2,3]}),stream); stream.seek(0); assert sum(pq.read_table(stream)["value"].to_pylist())==5'
 ```
 
+## Internal package registries
+
+Runtime package settings are operator-managed. Create the `analysis-runs` namespace first, then adapt and apply [runtime-registries.example.yaml](../deploy/runtime-registries.example.yaml). Replace the example host, IP address and port with the approved package gateway. The example NetworkPolicy is additive to `isolate-runs`; standard Kubernetes policies cannot select a DNS name. Check that the cluster CNI enforces the policy and account for any NAT or gateway routing. The default policy does not allow registry access.
+
+Set these optional values in the controller's `analysis-config` Secret in the `analysis` namespace. With the MinIO installer, add them as strings under `env` in the local configuration and redeploy. For a manual deployment, update the Secret and restart the controller. The referenced ConfigMaps must exist in `analysis-runs`.
+
+| Setting | ConfigMap key | Effect |
+|---|---|---|
+| `RUNTIME_PIP_CONFIG_MAP` | `pip.conf` | Sets `PIP_CONFIG_FILE` for analysis jobs. |
+| `RUNTIME_NPM_CONFIG_MAP` | `npmrc` | Sets `NPM_CONFIG_USERCONFIG` for analysis jobs. |
+| `RUNTIME_CA_CONFIG_MAP` | `ca-bundle.crt` | Sets the certificate bundle for pip, Python HTTP clients and Node.js. Include both public and internal trust roots if both are required. |
+
+For example, create the CA ConfigMap with `kubectl --context <context> -n analysis-runs create configmap runtime-ca --from-file=ca-bundle.crt=/path/to/ca-bundle.crt`, then set `RUNTIME_CA_CONFIG_MAP` to `runtime-ca`. Mounts are read-only and changes apply to newly created jobs. A missing named ConfigMap or key prevents the Pod from starting. These settings are optional and do not configure MCP probe jobs.
+
+ConfigMaps and Runtime environment variables are visible to code executed in the job. Do not put shared credentials in them. Use a read-only anonymous internal mirror or an authenticated gateway that keeps credentials outside the job. Registry configuration is a default, not a network access control. Users can override package-manager settings, so enforce allowed destinations using network policy. This setup configures jobs, not Docker image builds. Prepare base images and pi using an internal build environment or import prebuilt images.
+
+After deployment, run a representative analysis that installs a small approved package from each configured mirror. Inspect the job's Pod events and logs if DNS, TLS or network access fails. An image built with required packages remains useful when the registry is unavailable. Package installations use temporary job storage and must fit the configured disk and execution limits.
+
 ## Large files
 
 Uploads are limited to 1 GiB per file. The browser sends large files in separate requests. Web spools multipart files to temporary disk and copies them to PVC or uses S3 multipart upload. The web Pod's temporary disk needs free space for the sum of large files being transferred concurrently. The installer-generated Ingress sets the ingress-nginx body size to 1025m and disables request buffering. Configure body size and time limits for other Ingresses or upstream proxies.
@@ -144,3 +164,34 @@ Use a separate migrated test database for each of `tests/live_rpc.py`, `tests/pi
 Interactive extensions were verified with pi 1.7.0. Request user input from command or tool handlers. A blocking dialog in the initial `session_start` hook runs before this CLI version starts reading RPC input.
 
 System settings are stored in PostgreSQL by migration 021. Until an administrator first saves the form, the shared runtime limit follows `MAX_JOBS` (default 8). The initial analysis and MCP stdio test deadlines are 900 and 60 seconds. Upgrade the web and controller together so both enforce the configured policy.
+
+An administrator can start an in-cluster package registry diagnostic using
+`POST /admin/runtime/diagnostics` with JSON such as
+`{"pip_package":"numpy","npm_package":"@company/example"}`. Provide at least
+one known, approved package. Poll `GET /admin/runtime/diagnostics/<id>` for
+`queued`, `running`, `passed`, or `failed`. The diagnostic runs in a disposable
+worker Job with the runtime registry and CA configuration and its network
+policy. It installs the selected packages into disposable runtime paths, with npm lifecycle scripts disabled. The optional `profile_id` selects the runtime profile, its operator-approved image and resource limits. The same runtime package cache and registry configuration are used. The existing runtime limit and probe timeout apply.
+A failed result may indicate package absence, network, trust, authentication,
+or capacity errors; check Kubernetes Job events and operator configuration.
+Avoid entering credentials in package names or ConfigMaps.
+
+Runtime usage in System Settings summarizes active jobs and executions completed in the last 24 hours, grouped by the profile captured when each run was submitted. Total execution time includes only completed runs with recorded start and finish timestamps. Active CPU and memory values are the sum of configured limits for running analyses, not measured consumption or reserved capacity. Older jobs without a profile are grouped under the default runtime. The figures exclude inherited branch copies and follow the service's normal history retention. Actual resource consumption is available when the optional Kubernetes Metrics Server collection described below is enabled.
+
+If Metrics Server is installed, a cluster operator can inspect current worker consumption with `kubectl top pods -n analysis-runs -l app=analysis-run --containers`. For historical metrics, scrape kubelet/cAdvisor with the cluster's existing Prometheus stack and filter `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes` by the `analysis-runs` namespace and `analysis` container. Pod-to-Job labels and metric retention depend on the cluster's monitoring configuration. TracePilot does not require Kubernetes metrics permissions for its own counters.
+
+The diagnostic status includes a `stages` object with `environment`, `python`,
+and `npm` entries as applicable. Values are `running`, `passed`, `failed`, or
+`timeout`. The test does not expose package command output because it may contain
+registry credentials. A failed package stage can indicate an unavailable package,
+a TLS or network problem, insufficient space, or a dependency resolution error.
+A missing stage can indicate that the Job did not start or was terminated before
+reporting. Check Job events and the approved registry configuration in that case.
+The system probe timeout applies to the whole Job; individual commands share its
+remaining budget rather than each receiving a separate timeout.
+
+To enable in-service current CPU and memory measurements, install Metrics Server, apply `kubectl apply -f deploy/runtime-metrics-rbac.example.yaml`, set `env.RUNTIME_METRICS_ENABLED` to `true` in the operator launch configuration, and deploy again. The optional namespace Role grants only pod metric listing. The controller polls at most every 30 seconds. Measurements cover running analysis containers with available metrics and a verified matching Job UID. The UI shows the number of samples against the number of running jobs and the oldest sample time. Missing samples mean partial coverage, and samples older than 90 seconds are excluded. The displayed CPU and memory are recent observations, not historical peaks. If the API or RBAC is unavailable, monitoring reports unavailable while analysis continues.
+
+## Runtime rollout
+
+Apply migrations 030 and 032 before rolling out the matching web and controller images. Update the worker image and refresh Ingress to include `/runtime-profiles`. Set `env.RUNTIME_PACKAGE_CACHE_PVC` to the name of a curated, read-only cache claim in the run namespace if needed. See [cache layout and size limits](runtime-dependencies.md) and [approved images and environment variables](offline-build.md). A cache hit can satisfy a package installation test without contacting the registry. To verify registry access, test an approved package absent from the cache.

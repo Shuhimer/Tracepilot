@@ -1,0 +1,40 @@
+"""Check that mirror credentials reach BuildKit as secrets, not build arguments."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts.launch import build_options, launch
+
+
+class OfflineBuildTests(unittest.TestCase):
+    def test_build_uses_secrets_and_base_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pip = Path(directory) / "pip.conf"
+            npm = Path(directory) / "npmrc"
+            pip.write_text("private-password")
+            npm.write_text("private-token")
+            config = {"web_image": "web:test", "env": {"WORKER_IMAGE": "worker:test"},
+                      "pi_version": "1.7.0", "build": {"pip_config_file": str(pip),
+                      "npm_config_file": str(npm), "worker_base_image": "registry.local/node:22"}}
+            with patch("scripts.launch.subprocess.run") as run:
+                launch("build", config)
+            builds = [call.args[0] for call in run.call_args_list if "build" in call.args[0]]
+            self.assertEqual(len(builds), 2)
+            for command in builds:
+                self.assertIn("id=pip_config,src=" + str(pip), command)
+                self.assertIn("id=npm_config,src=" + str(npm), command)
+                self.assertNotIn("private-password", str(command))
+                self.assertNotIn("private-token", str(command))
+                self.assertIn("WORKER_BASE_IMAGE=registry.local/node:22", command)
+
+    def test_invalid_build_configuration(self):
+        for options in ({"unknown": "x"}, {"pip_config_file": "/missing"},
+                        {"worker_base_image": "bad image"}, {"npm_config_file": "/bad,secret"}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                build_options({"build": options})
+        self.assertEqual(build_options({}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

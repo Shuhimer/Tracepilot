@@ -1,0 +1,15 @@
+# Optional. Enable RUNTIME_METRICS_ENABLED=true only after applying this Role.
+# Metrics Server must be installed and serve the metrics.k8s.io API.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: runtime-metrics-reader, namespace: analysis-runs}
+rules:
+- apiGroups: ["metrics.k8s.io"]
+  resources: ["pods"]
+  verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: runtime-metrics-reader, namespace: analysis-runs}
+subjects: [{kind: ServiceAccount, name: controller, namespace: analysis}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: runtime-metrics-reader}

@@ -1,6 +1,7 @@
 """Input and result provenance against a dedicated, migrated PostgreSQL database."""
 from io import BytesIO
 import os
+import json
 from pathlib import Path
 import tempfile
 
@@ -24,7 +25,8 @@ def main():
         header = history({"type": "session", "id": str(sid)})
 
         def upload(name, data):
-            response = client.post(storage_url + "/files", headers=alice, data={"file": (BytesIO(data), name)})
+            versions = client.post(storage_url + "/files/check", headers=alice, json={"paths": [name]}).json["conflicts"]
+            response = client.post(storage_url + "/files", headers=alice, data={"replacements": json.dumps(versions), "file": (BytesIO(data), name)})
             assert response.status_code == 302, response.data
 
         def credentials(rid):

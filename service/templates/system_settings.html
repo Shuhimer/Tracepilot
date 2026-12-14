@@ -9,6 +9,13 @@
 <p>{{ tr('Analysis jobs and MCP stdio connection tests share the same runtime slots.') }}</p>
 <dl class="system-counts"><div><dt>{{ tr('Running analyses') }}</dt><dd>{{ counts.analyses }}</dd></div><div><dt>{{ tr('Running connection tests') }}</dt><dd>{{ counts.probes }}</dd></div><div><dt>{{ tr('Queued jobs') }}</dt><dd>{{ counts.queued }}</dd></div></dl>
 </section>
+<section id="runtime-usage" aria-labelledby="runtime-usage-heading">
+<div class="runtime-usage-header"><div><h2 id="runtime-usage-heading">{{ tr('Runtime usage') }}</h2>
+<p>{{ tr('Current queued and running jobs, with completed jobs from the past 24 hours. Limits and measured usage are shown separately.') }}</p></div><button type="button" id="runtime-usage-refresh">{{ tr('Refresh') }}</button></div>
+<p id="runtime-usage-status" role="status" aria-live="polite"></p><p id="runtime-metrics-status"></p>
+<div class="scroll"><table><thead><tr>
+<th scope="col">{{ tr('Runtime profile') }}</th><th scope="col">{{ tr('Queued') }}</th><th scope="col">{{ tr('Running') }}</th><th scope="col">{{ tr('Succeeded') }}</th><th scope="col">{{ tr('Failed') }}</th><th scope="col">{{ tr('Canceled') }}</th><th scope="col">{{ tr('Completed runtime') }}</th><th scope="col">{{ tr('Active CPU limit') }}</th><th scope="col">{{ tr('Active memory limit') }}</th><th scope="col">{{ tr('Measured CPU') }}</th><th scope="col">{{ tr('Measured memory') }}</th><th scope="col">{{ tr('Measured pods') }}</th>
+</tr></thead><tbody id="runtime-usage-rows"></tbody></table></div></section>
 {% if startups %}
 <section aria-labelledby="startup-heading"><h2 id="startup-heading">{{tr('Worker startup diagnostics')}}</h2>
 <p>{{tr('Up to 25 workers awaiting first contact or failed during startup in the past 24 hours.')}}</p>
@@ -28,4 +35,40 @@
 <div class="system-field"><label for="{{ key }}">{{ tr(label) }}</label><input id="{{ key }}" name="{{ key }}" type="number" required step="1" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" value="{{ values[key] }}" aria-describedby="{{ key }}-help"><small id="{{ key }}-help">{{ tr(help) }} {{ tr('Allowed range:') }} {{ limits[key][0] }}–{{ limits[key][1] }}</small></div>
 {% endfor %}
 <button type="submit">{{ tr('Save settings') }}</button></section></form>
+<section id="runtime-profiles" aria-labelledby="profiles-heading">
+<h2 id="profiles-heading">{{ tr('Runtime profiles') }}</h2>
+<p>{{ tr('Choose resource limits available to users. Changes apply to new runs.') }}</p>
+<div id="profile-list" aria-live="polite"></div>
+<button type="button" id="profile-add">{{ tr('Add profile') }}</button>
+<p id="profile-status" role="status"></p>
+<dialog id="profile-dialog" aria-labelledby="profile-dialog-title">
+<form id="profile-form">
+<h2 id="profile-dialog-title">{{ tr('Runtime profile') }}</h2>
+<div class="profile-fields">
+<label>{{ tr('Profile ID') }}<input name="id" required maxlength="48" pattern="[a-z0-9][a-z0-9-]*" autocomplete="off"><small>{{ tr('Lowercase letters, numbers and hyphens.') }}</small></label>
+<label>{{ tr('Name') }}<input name="name" required maxlength="80"></label>
+<label>{{ tr('CPU (millicores)') }}<input type="number" name="cpu_millis" min="100" max="64000" step="1" required></label>
+<label>{{ tr('Memory (MiB)') }}<input type="number" name="memory_mib" min="256" max="262144" step="1" required></label>
+<label>{{ tr('Temporary storage (MiB)') }}<input type="number" name="temporary_mib" min="512" max="262144" step="1" required></label>
+<label>{{ tr('Deadline (seconds)') }}<input type="number" name="timeout_seconds" min="1" max="86400" step="1" required></label>
+</div><label class="profile-default"><input type="checkbox" name="is_default"> {{ tr('Use as default profile') }}</label>
+<fieldset class="profile-workspaces"><legend>{{ tr('Workspace access') }}</legend>
+<label><input type="radio" name="workspace_scope" value="all" checked> {{ tr('All workspaces') }}</label>
+<label><input type="radio" name="workspace_scope" value="selected"> {{ tr('Selected workspaces') }}</label>
+<div id="profile-workspace-picker" hidden>
+<label for="profile-workspace-search">{{ tr('Find a workspace') }}</label>
+<input type="search" id="profile-workspace-search" autocomplete="off" placeholder="{{ tr('Workspace name or owner') }}">
+<div id="profile-workspace-results" aria-live="polite"></div>
+<strong>{{ tr('Selected workspaces') }}</strong><div id="profile-workspace-selected" aria-live="polite"></div>
+</div></fieldset><p id="profile-error" role="alert"></p>
+<footer><button type="button" id="profile-cancel">{{ tr('Cancel') }}</button><button type="submit">{{ tr('Save') }}</button></footer>
+</form></dialog></section>
+<section aria-labelledby="diagnostics-heading"><h2 id="diagnostics-heading">{{ tr('Package registry diagnostics') }}</h2>
+<p>{{ tr('Test approved packages in an isolated runtime using its configured registries.') }}</p>
+<form id="runtime-diagnostics"><div class="profile-fields">
+<label>{{ tr('Runtime profile') }}<select name="profile_id"><option value="">{{ tr('Default runtime') }}</option></select></label>
+<label>{{ tr('Python package name') }}<input name="pip_package" autocomplete="off" placeholder="pandas"></label>
+<label>{{ tr('npm package name') }}<input name="npm_package" autocomplete="off" placeholder="typescript"></label>
+</div><p><button type="submit">{{ tr('Run test') }}</button></p><p id="runtime-diagnostics-status" role="status" aria-live="polite"></p><ul id="runtime-diagnostics-stages" aria-live="polite"></ul></form></section>
+<script defer src="/static/runtime-profiles.js"></script>
 </div>{% endblock %}

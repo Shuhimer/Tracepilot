@@ -3,6 +3,7 @@ import base64
 from datetime import datetime, timezone
 from io import BytesIO
 import os
+import json
 import re
 from pathlib import Path
 import tempfile
@@ -46,7 +47,8 @@ def main():
         sid=loc.split("/")[-1]
         cleanup=loc+"/cleanup"
         for body in [b"old",b"new"]:
-            assert client.post(loc+"/files",headers=alice,data={"file":(BytesIO(body),"자료.csv")}).status_code==302
+            versions = client.post(loc + "/files/check", headers=alice, json={"paths": ["자료.csv"]}).json["conflicts"]
+            assert client.post(loc+"/files",headers=alice,data={"replacements": json.dumps(versions), "file":(BytesIO(body),"자료.csv")}).status_code==302
         objects=Path(root)/"spaces"/sid
         old=next(p for p in objects.iterdir() if p.read_bytes()==b"old")
         extra=objects/str(uuid4())

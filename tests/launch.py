@@ -221,7 +221,7 @@ class InstallerConfiguration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "user and administrator"):
             launch.validate(config)
         paths = {p["path"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]}
-        self.assertTrue({"/auth", "/directory"} <= paths)
+        self.assertTrue({"/auth", "/directory", "/runtime-profiles"} <= paths)
         self.assertNotIn("/internal", paths)
 
 
