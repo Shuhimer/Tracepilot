@@ -536,6 +536,8 @@
   "Registry alias": "저장소 별칭",
   "Registry choices are managed by the cluster operator.": "클러스터 운영자가 등록한 저장소를 선택할 수 있습니다.",
   "Registry deleted.": "저장소를 삭제했습니다.",
+  "Registry matches": "저장소 주소 일치",
+  "Registry mismatch": "저장소 주소 불일치",
   "Registry saved.": "저장소를 저장했습니다.",
   "Rejected": "거부됨",
   "Remove": "제거",

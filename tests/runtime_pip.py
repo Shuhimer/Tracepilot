@@ -1,4 +1,4 @@
-"""Verify pip through a real Pi bash call with a local model and a local wheel mirror."""
+"""Verify pip and npm through a real Pi bash call with a local model and package mirror."""
 import json
 import os
 import subprocess
@@ -38,7 +38,17 @@ pip install --no-cache-dir --disable-pip-version-check --ignore-installed regtes
 unset PIP_INDEX_URL PIP_TRUSTED_HOST
 python -m pip install --no-cache-dir --disable-pip-version-check --ignore-installed regtest
 python -c 'import regtest; assert regtest.value == 1'
-echo PIP_FILE_VERIFIED"""
+echo PIP_FILE_VERIFIED
+test -r "$NPM_CONFIG_USERCONFIG"
+test "$(npm config get registry)" = "$EXPECTED_REGISTRY"
+test "$(npm config get fetch-retries)" = 0
+unset NPM_CONFIG_REGISTRY npm_config_registry
+test "$(npm config get registry)" = "$EXPECTED_REGISTRY"
+mkdir "$HOME/npm-check"
+cd "$HOME/npm-check"
+npm install --cache "$PWD/cache" --ignore-scripts --no-audit --no-fund regtest
+node -e "if (require('./node_modules/regtest/package.json').version !== '1.0.0') process.exit(1)"
+echo NPM_FILE_VERIFIED"""
             call = {'index':0, 'id':'pip_check', 'type':'function',
                     'function':{'name':'bash', 'arguments':json.dumps({'command':command})}}
             delta, finish = {'role':'assistant', 'tool_calls':[call]}, 'tool_calls'
@@ -58,17 +68,22 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, mirror(Path(tmp), 'http') as (url, cert, downloads):
         root = Path(tmp)
         index = url + '/simple/'
+        registry = url + '/npm/'
+        npm_config = f'registry={registry}\nfetch-retries=0\n'
         config = f'[global]\nindex-url = {index}\ntrusted-host = {url.split("//")[1]}\ntimeout = 17\nretries = 0\n'
         os.environ.update(BLOB_ROOT=str(root/'blobs'), INTERNAL_URL=host, WORKER_IMAGE='local',
-                          RUNTIME_CLASS='local', RUNTIME_PIP_CONFIG_MAP='default-mirror')
+                          RUNTIME_CLASS='local', RUNTIME_PIP_CONFIG_MAP='default-mirror',
+                          RUNTIME_NPM_CONFIG_MAP='default-npm')
         with db() as c:
             c.execute("INSERT INTO runtime_registry VALUES ('pip','local',%s)", (config,))
+            c.execute("INSERT INTO runtime_registry VALUES ('npm','local',%s)", (npm_config,))
             c.execute("""INSERT INTO runtime_profile(id,name,cpu_millis,memory_mib,temporary_mib,
-                timeout_seconds,is_default,pip_registry) VALUES ('test','Local',1000,1024,1024,300,true,'local')""")
+                timeout_seconds,is_default,pip_registry,npm_registry)
+                VALUES ('test','Local',1000,1024,1024,300,true,'local','local')""")
         for mode in ('admin', 'configmap'):
             if mode == 'configmap':
                 with db() as c:
-                    c.execute("UPDATE runtime_profile SET pip_registry='' WHERE id='test'")
+                    c.execute("UPDATE runtime_profile SET pip_registry='',npm_registry='' WHERE id='test'")
             sid, rid = fixture()
             with db() as c:
                 run = c.execute('SELECT id,storage_id,runtime_profile_snapshot FROM analysis_run WHERE id=%s',
@@ -80,6 +95,12 @@ def main():
             env = {v['name']:v['value'] for v in container['env'] if 'value' in v}
             if mode == 'configmap':
                 assert env['PIP_CONFIG_FILE'] == '/etc/tracepilot/pip.conf'
+                assert env['NPM_CONFIG_USERCONFIG'] == '/etc/tracepilot/npmrc'
+                assert env['TRACEPILOT_NPM_CONFIG_MOUNTED'] == '1'
+                npmrc = root/'npmrc'
+                npmrc.write_text(npm_config)
+                npmrc.chmod(0o444)
+                env['NPM_CONFIG_USERCONFIG'] = str(npmrc)
                 mounted = root/'pip.conf'
                 mounted.write_text(config)
                 mounted.chmod(0o444)
@@ -87,30 +108,37 @@ def main():
             else:
                 assert env['TRACEPILOT_PIP_CONFIG'] == config
                 assert 'PIP_CONFIG_FILE' not in env
+                assert env['TRACEPILOT_NPM_CONFIG'] == npm_config
+                assert 'NPM_CONFIG_USERCONFIG' not in env
             workspace = root/mode
             workspace.mkdir()
             env.update(PATH=os.environ['PATH'], HOME=tmp, WORKSPACE_ROOT=str(workspace),
-                       EXPECTED_INDEX=index, NO_PROXY='localhost,127.0.0.1',
+                       EXPECTED_INDEX=index, EXPECTED_REGISTRY=registry,
+                       NPM_CONFIG_REGISTRY=url + '/fallback/upper/', npm_config_registry=url + '/fallback/lower/',
+                       NPM_CONFIG_FETCH_RETRIES='1', npm_config_fetch_retries='2',
+                       npm_config_userconfig=os.devnull, NO_PROXY='localhost,127.0.0.1',
                        PIP_INDEX_URL='http://127.0.0.1:1/wrong/', PIP_RETRIES='1',
                        PIP_EXTRA_INDEX_URL=url + '/fallback/', PIP_NO_INDEX='1', PIP_TIMEOUT='2')
             downloads.clear()
             results.clear()
             output = subprocess.check_output([sys.executable, '-m', 'service.worker'], env=env, text=True, timeout=60)
             assert 'Index matches' in output and 'pip timeout · 17' in output
-            assert index not in output and env['RUN_TOKEN'] not in output
+            assert 'Registry matches' in output
+            assert url not in output and env['RUN_TOKEN'] not in output
             assert len(results) == 1 and 'PIP_FILE_VERIFIED' in str(results[0]), results
-            assert downloads == {'pip'}, downloads
+            assert 'NPM_FILE_VERIFIED' in str(results[0]), results
+            assert downloads == {'pip', 'npm'}, downloads
             with db() as c:
                 first = c.execute('SELECT kind,body FROM chat_event WHERE run_id=%s ORDER BY id LIMIT 1',
                                   (rid,)).fetchone()
             assert first['kind'] == 'environment', first['kind']
             for field in ('Index matches', 'pip timeout · 17', 'pip retries · 0', 'Runtime profile · Local',
-                          'CPU 1000m', 'PIP_CONFIG_FILE', 'NO_PROXY'):
+                          'Registry matches', 'CPU 1000m', 'PIP_CONFIG_FILE', 'NO_PROXY'):
                 assert field in first['body'], first['body']
-            assert index not in first['body'] and env['RUN_TOKEN'] not in first['body']
+            assert url not in first['body'] and env['RUN_TOKEN'] not in first['body']
             html = app.test_client().get(f'/sessions/{sid}?fragment=1', headers=auth('alice')).text
             assert 0 < html.index('class="runtime-environment"') < html.index('class="command"')
-            print(mode, 'Pi verified pip.conf, timeout, retries, index and wheel installation', flush=True)
+            print(mode, 'Pi verified pip.conf, npmrc, package settings and both installs', flush=True)
 
 
 if __name__ == '__main__':

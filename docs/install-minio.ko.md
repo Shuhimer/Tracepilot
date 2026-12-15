@@ -139,7 +139,7 @@ MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소�
 
 분석과 진단 모두 Job 생성 시점에 저장한 별칭을 조회한다. 저장소를 폐기할 때는 프로필을 변경하고 대기 중인 작업이 끝난 뒤 별칭을 삭제한다. 별칭이 사라진 작업은 다른 저장소로 전환하지 않고 실패한다. CA 번들, 공용 캐시와 네트워크 정책은 모든 프로필이 공유한다. 별칭은 패키지 도구의 설정에 사용하며 목적지 접근 권한은 클러스터 정책으로 제한한다.
 
-### 실행 중인 에이전트의 pip 설정 확인
+### 실행 중인 에이전트의 pip 및 npm 설정 확인
 
 컨트롤러와 워커를 함께 업데이트한 후 새 작업을 시작하세요. ConfigMap을 선택하면 `/etc/tracepilot/pip.conf`가 읽기 전용으로 마운트됩니다. 관리자 화면에서 등록한 저장소는 실행별 임시 디렉터리에 전용 `pip.conf`를 만듭니다. **사용 안 함**은 `PIP_CONFIG_FILE=/dev/null`, `PIP_NO_INDEX=1`로 설정됩니다.
 
@@ -147,15 +147,20 @@ MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소�
 
 새 작업의 첫 번째 **런타임 환경** 항목을 펼치면 프로필 이름과 설정 한도, Python·pip·Node.js 버전, 패키지 설정 파일, 프록시와 CA 변수의 설정 여부가 표시됩니다. 워커 로그에도 프로필 이름을 제외한 요약이 출력됩니다. **저장소 주소 일치**는 pip에서 읽은 주소와 파일의 주소가 같다는 의미입니다. 실제 연결과 설치는 패키지 저장소 진단에서 확인하세요.
 
+npm ConfigMap의 `npmrc` 키는 `/etc/tracepilot/npmrc`에 마운트됩니다. 관리자 화면에서 등록한 설정은 `$HOME/.npmrc`에 저장되며 **사용 안 함**은 npm을 오프라인으로 실행합니다. 마운트 파일의 `registry`, `fetch-timeout`, `fetch-retries`는 같은 옵션의 환경변수보다 우선합니다. `registry`를 지정하면 상속된 `offline`과 `strict-ssl` 환경변수도 제거됩니다.
+
+**npm · 저장소 주소 일치**는 실행 시작 시 전용 홈 디렉터리에서 npm이 읽은 주소가 파일과 같다는 뜻입니다. 주소와 인증 정보는 표시하지 않습니다. 제한 시간은 밀리초 단위입니다. 프로젝트별 `.npmrc`나 명령행 옵션에 따라 실제 작업 중의 설정은 달라질 수 있습니다.
+
 아래 명령은 에이전트의 Bash 도구에서 실행하세요. `kubectl exec`로 연 별도 셸은 Pi 실행 시 생성된 환경변수를 상속하지 않을 수 있습니다.
 
 ```sh
 printf '%s\n' "$PIP_CONFIG_FILE"
+npm config get fetch-timeout fetch-retries offline
 python -m pip --version
 python -m pip config list | grep -E '^(global|install|:env:)\.(retries|timeout)='
 ```
 
-가상환경과 파일에 지정한 옵션을 확인하세요. 인증 정보가 포함될 수 있으므로 설정 전체를 공유하지 마세요. Pi CLI와 개발 의존성을 설치하고 마이그레이션을 적용한 별도 테스트 DB에서 `PYTHONPATH=. python tests/runtime_pip.py`를 실행하면 두 경로를 검증합니다. 로컬 모의 모델과 테스트용 wheel 저장소를 사용하며, 인덱스 환경변수를 제거한 상태에서도 재설치합니다.
+가상환경과 파일에 지정한 옵션을 확인하세요. 인증 정보가 포함될 수 있으므로 설정 전체를 공유하지 마세요. Pi CLI와 개발 의존성을 설치하고 마이그레이션을 적용한 별도 테스트 DB에서 `PYTHONPATH=. python tests/runtime_pip.py`를 실행하면 두 경로를 검증합니다. 로컬 모의 모델과 테스트용 wheel 및 npm 저장소를 사용하며, 인덱스 환경변수를 제거한 상태에서도 재설치합니다.
 
 ### 시스템 설정에서 저장소 추가
 

@@ -118,6 +118,7 @@ class RuntimeConfigTests(unittest.TestCase):
             self.assertEqual(env['PIP_CONFIG_FILE'], '/etc/tracepilot/pip.conf')
             self.assertEqual(env['TRACEPILOT_PIP_CONFIG_MOUNTED'], '1')
             self.assertEqual(env['NPM_CONFIG_USERCONFIG'], '/etc/tracepilot/npmrc')
+            self.assertEqual(env['TRACEPILOT_NPM_CONFIG_MOUNTED'], '1')
             self.assertEqual(env['NODE_EXTRA_CA_CERTS'], '/etc/tracepilot/ca-bundle.crt')
             self.assertTrue(all(m.get('readOnly') for m in container['volumeMounts'][2:]))
             probe = self.schedule(probe=True)

@@ -143,7 +143,7 @@ Redeploy both web and controller. In **System settings → Runtime profiles**, s
 
 Runs and diagnostic jobs resolve the saved aliases when a Job is created. To retire a mirror, update profiles and drain queued jobs before removing the alias. A missing alias fails the job without falling back to another mirror. The CA bundle, shared package cache and network policy still apply across profiles. Use aliases to configure package tools and cluster policies to enforce destination access.
 
-### Verify pip in the running agent
+### Verify pip and npm in the running agent
 
 Deploy the updated controller and worker together and start a new run. A selected ConfigMap mounts `/etc/tracepilot/pip.conf` read-only. A registry saved through the admin UI creates a private `pip.conf` under the run's temporary directory. **Disabled** sets `PIP_CONFIG_FILE=/dev/null` and `PIP_NO_INDEX=1`.
 
@@ -151,15 +151,20 @@ For a mounted file, matching pip options take precedence over inherited image an
 
 Expand **Runtime environment** at the start of a run to see the profile and configured limits, Python, pip and Node.js versions, package configuration and presence of proxy and CA settings. The worker logs the same summary without the profile name. **Index matches** compares the effective pip index with the file. Use package registry diagnostics to test connectivity and installation.
 
+The npm ConfigMap mounts the `npmrc` key at `/etc/tracepilot/npmrc`. Admin settings use `$HOME/.npmrc`. **Disabled** puts npm in offline mode. Mounted `registry`, `fetch-timeout` and `fetch-retries` settings take precedence over matching environment variables. Setting `registry` also clears inherited npm environment overrides for `offline` and `strict-ssl`.
+
+**npm · Registry matches** compares the registry npm reads in the private home directory at startup with the file. The summary hides URLs and credentials and reports the timeout in milliseconds. Project-level `.npmrc` files and command-line flags can change the settings during a task.
+
 Run these commands inside the agent's Bash tool. A separate shell opened with `kubectl exec` may not inherit the environment created for Pi.
 
 ```sh
 printf '%s\n' "$PIP_CONFIG_FILE"
+npm config get fetch-timeout fetch-retries offline
 python -m pip --version
 python -m pip config list | grep -E '^(global|install|:env:)\.(retries|timeout)='
 ```
 
-Check the virtual environment and compare the reported options with the file. Avoid sharing unfiltered configuration output. To exercise both paths on a fresh migrated test database with the Pi CLI and development dependencies installed, run `PYTHONPATH=. python tests/runtime_pip.py`. This uses a local model fixture and a local wheel mirror, including a second installation with the index environment variable removed.
+Check the virtual environment and compare the reported options with the file. Avoid sharing unfiltered configuration output. To exercise both paths on a fresh migrated test database with the Pi CLI and development dependencies installed, run `PYTHONPATH=. python tests/runtime_pip.py`. This uses a local model fixture and local wheel and npm mirrors, including a second installation with the index environment variable removed.
 
 ### Add a registry from System settings
 

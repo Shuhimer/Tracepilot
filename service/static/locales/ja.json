@@ -536,6 +536,8 @@
   "Registry alias": "レジストリの別名",
   "Registry choices are managed by the cluster operator.": "クラスタ管理者が登録したレジストリを選択できます。",
   "Registry deleted.": "レジストリを削除しました。",
+  "Registry matches": "レジストリ URL が一致",
+  "Registry mismatch": "レジストリ URL が不一致",
   "Registry saved.": "レジストリを保存しました。",
   "Rejected": "拒否されました",
   "Remove": "削除",

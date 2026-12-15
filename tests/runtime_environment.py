@@ -36,6 +36,27 @@ class RuntimeEnvironmentTest(unittest.TestCase):
             env.update(PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX="1")
             self.assertIn("Disabled", runtime_summary(env))
 
+    @unittest.skipUnless(shutil.which("npm"), "npm is unavailable")
+    def test_npm_summary_redacts_registry_and_detects_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / "custom.npmrc"
+            config.write_text("registry=https://mirror.invalid/\n//mirror.invalid/:_authToken=PRIVATE\n")
+            env = agent_environment(temp)
+            env.update(NPM_CONFIG_USERCONFIG=str(config), NPM_CONFIG_REGISTRY="https://override.invalid/",
+                       NPM_CONFIG_OFFLINE="false")
+            body = runtime_summary(env)
+            self.assertIn("Registry mismatch", body)
+            self.assertNotIn(".invalid", body)
+            self.assertNotIn("PRIVATE", body)
+            config.unlink()
+            self.assertIn("npm · File unreadable", runtime_summary(env))
+            env["TRACEPILOT_NPM_CONFIG_MOUNTED"] = "1"
+            with self.assertRaisesRegex(ValueError, "npm configuration"):
+                package_configuration(env, Path(temp))
+            env.update(TRACEPILOT_NPM_CONFIG_MOUNTED="1", TRACEPILOT_NPM_CONFIG="!disabled")
+            self.assertIn("npm", package_configuration(env, Path(temp)))
+            self.assertIn("npm · Disabled", runtime_summary(env))
+
     def test_mounted_pip_precedence_and_disabled_mode(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

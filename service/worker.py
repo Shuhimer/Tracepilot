@@ -99,18 +99,50 @@ def apply_mounted_pip_config(env):
         env.pop("PIP_" + key.upper().replace("-", "_"), None)
 
 
+def npm_file_options(path):
+    """Read only the npmrc keys relevant to registry selection and diagnostics."""
+    keys = {"registry", "strict-ssl", "fetch-retries", "fetch-timeout", "audit", "fund", "offline"}
+    options = {}
+    if not Path(path).is_file():
+        raise ValueError("Cannot read npm configuration")
+    with open(path, encoding="utf-8-sig") as stream:
+        for line in stream:
+            key, sep, value = line.partition("=")
+            key = key.strip().lower()
+            if sep and key in keys:
+                options[key] = value.strip().strip("'\"")
+    return options
+
+
+def apply_mounted_npm_config(env):
+    """npm accepts both npm_config_ and NPM_CONFIG_ with hyphens or underscores."""
+    options = npm_file_options(env["NPM_CONFIG_USERCONFIG"])
+    conflicts = set(options)
+    if "registry" in options:
+        conflicts.update(("offline", "strict-ssl"))
+    for name in list(env):
+        if not name.lower().startswith("npm_config_"):
+            continue
+        key = name[len("npm_config_"):].lower().replace("_", "-")
+        if key in conflicts or (key in ("cache", "prefix", "userconfig") and name != name.upper()):
+            del env[name]
+
+
 def package_configuration(env, directory, candidate=None):
     """Write approved files into the execution's private HOME and reset site overrides."""
     disabled = set()
-    mounted = env.pop("TRACEPILOT_PIP_CONFIG_MOUNTED", "") == "1"
     for manager in ("pip", "npm"):
-        content = env.pop("TRACEPILOT_" + manager.upper() + "_CONFIG", None)
+        setting = "TRACEPILOT_" + manager.upper() + "_CONFIG"
+        mounted = env.pop(setting + "_MOUNTED", "") == "1"
+        content = env.pop(setting, None)
         if candidate:
             content = candidate["content"] if candidate["kind"] == manager else "!disabled"
-        if manager == "pip" and mounted and content is None:
-            apply_mounted_pip_config(env)
-            continue
         if content is None:
+            if mounted:
+                if manager == "pip":
+                    apply_mounted_pip_config(env)
+                else:
+                    apply_mounted_npm_config(env)
             continue
         prefix = "PIP_" if manager == "pip" else "NPM_CONFIG_"
         for name in list(env):
@@ -220,13 +252,38 @@ def runtime_summary(env, profile=None):
         except (OSError, UnicodeError, configparser.Error):
             state = tr("File unreadable")
     npm = env.get("NPM_CONFIG_USERCONFIG")
-    npm_state = (tr("Disabled") if env.get("NPM_CONFIG_OFFLINE") == "true" else
-                 tr("System default") if not npm else
-                 tr("File present") if Path(npm).is_file() else tr("File unreadable"))
     pip_keys = [name for name in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_NO_INDEX",
                                   "PIP_FIND_LINKS", "PIP_TRUSTED_HOST") if env.get(name)]
     if pip_keys:
         details.append("pip · " + ", ".join(pip_keys))
+    npm_state = tr("System default")
+    if env.get("NPM_CONFIG_OFFLINE") == "true":
+        npm_state = tr("Disabled")
+    elif npm and npm != os.devnull:
+        location = ("$HOME/.npmrc" if npm == str(Path(env["HOME"]) / ".npmrc") else
+                    npm if npm == "/etc/tracepilot/npmrc" else tr("External file"))
+        details.append(f"NPM_CONFIG_USERCONFIG · {location}")
+        try:
+            expected = npm_file_options(npm).get("registry")
+            output = inspect("npm", "config", "get", "registry", "fetch-timeout", "fetch-retries", "offline")
+            effective_npm = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+            actual = effective_npm.get("registry")
+            if effective_npm.get("offline") == "true":
+                npm_state = tr("Disabled")
+            elif not actual or (expected and "$" in expected):
+                npm_state = unknown
+            elif not expected:
+                npm_state = tr("No index in file")
+            elif actual.rstrip("/") == expected.rstrip("/"):
+                npm_state = tr("Registry matches")
+            else:
+                npm_state = tr("Registry mismatch")
+            for key in ("fetch-timeout", "fetch-retries"):
+                value = effective_npm.get(key, "")
+                if re.fullmatch(r"[0-9]{1,9}", value):
+                    details.append(f"npm {key} · {value}" + (" ms" if key == "fetch-timeout" else ""))
+        except (OSError, ValueError):
+            npm_state = tr("File unreadable")
     details.append(f"npm · {npm_state}")
     for label, keys in (("Proxy", ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")),
                         ("CA", ("PIP_CERT", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"))):
