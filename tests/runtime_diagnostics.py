@@ -8,10 +8,83 @@ from pathlib import Path
 from unittest.mock import patch
 os.environ.setdefault("RUN_URL", "http://localhost")
 os.environ.setdefault("RUN_TOKEN", "test")
-from service import controller, runtime_diagnostics
+from service import controller, runtime_diagnostics, runtime_registries
 
 
 class DiagnosticTest(unittest.TestCase):
+    def test_invalid_settings_cannot_become_registry_files(self):
+        pip = '[global]\nindex-url=https://mirror.local/simple/'
+        npm = 'registry=https://mirror.local/npm/'
+        for kind, value in [
+                ('pip', pip + '\nextra-index-url=https://second.local/'),
+                ('pip', pip + '\ntrusted-host=mirror.local'),
+                ('pip', pip + '\n# secret\x00'),
+                ('pip', pip + '\nindex-url=https://second.local/'),
+                ('pip', pip + '\ntimeout=600000'),
+                ('npm', npm + '\n//mirror.local/:_authToken=hidden'),
+                ('npm', npm + '\nstrict-ssl=false'),
+                ('npm', npm + '\n@private:registry=https://other.local/'),
+                ('npm', npm + '?token=hidden'),
+                ('npm', 'registry=https://name:pass@mirror.local/'),
+                ('npm', 'registry=https://mirror.local/#fragment'),
+                ('npm', 'registry=http://mirror.local/'),
+                ('npm', 'registry=https://mirror.local/../other'),
+                ('npm', 'registry=https://mirror.local/${TOKEN}')]:
+            with self.subTest(kind=kind, value=value), self.assertRaises(runtime_registries.RegistryError):
+                runtime_registries.validate_registry({'kind':kind, 'alias':'main', 'content':value})
+
+    def test_files_and_disabled_modes_override_deployment_settings(self):
+        from service.worker import package_configuration
+        pip = '[global]\nindex-url = https://mirror.local/simple/\ntimeout = 45'
+        npm = 'registry=https://mirror.local/npm/\nstrict-ssl=true\naudit=false'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {**os.environ, 'TRACEPILOT_PIP_CONFIG': pip, 'TRACEPILOT_NPM_CONFIG': npm,
+                   'PIP_INDEX_URL': 'https://wrong.local/', 'PIP_EXTRA_INDEX_URL': 'https://fallback.local/',
+                   'NPM_CONFIG_REGISTRY': 'https://wrong.local/', 'HOME':directory}
+            self.assertEqual(package_configuration(env, root), set())
+            for key, expected in [('PIP_CONFIG_FILE', pip), ('NPM_CONFIG_USERCONFIG', npm)]:
+                self.assertEqual(Path(env[key]).read_text(), expected)
+                self.assertEqual(Path(env[key]).stat().st_mode & 0o777, 0o600)
+            self.assertNotIn('PIP_EXTRA_INDEX_URL', env)
+            self.assertEqual(env['PIP_INDEX_URL'], 'https://mirror.local/simple/')
+            self.assertEqual(env['NPM_CONFIG_REGISTRY'], 'https://mirror.local/npm/')
+            env.update(TRACEPILOT_PIP_CONFIG='!disabled', TRACEPILOT_NPM_CONFIG='!disabled')
+            self.assertEqual(package_configuration(env, root), {'pip', 'npm'})
+            self.assertEqual(env['PIP_NO_INDEX'], '1')
+            self.assertEqual(env['NPM_CONFIG_OFFLINE'], 'true')
+            self.assertNotIn('NPM_CONFIG_REGISTRY', env)
+            self.assertNotIn('PIP_INDEX_URL', env)
+
+    def test_candidate_uses_only_its_config_and_fresh_cache(self):
+        from service.worker import package_configuration
+        def prepare(directory, timeout, candidate):
+            env = {'PIP_EXTRA_INDEX_URL':'https://wrong.local/', 'PIP_FIND_LINKS':'/cached',
+                   'NPM_CONFIG_OFFLINE':'true', 'PIP_CERT':'/internal-ca'}
+            package_configuration(env, Path(directory), candidate)
+            return env
+        for kind, content in [('pip', '[global]\nindex-url=https://mirror.local/'),
+                              ('npm', 'registry=https://mirror.local/')]:
+            candidate = {'kind':kind, 'alias':'team', 'content':content}
+            with patch('service.worker.agent_environment', side_effect=prepare), \
+                 patch('service.runtime_diagnostics.subprocess.run') as run:
+                runtime_diagnostics.run({'registry':candidate, kind + '_package':'example'})
+                command = run.call_args.args[0]
+                env = run.call_args.kwargs['env']
+                self.assertNotIn('PIP_EXTRA_INDEX_URL', env)
+                self.assertNotIn('PIP_FIND_LINKS', env)
+                self.assertEqual(env['PIP_CERT'], '/internal-ca')
+                if kind == 'pip':
+                    self.assertEqual(env['PIP_CONFIG_FILE'], os.devnull)
+                    self.assertEqual(env['PIP_INDEX_URL'], 'https://mirror.local/')
+                    self.assertIn('--no-cache-dir', command)
+                    self.assertIn('--only-binary=:all:', command)
+                else:
+                    self.assertEqual(env['NPM_CONFIG_REGISTRY'], 'https://mirror.local/')
+                    self.assertNotIn('NPM_CONFIG_OFFLINE', env)
+                    self.assertIn('--cache', command)
+                    self.assertIn('--ignore-scripts', command)
+
     def test_package_names(self):
         self.assertTrue(runtime_diagnostics.NAME.fullmatch('numpy'))
         self.assertFalse(runtime_diagnostics.NAME.fullmatch('--index-url'))

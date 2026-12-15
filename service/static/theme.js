@@ -108,3 +108,37 @@ document.addEventListener('DOMContentLoaded', () => {
     save();
   });
 });
+
+document.addEventListener('DOMContentLoaded', () => {
+  const panel = document.querySelector('#account-panel');
+  const menu = document.querySelector('#mobile-navigation');
+  function openSettings() {
+    if (menu.open) menu.close();
+    panel.showModal();
+  }
+  document.querySelector('#account-open').onclick = openSettings;
+  document.querySelector('#account-nav')?.addEventListener('click', openSettings);
+});
+
+// Remember only work routes in this tab. Never restore another account's destination.
+document.addEventListener('DOMContentLoaded', () => {
+  if (window !== window.top) return;
+  const key = 'tracepilot.return.' + document.querySelector('#account-open .account-id').textContent;
+  const isWork = path => path === '/' || /^\/(sessions|storage)\/[a-f0-9-]{36}$/.test(path);
+  if (document.body.dataset.area === 'work') {
+    document.addEventListener('click', event => {
+      if (!event.target.closest('#account-panel a, #admin-console')) return;
+      const destination = isWork(location.pathname) ? location.pathname + location.search : '/';
+      try { sessionStorage.setItem(key, destination); } catch {}
+    });
+    return;
+  }
+  try {
+    const saved = sessionStorage.getItem(key);
+    if (!saved) return;
+    const destination = new URL(saved, location.origin);
+    if (destination.origin === location.origin && isWork(destination.pathname)) {
+      document.querySelector('.return-work').href = destination.href;
+    }
+  } catch {}
+});

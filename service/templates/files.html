@@ -1,7 +1,17 @@
 {% extends 'base.html' %}{% from 'user_picker.html' import picker with context %}{% block title %}{{store.name}}{% endblock %}{% block body %}
 {% set editable=store.role in ("owner","admin","editor") %}{% set manager=store.role in ("owner","admin") %}{% set can_delete=editable or g.is_admin %}
 <div class="explorer-head"><h1>{{store.name}}</h1>{% if store.role %}<small class="role-badge">{{ role_name(store.role) }}</small>{% endif %}{% if site_role() %}<small class="role-badge">{{ site_role() }}</small>{% endif %}<div class="explorer-head-actions">
-{% if manager %}<a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Clean up unreferenced files') }}</a>{% endif %}{% if editable %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>{{ tr('New chat in this space') }}</button></form>{% endif %}</div></div>
+{% if editable %}<a href="{{ url_for('workspace_memory', sid=store.id) }}">{{ tr('Workspace memory') }}</a><form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>{{ tr('New chat in this space') }}</button></form>{% endif %}</div></div>
+<div class="workspace-controls">
+{% if manager or g.is_admin %}<details class="workspace-sharing" {% if request.args.get('panel')=='settings' %}open{% endif %}><summary>{{ tr('Workspace settings') }}</summary>
+<div class="toolbar">{% if manager %}<a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Clean up unreferenced files') }}</a>{% endif %}
+{% if manager %}<button type="button" class="workspace-remove" data-return-to="{{ url_for('home', view='files') }}" aria-haspopup="dialog" data-url="{{url_for('delete_owned_storage',sid=store.id)}}" data-name="{{store.name}}" data-owner="{{store.owner_id}}">{{tr('Delete workspace')}}</button>{% endif %}</div>
+{% if manager and not g.is_admin %}<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_owned_storage',sid=store.id)}}">
+<label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details>{% endif %}
+{% if g.is_admin %}<nav class="toolbar"><a href="{{url_for('admin_storage')}}">{{ tr('Manage all storage') }}</a><span>{{ tr('Owner') }} {{store.owner_id}}</span>
+<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_storage',sid=store.id)}}">
+<label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details></nav>{% endif %}
+</details>{% endif %}
 {% if manager %}<details id="sharing" class="workspace-sharing" {% if request.args.get('panel')=='sharing' %}open{% endif %}><summary>{{ tr('Share workspace') }}</summary>
 <p>{{ tr('Viewers can view and download files. Editors can also modify files and run analyses.') }}</p>
 <form class="share-add" method="post" action="{{url_for('share_workspace',sid=store.id)}}">{{ picker('member') }}
@@ -15,20 +25,16 @@
 <button>{{ tr('Save permission') }}</button></form>
 <form method="post" action="{{url_for('share_workspace',sid=store.id)}}"><input type="hidden" name="member" value="{{grant.member_id}}"><button name="role" value="remove" aria-label="{{ tr('Remove access for {member}').format(member=grant.member_id) }}">{{ tr('Remove access') }}</button></form>
 </li>{% else %}<li>{{ tr('No one else has access yet.') }}</li>{% endfor %}</ul></details>
-{% elif store.role %}<p>{{ tr('Shared by {owner} · ').format(owner=store.owner_id) }}{{ role_name(store.role) }}</p>{% endif %}
-{% if manager and not g.is_admin %}<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_owned_storage',sid=store.id)}}">
-<label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details>{% endif %}
-{% if g.is_admin %}<nav class="toolbar"><a href="{{url_for('admin_storage')}}">{{ tr('Manage all storage') }}</a><span>{{ tr('Owner') }} {{store.owner_id}}</span>
-<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_storage',sid=store.id)}}">
-<label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details></nav>{% endif %}
-<form class="explorer-search" method="get"><input type="hidden" name="folder" value="{{folder}}"><input type="search" name="find" value="{{query}}" placeholder="{{ tr('Find files in all folders') }}" aria-label="{{ tr('Search workspace files') }}"><button>{{ tr('Search') }}</button></form>
+{% elif store.role %}<span>{{ tr('Owner') }} · {{store.owner_id}}</span>{% endif %}
+<form class="explorer-search" method="get"><input type="hidden" name="folder" value="{{folder}}"><input type="search" name="find" value="{{query}}" placeholder="{{ tr('Find files in all folders') }}" aria-label="{{ tr('Search workspace files') }}"><button>{{ tr('Search') }}</button></form></div>
+{% if manager %}{% include 'workspace_delete.html' %}{% endif %}
 {% if query %}<section class="file-results"><h2>{{ tr('Search results') }}</h2>{% for path in matches %}<a class="item" href="{{url_for('explore',sid=store.id,folder=path.rpartition('/')[0],select=path.rpartition('/')[2])}}">{{path}}</a>{% else %}<p>{{ tr('No matching files.') }}</p>{% endfor %}</section>{% endif %}
 <div class="toolbar file-navigation" aria-label="{{ tr('Folder navigation') }}">
 {% if editable %}<button type="button" id="back" title="{{ tr('Back') }}" aria-label="{{ tr('Back') }}">←</button><button type="button" id="forward" title="{{ tr('Forward') }}" aria-label="{{ tr('Forward') }}">→</button>{% endif %}
 {% if folder %}<a aria-label="{{ tr('Parent folder') }}" href="{{url_for('explore',sid=store.id,folder=folder.rpartition('/')[0])}}">{{ tr('↑ Parent') }}</a>{% endif %}
 <nav class="crumbs" aria-label="{{ tr('Current path') }}"><a href="{{url_for('explore',sid=store.id)}}">{{store.name}}</a>
 {% for part in folder.split('/') if folder %} › <a href="{{url_for('explore',sid=store.id,folder=folder.split('/')[:loop.index]|join('/'))}}">{{part}}</a>{% endfor %}</nav></div>
-<div class="toolbar file-actions">{% if store.role in ("owner","editor") %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><input type="hidden" name="reference"><button id="discuss-file" disabled>{{ tr('Chat about selected file') }}</button></form>{% endif %}{% if editable %}<button type="button" id="mkdir">{{ tr('New folder') }}</button>{% endif %}{% if can_delete %}<button type="button" id="open" disabled>{{ tr('Open') }}</button>{% endif %}{% if editable %}<button type="button" id="rename" disabled>{{ tr('Rename') }}</button>{% endif %}{% if can_delete %}<button type="button" id="delete" disabled>{{ tr('Delete') }}</button>{% endif %}{% if editable %}
+<div class="toolbar file-actions">{% if editable %}<form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><input type="hidden" name="reference"><button id="discuss-file" disabled>{{ tr('Chat about selected file') }}</button></form>{% endif %}{% if editable %}<button type="button" id="mkdir">{{ tr('New folder') }}</button>{% endif %}{% if can_delete %}<button type="button" id="open" disabled>{{ tr('Open') }}</button>{% endif %}{% if editable %}<button type="button" id="rename" disabled>{{ tr('Rename') }}</button>{% endif %}{% if can_delete %}<button type="button" id="delete" disabled>{{ tr('Delete') }}</button>{% endif %}{% if editable %}
 <button type="button" id="copy" disabled>{{ tr('Copy') }}</button><button type="button" id="cut" disabled>{{ tr('Cut') }}</button><button type="button" id="paste" disabled>{{ tr('Paste') }}</button>{% endif %}</div>
 <div class="browser-pane"><aside aria-label="{{ tr('Folder shortcuts') }}"><strong>{{ tr('Folder') }}</strong><a href="{{url_for('explore',sid=store.id)}}">{{store.name}}</a>{% for dir in root_dirs %}<a href="{{url_for('explore',sid=store.id,folder=dir.name)}}">— {{dir.name}}</a>{% endfor %}</aside>
 <div class="files scroll" data-store="{{store.id}}" data-folder="{{folder}}" role="region" aria-label="{{ tr('File list') }}">

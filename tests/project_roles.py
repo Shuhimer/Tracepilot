@@ -45,6 +45,14 @@ def main():
         assert b'id="sharing"' in client.get(loc, headers=manager).data
         assert b'id="sharing"' not in client.get(loc, headers=developer).data
 
+        for who in (owner, manager, developer, viewer, global_viewer, admin):
+            editable = who in (owner, manager, developer)
+            page = client.get(loc, headers=who).data
+            assert (b'id="delete-workspace"' in page) == (who in (owner, manager))
+            assert (b'id="discuss-file"' in page) == editable
+            assert ((loc + "/memory").encode() in page) == editable
+            assert client.get(loc + "/memory", headers=who).status_code == (200 if editable else 404)
+
         # Files: owner, project administrator and developer change them; viewers do not.
         def upload(who, filename):
             return client.post(loc + "/files", headers=who, data={"file": (BytesIO(b"x\n1\n"), filename)}).status_code

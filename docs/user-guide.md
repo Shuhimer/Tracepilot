@@ -4,7 +4,7 @@ English | [한국어](user-guide.ko.md)
 
 Upload files to a TracePilot workspace, analyze them in a conversation, and review and share the results. Available connections and features depend on your account permissions and administrator settings.
 
-You can also start a chat before choosing a workspace. If you upload files there, TracePilot creates or uses your personal chat-file workspace. The composer shows the destination. Uploading a file makes it available in the workspace; select it with `@` when the question needs to refer to it explicitly.
+You can also start a chat before choosing a workspace. If you upload files there, TracePilot creates or uses your personal chat-file workspace. The chat header shows the destination. Uploading a file makes it available in the workspace; select it with `@` when the question needs to refer to it explicitly.
 
 ## First analysis: sales CSV
 
@@ -24,7 +24,7 @@ Open a result filename with a preview or download the matching version. **View f
 
 ## Conversations and tabs
 
-Start questions that need no files with **New chat** on the left. The theme follows the system setting and can be changed to light or dark.
+Start questions that need no files with **New chat** on the left. Select **Personal settings** at the bottom of the sidebar or open your account at the top right. Here you can change the language and theme for this browser, open personal connections, manage skills and edit personal memory. The theme follows the system setting and can be changed to light or dark.
 
 The interface automatically selects English, Korean, or Japanese based on your browser language, falling back to English for other languages. You can choose a language with the selector; your choice is saved in that browser.
 
@@ -41,7 +41,7 @@ Enter sends a message; Shift+Enter or Alt+Enter inserts a newline. Type `/` for 
 | `/new` | New conversation |
 | `/help` | List commands |
 
-Use `@` to find files or available agents. You can also select the model and reasoning level above the composer and choose MCP and A2A connections in **Tool settings**. When an agent asks a question, answer with the choices or your own text.
+Use `@` to find files or available agents. You can also select the model and reasoning level in the composer and choose MCP and A2A connections in **Tool settings**. When an agent asks a question, answer with the choices or your own text.
 
 Use `+` at the top to add a conversation tab. Drag tabs between groups or to an edge to split the screen; drag to a group's center to merge. Closing a tab does not delete the conversation: reopen an unexpired conversation from **Chats**. On narrow screens, switch between **Chats** and **Preview**. Change the title using **Edit title** in the conversation.
 
@@ -63,7 +63,7 @@ At the start of each turn, the assistant is told which workspace files were adde
 
 ## Memory
 
-Save short notes in **My memory** so later runs start with them, for example the language and format you prefer or how a column should be read. **Personal** notes apply to all of your chats. Each workspace you can edit has its own notes that apply to every chat in that workspace; its editors and owner can add, change and delete them, and the note shows who added it. Each scope holds up to 4,000 characters, because every run carries all notes in its prompt. The current request and files take precedence over a note.
+Save short notes in **My memory** so later runs start with them, for example the language and format you prefer or how a column should be read. **Personal** notes apply to all of your chats. Open **Workspaces**, choose a workspace and select **Workspace memory** to manage shared notes. Each workspace you can edit has its own notes that apply to every chat in that workspace; its editors and owner can add, change and delete them, and the note shows who added it. Each scope holds up to 4,000 characters, because every run carries all notes in its prompt. The current request and files take precedence over a note.
 
 When you ask the assistant to remember something, or state a lasting preference, it proposes notes under its answer in **Review memory suggestions**. Edit a note, choose **My memory** or the chat's workspace, and save it. Nothing is saved until you do, and a saved suggestion is marked **Saved**. Losing edit permission on a workspace removes your access to its notes; the notes stay with the workspace and are deleted with it.
 
@@ -95,7 +95,7 @@ In **Share workspace**, search for a person, select the matching account, choose
 | Site-wide viewer | Read and download files in every workspace. Cannot change, delete or share anything and has no administrator pages. Configured by `VIEWER_USERS_JSON` |
 | Site administrator | View and download files in any workspace, delete files or whole workspaces, and manage shared connections. Administrators cannot upload, rename, move or copy files in a workspace they are not a member of |
 
-**Workspaces** shows the last activity in your browser’s time zone. Creating a space, opening it as a member, downloading a file, and changes to files, conversations, analyses or sharing update the time. Viewing the workspace list and background polling leave it unchanged. Owners can choose **Delete** beside their own workspace and confirm its name. Shared members can see the timestamp.
+**Workspaces** shows the last activity in your browser’s time zone. Creating a space, opening it as a member, downloading a file, and changes to files, conversations, analyses or sharing update the time. Viewing the workspace list and background polling leave it unchanged. Owners and project administrators can open **Workspace settings**, choose **Delete workspace** and confirm its name. Shared members can see the timestamp.
 
 For bulk cleanup, administrators enter an **Inactive for at least (days)** filter in **Manage all storage**, review the candidates and select up to 100. Confirm the selected count. Each workspace is checked again. The results show which were removed and which were skipped, including spaces used since the list was loaded or running a job. This is a manual operation. Existing workspaces begin their first observation window when migration 023 runs.
 
@@ -107,11 +107,16 @@ A space owner can inspect and select unused file versions for deletion under **C
 
 ## Connections
 
-Manage personal models and tools in **My connections**. Administrators manage connections available to all users in **Manage shared connections**. Choose a type, enter the required address, credentials or command, pass **Test connection**, and register it. MCP supports worker stdio commands, remote Streamable HTTP, and legacy HTTP + SSE. Personal remote MCP requires a public HTTPS address, and stdio commands must be installed in the worker image. Test again if the test expires or the configuration changes. Testing an A2A connection with a fixed capability actually invokes that capability.
+Manage personal models and tools in **My connections**. Administrators manage connections available to all users in **Admin console → Manage shared connections**. Choose a type, enter the required address, credentials or command, pass **Test connection**, and register it. MCP supports worker stdio commands, remote Streamable HTTP, and legacy HTTP + SSE. Personal remote MCP requires a public HTTPS address, and stdio commands must be installed in the worker image. Test again if the test expires or the configuration changes. Testing an A2A connection with a fixed capability actually invokes that capability.
+
+In the MCP or A2A dialog, select **?** next to the title to open **Setup guide and examples**. The instructions follow the selected transport. Select **Copy JSON** to copy the example. Press Esc to close the guide without closing the editor. To try the public example, switch to **View or edit JSON**, replace the configuration with the example and enter a display name. Keep keys outside JSON. When using Authorization, enter the key without the Bearer prefix. Public examples require outbound access and may have rate limits. On a closed network, use an approved internal shared connection.
+
+- **MCP** checks initialization and tool discovery. After saving the Context7 example, ask for the Flask `app.route` documentation to check a tool call.
+- **A2A** sends a real message and may run a configured capability. Choose a read-only operation. After saving the Immersive Commons example, select the agent with `@` and request its presentation list.
 
 ## Administrator system settings
 
-Open **System settings** in the sidebar to see the current number of running analyses, running MCP stdio connection tests, and queued jobs. **Maximum concurrent runtimes** sets their combined limit across all users. For example, with a limit of four, three analyses and one running connection test fill all four slots. Additional jobs wait for a slot. Lowering the limit lets existing jobs finish. Set it to zero to pause new starts during maintenance, then raise it to resume.
+Choose **Admin console → System settings → Overview** to see the current number of running analyses, running MCP stdio connection tests, and queued jobs. Under **Runtime limits**, **Maximum concurrent runtimes** sets their combined limit across all users. For example, with a limit of four, three analyses and one running connection test fill all four slots. Additional jobs wait for a slot. Lowering the limit lets existing jobs finish. Set it to zero to pause new starts during maintenance, then raise it to resume.
 
 Set the analysis and probe deadlines independently, in seconds. Longer analysis deadlines allow more time for large files and for users to answer extension dialogs. Shorter probe deadlines release capacity sooner when a test command stalls. Saved deadlines apply when new Kubernetes Jobs are created. If another administrator saves first, review the current values before saving again.
 
@@ -138,3 +143,9 @@ When profiles are available, select one in the chat composer before submitting a
 Ask the agent to restore dependencies from your manifests when needed. The runtime helper installs Python wheels and restores an npm lockfile without lifecycle scripts. Local npm dependencies and workspaces may require a project-local installation. See [runtime dependencies](runtime-dependencies.md) for details.
 
 Administrators can test the configured Python and npm registries from **System settings** by entering package names. The test uses a temporary runtime and the normal runtime capacity limit. The cluster operator configures the registries, certificates and network access as described in the [installation guide](install-minio.md). Runtime registry credentials accessible inside a worker are also accessible to code executed by that worker.
+
+In **System settings → Runtime profiles**, choose **Resource ranges** to set minimum and maximum CPU, memory, temporary storage and deadline values for all profiles. If existing profiles fall outside the new ranges, edit the listed profiles first. The ranges govern profile settings. A run without an applicable profile uses the deployment defaults.
+
+In **System settings → Package registries → Add registry**, enter an alias and edit or load a `pip.conf` or `.npmrc` file. Use the supported settings shown in the editor, up to 8 KiB of ASCII text, with an HTTPS URL and no credentials or comments. Enter a package available on the mirror, choose **Test connection**, then **Save**. Changes require another successful test. You can also add a registry while editing a profile. Unlink all profiles before deleting a registry. Operator-managed entries are read-only.
+
+Choose **Add profile**, enter a name and select the approved PyPI and npm registries independently. **System default** inherits the deployment setting for that package manager. **Disabled** sets pip to no-index mode or npm to offline mode. Installed packages remain available. Use cluster network policies to enforce isolation. Save and choose **Test** on the card to select this profile in diagnostics. The service assigns a UUID on creation. Open **Edit** to find the ID for an image mapping. Existing IDs stay valid.

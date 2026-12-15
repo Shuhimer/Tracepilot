@@ -33,6 +33,7 @@ def main():
         for preference, expected, message in (
             ("ja", "ja", "メッセージ"), ("en", "en", "Message"), ("auto", "ko", "메시지")
         ):
+            page.locator("#account-open").click()
             with page.expect_navigation():
                 page.locator("#ui-language").select_option(preference)
             assert page.locator("html").get_attribute("lang") == expected
@@ -201,6 +202,7 @@ def main():
         assert prompt.evaluate("element => document.activeElement === element")
         prompt.fill("")
         page.emulate_media(color_scheme="dark")
+        page.locator("#account-open").click()
         page.locator("#theme").select_option("system")
         dark=page.evaluate("getComputedStyle(document.body).backgroundColor")
         page.locator("#theme").select_option("light")

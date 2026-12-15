@@ -9,6 +9,21 @@
   const test=document.querySelector('#test-connection');
   const save=form.querySelector('[type=submit]');
   const status=document.querySelector('#test-status');
+  const help=dialog.querySelector('#connection-help');
+  if (help && form.elements.transport) {
+    const editor=form.querySelector('textarea');
+    function updateGuide(){
+      let method=form.elements.transport.value;
+      if (editor && !editor.disabled) {
+        try { method=JSON.parse(editor.value)?.type; } catch { method=null; }
+        if (method==='streamable-http') method='http';
+      }
+      for (const hint of help.querySelectorAll('[data-method]')) hint.hidden=hint.dataset.method!==method;
+    }
+    form.addEventListener('input',updateGuide);
+    help.addEventListener('toggle',updateGuide);
+    updateGuide();
+  }
   let generation=0;
   function tell(message,error=false){
     status.textContent=message;status.dataset.error=String(error);
@@ -47,7 +62,11 @@
       }
       if(attempt!==generation) return;
       if(state!=='passed') throw Error(window.tpText("Could not complete the test. Check the worker status, command and arguments."));
-      form.elements.proof.value=probe.id;save.disabled=false;tell(window.tpText("Test passed · You can save now."));
+      form.elements.proof.value=probe.id;
+      save.disabled=false;
+      const kind=form.elements.kind.value;
+      tell(window.tpText(kind==='servers' ? "MCP tool list received. You can save now." :
+        kind==='agents' ? "A2A response received. You can save now." : "Test passed · You can save now."));
     } catch(error){if(attempt===generation) tell(error.message,true);}
     finally{if(attempt===generation) test.disabled=false;}
   };

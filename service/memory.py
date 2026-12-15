@@ -86,10 +86,11 @@ def ensure_capacity(c, storage, body, replacing=None):
 
 def editable_storage(c, storage):
     """Editors and owners manage workspace notes; the lock orders this with revocation."""
-    c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE", (storage,))
-    if not c.execute("""SELECT 1 FROM workspace_access WHERE storage_id=%s AND member_id=%s
+    store = c.execute("SELECT id,name FROM personal_storage WHERE id=%s FOR SHARE", (storage,)).fetchone()
+    if not store or not c.execute("""SELECT 1 FROM workspace_access WHERE storage_id=%s AND member_id=%s
             AND role IN ('editor','admin','owner')""", (storage, g.owner)).fetchone():
         abort(404)
+    return store
 
 
 def parse_uuid(value):
@@ -99,30 +100,30 @@ def parse_uuid(value):
         abort(400)
 
 
-def init_app(app, db, visible_stores):
+def init_app(app, db):
+    @app.route("/storage/<uuid:sid>/memory", methods=["GET", "POST"], endpoint="workspace_memory")
     @app.route("/settings/memory", methods=["GET", "POST"])
-    def manage_memory():
+    def manage_memory(sid=None):
         with db() as c:
             if request.method == "GET":
-                personal = c.execute("""SELECT id,body,source_run_id FROM memory_note
-                    WHERE storage_id IS NULL AND author_id=%s ORDER BY created_at,id""", (g.owner,)).fetchall()
-                spaces = [store for store in visible_stores(c) if store["role"] in ("editor", "admin", "owner")]
-                notes = {}
-                if spaces:
-                    for row in c.execute("""SELECT id,storage_id,author_id,body FROM memory_note
-                            WHERE storage_id=ANY(%s::uuid[]) ORDER BY created_at,id""", ([s["id"] for s in spaces],)):
-                        notes.setdefault(row["storage_id"], []).append(row)
-                for store in spaces:
-                    store["notes"] = notes.get(store["id"], [])
-                    store["chars"] = sum(len(note["body"]) for note in store["notes"])
-                return render_template("memory.html", personal=personal, spaces=spaces, budget=SCOPE_CHARS,
-                                       personal_chars=sum(len(note["body"]) for note in personal),
+                store = editable_storage(c, sid) if sid else None
+                if store:
+                    notes = c.execute("""SELECT id,author_id,body FROM memory_note
+                        WHERE storage_id=%s ORDER BY created_at,id""", (sid,)).fetchall()
+                else:
+                    notes = c.execute("""SELECT id,body FROM memory_note
+                        WHERE storage_id IS NULL AND author_id=%s ORDER BY created_at,id""", (g.owner,)).fetchall()
+                return render_template("memory.html", store=store, current=store, notes=notes, budget=SCOPE_CHARS,
+                                       view="files" if store else "memory",
+                                       used=sum(len(note["body"]) for note in notes),
                                        notice=tr(request.args["notice"]) if request.args.get("notice") in
                                        ("Note saved.", "Note deleted.") else None)
 
             action = request.form.get("action")
             scope = request.form.get("scope", "personal")
             storage = None if scope == "personal" else parse_uuid(scope)
+            if sid and storage != sid:
+                abort(404)
             if storage:
                 editable_storage(c, storage)
             if action == "save":
@@ -185,4 +186,6 @@ def init_app(app, db, visible_stores):
                 notice = "Note deleted."
             else:
                 abort(400)
+        if storage:
+            return redirect(url_for("workspace_memory", sid=storage, notice=notice))
         return redirect(url_for("manage_memory", notice=notice))

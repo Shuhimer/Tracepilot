@@ -3,6 +3,7 @@ import base64
 import json
 import hashlib
 from .file_limits import FILE_LIMIT, IO_CHUNK
+from .runtime_registries import validate_content
 from .i18n import tr, set_language, get_language
 import logging
 from .pi_rpc import PiRun, RunFailure
@@ -77,7 +78,46 @@ def package_path(source, target):
     return target/"node_modules"/name
 
 
-def agent_environment(directory, shared_cache=Path("/opt/tracepilot/package-cache"), *, timeout=120):
+def package_configuration(env, directory, candidate=None):
+    """Write approved files into the execution's private HOME and reset site overrides."""
+    disabled = set()
+    for manager in ("pip", "npm"):
+        content = env.pop("TRACEPILOT_" + manager.upper() + "_CONFIG", None)
+        if candidate:
+            content = candidate["content"] if candidate["kind"] == manager else "!disabled"
+        if content is None:
+            continue
+        prefix = "PIP_" if manager == "pip" else "NPM_CONFIG_"
+        for name in list(env):
+            if name.upper().startswith(prefix) and name not in {
+                    "PIP_CERT", "PIP_CACHE_DIR", "NPM_CONFIG_CACHE", "NPM_CONFIG_PREFIX"}:
+                del env[name]
+        if content == "!disabled":
+            disabled.add(manager)
+            if manager == "pip":
+                env.update(PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX="1")
+            else:
+                env.update(NPM_CONFIG_USERCONFIG=os.devnull, NPM_CONFIG_OFFLINE="true")
+            continue
+        url = validate_content(manager, content)
+        path = directory / ("pip.conf" if manager == "pip" else ".npmrc")
+        with path.open("x", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(content)
+        if manager == "pip":
+            env.update(PIP_CONFIG_FILE=str(path), PIP_INDEX_URL=url)
+            if candidate:
+                for line in content.splitlines():
+                    key, sep, value = line.partition("=")
+                    if sep:
+                        env["PIP_" + key.strip().upper().replace("-", "_")] = value.strip()
+        else:
+            env.update(NPM_CONFIG_USERCONFIG=str(path), NPM_CONFIG_REGISTRY=url,
+                       NPM_CONFIG_GLOBALCONFIG=str(directory / "empty-global-npmrc"))
+    return disabled
+
+
+def agent_environment(directory, shared_cache=Path("/opt/tracepilot/package-cache"), *, timeout=120, candidate=None):
     """Create disposable package installation locations outside the workspace."""
     directory = Path(directory)
     venv = directory / "venv"
@@ -105,11 +145,12 @@ def agent_environment(directory, shared_cache=Path("/opt/tracepilot/package-cach
     # Never let an untrusted run write to a cache used by another run.
     # Wheels can be read in place. npm needs a writable cache, so seed a
     # private copy rather than pointing npm at the shared volume.
+    disabled = package_configuration(env, directory, candidate)
     wheels = shared_cache / "wheels"
-    if wheels.is_dir():
+    if not candidate and "pip" not in disabled and wheels.is_dir():
         env["PIP_FIND_LINKS"] = " ".join(filter(None, [str(wheels), env.get("PIP_FIND_LINKS")]))
     npm_cache = shared_cache / "npm-cache"
-    if npm_cache.is_dir():
+    if not candidate and "npm" not in disabled and npm_cache.is_dir():
         target = directory / "cache" / "npm"
         try:
             temporary_mib = int(env.get("TRACEPILOT_TEMPORARY_MIB", "512"))

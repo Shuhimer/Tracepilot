@@ -11,9 +11,9 @@ from smoke import app, db
 def main():
     client = app.test_client()
     assert client.get('/admin/runtime-usage', headers=auth('alice')).status_code == 403
-    profile={'id':'usage-test','name':'Monitoring fixture','cpu_millis':1500,'memory_mib':3072,
+    profile={'name':'Monitoring fixture','cpu_millis':1500,'memory_mib':3072,
              'temporary_mib':2048,'timeout_seconds':900,'is_default':True}
-    assert client.post('/admin/runtime-profiles', json=profile, headers=auth('operator')).status_code == 200
+    profile_id = client.post('/admin/runtime-profiles', json=profile, headers=auth('operator')).json['profile']['id']
     with db() as c:
         storage=c.execute("INSERT INTO personal_storage(owner_id,name) VALUES ('alice','Usage') RETURNING id").fetchone()['id']
         sid=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES ('alice',%s) RETURNING id", (storage,)).fetchone()['id']
@@ -27,7 +27,7 @@ def main():
     assert result.status_code==200
     usage=result.get_json()
     assert usage['period_hours']==24
-    row=next(p for p in usage['profiles'] if p['id']=='usage-test')
+    row=next(p for p in usage['profiles'] if p['id']==profile_id)
     assert (row['queued'],row['running'],row['succeeded'],row['completed_samples']) == (1,1,1,1)
     assert row['run_seconds']==60
     assert row['active_cpu_limit_millis']==1500
@@ -43,14 +43,14 @@ def main():
     with patch.dict('os.environ', {'RUNTIME_METRICS_ENABLED':'true'}), patch.object(runtime_metrics.client,'CustomObjectsApi',return_value=metrics):
         runtime_metrics.collect(core,'analysis-runs',force=True)
     usage=client.get('/admin/runtime-usage',headers=auth('operator')).get_json()
-    row=next(p for p in usage['profiles'] if p['id']=='usage-test')
+    row=next(p for p in usage['profiles'] if p['id']==profile_id)
     assert usage['metrics']['status']=='available'
     assert row['metrics_samples']==1 and row['actual_cpu_millis']==250 and row['actual_memory_mib']==1536
     assert row['metrics_sampled_at']
     with db() as c:
         c.execute("UPDATE runtime_metrics_sample SET sampled_at=now()-interval '91 seconds'")
     expired=client.get('/admin/runtime-usage',headers=auth('operator')).get_json()
-    expired_row=next(p for p in expired['profiles'] if p['id']=='usage-test')
+    expired_row=next(p for p in expired['profiles'] if p['id']==profile_id)
     assert expired_row['metrics_samples']==0 and expired_row['actual_cpu_millis'] is None
     with db() as c:
         c.execute("UPDATE runtime_metrics_state SET checked_at=now()-interval '91 seconds'")
@@ -59,13 +59,13 @@ def main():
     with patch.dict('os.environ', {'RUNTIME_METRICS_ENABLED':'true'}), patch.object(runtime_metrics.client,'CustomObjectsApi',return_value=metrics):
         runtime_metrics.collect(core,'analysis-runs',force=True)
     mismatched=client.get('/admin/runtime-usage',headers=auth('operator')).get_json()
-    mismatched_row=next(p for p in mismatched['profiles'] if p['id']=='usage-test')
+    mismatched_row=next(p for p in mismatched['profiles'] if p['id']==profile_id)
     assert mismatched['metrics']['status']=='available' and mismatched_row['metrics_samples']==0
     with patch.dict('os.environ', {'RUNTIME_METRICS_ENABLED':'true'}), patch.object(runtime_metrics.client,'CustomObjectsApi',side_effect=RuntimeError('missing metrics API')):
         runtime_metrics.collect(core,'analysis-runs',force=True)
     usage=client.get('/admin/runtime-usage',headers=auth('operator')).get_json()
     assert usage['metrics']['status']=='unavailable'
-    row=next(p for p in usage['profiles'] if p['id']=='usage-test')
+    row=next(p for p in usage['profiles'] if p['id']==profile_id)
     assert row['actual_cpu_millis'] is None and row['metrics_samples']==0
     print('Runtime monitoring passed')
 

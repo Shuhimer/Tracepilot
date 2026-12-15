@@ -129,6 +129,42 @@ ConfigMaps and Runtime environment variables are visible to code executed in the
 
 After deployment, run a representative analysis that installs a small approved package from each configured mirror. Inspect the job's Pod events and logs if DNS, TLS or network access fails. An image built with required packages remains useful when the registry is unavailable. Package installations use temporary job storage and must fit the configured disk and execution limits.
 
+### Choose registries per runtime profile
+
+Create one ConfigMap for each approved mirror in the run namespace, with the same keys as above. Add the following entry to the installer’s `env` object. For a manual installation, set the decoded JSON string as `RUNTIME_REGISTRIES_JSON` in `analysis-config`.
+
+```json
+{
+  "RUNTIME_REGISTRIES_JSON": "{\"pip\":{\"science\":\"pip-science\",\"general\":\"pip-general\"},\"npm\":{\"frontend\":\"npm-frontend\"}}"
+}
+```
+
+Redeploy both web and controller. In **System settings → Runtime profiles**, select the pip and npm aliases independently. For example, choosing `science` mounts `pip.conf` from `pip-science`. Leaving npm at the deployment default keeps `RUNTIME_NPM_CONFIG_MAP`. An empty catalog leaves both deployment defaults available. Aliases use 1–64 ASCII letters, digits, dots, underscores or hyphens and must start with a letter or digit.
+
+Runs and diagnostic jobs resolve the saved aliases when a Job is created. To retire a mirror, update profiles and drain queued jobs before removing the alias. A missing alias fails the job without falling back to another mirror. The CA bundle, shared package cache and network policy still apply across profiles. Use aliases to configure package tools and cluster policies to enforce destination access.
+
+### Add a registry from System settings
+
+An administrator can also create a registry by providing a unique alias and the contents of a `pip.conf` or `.npmrc` file. Test the configuration with a known package and save it after the installation succeeds. Candidate tests use the default worker and bypass the shared cache. The pip test requires a binary wheel and skips dependencies. The npm test disables lifecycle scripts. Run a profile diagnostic to check the complete installation with the selected worker image.
+
+```ini
+[global]
+index-url = https://packages.example.internal/pypi/simple/
+timeout = 30
+retries = 2
+```
+
+```ini
+registry=https://packages.example.internal/npm/
+strict-ssl=true
+audit=false
+fund=false
+```
+
+The editor accepts up to 8192 ASCII characters. Use one setting per line with no comments or indentation. pip requires `[global]` and `index-url`. Optional keys include `timeout` (1–600 seconds), `retries` (0–10) and `disable-pip-version-check` (true or false). npm requires `registry` and also accepts `strict-ssl=true`, `audit` and `fund` (true or false), `fetch-timeout` (1–600000 ms) and `fetch-retries` (0–10). Use an HTTPS address without embedded credentials, query or fragment. Keep authentication at the package gateway. File contents are stored in PostgreSQL and exposed to the worker. Use separate aliases for deployment and administrator entries to prevent conflicts.
+
+Each new submission captures administrator-managed file contents. The worker creates private files in its temporary directory. Selecting **Disabled** suppresses the inherited mirror and automatic cache usage for that package manager. It sets `PIP_NO_INDEX=1` or `NPM_CONFIG_OFFLINE=true`. Runtime code can override package manager defaults. Restrict network access separately.
+
 ## Large files
 
 Uploads are limited to 1 GiB per file. The browser sends large files in separate requests. Web spools multipart files to temporary disk and copies them to PVC or uses S3 multipart upload. The web Pod's temporary disk needs free space for the sum of large files being transferred concurrently. The installer-generated Ingress sets the ingress-nginx body size to 1025m and disables request buffering. Configure body size and time limits for other Ingresses or upstream proxies.
@@ -194,4 +230,4 @@ To enable in-service current CPU and memory measurements, install Metrics Server
 
 ## Runtime rollout
 
-Apply migrations 030 and 032 before rolling out the matching web and controller images. Update the worker image and refresh Ingress to include `/runtime-profiles`. Set `env.RUNTIME_PACKAGE_CACHE_PVC` to the name of a curated, read-only cache claim in the run namespace if needed. See [cache layout and size limits](runtime-dependencies.md) and [approved images and environment variables](offline-build.md). A cache hit can satisfy a package installation test without contacting the registry. To verify registry access, test an approved package absent from the cache.
+Apply migrations 030, 032, 033 and 034 before rolling out the matching web and controller images. Update the worker image and refresh Ingress to include `/runtime-profiles`. Set `env.RUNTIME_PACKAGE_CACHE_PVC` to the name of a curated, read-only cache claim in the run namespace if needed. See [cache layout and size limits](runtime-dependencies.md) and [approved images and environment variables](offline-build.md). A cache hit can satisfy a profile installation test without contacting the registry. To verify registry access, test an approved package absent from the cache.

@@ -12,15 +12,6 @@ body{font-family:var(--font-ui)}
 .welcome h2{font-size:clamp(1.5rem,2.8vw,2.35rem);letter-spacing:-.06em;line-height:1.25;margin:0}
 .welcome p{color:var(--muted)}
 #chat-workbench .terminal{font:inherit}
-#chat-workbench #compose{padding:12px 16px 8px;border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:0 4px 24px #0000000d;bottom:10px;z-index:1}
-#chat-workbench #compose textarea{
-  border:1px solid color-mix(in srgb,var(--line) 72%,var(--muted));border-radius:8px;
-  background:color-mix(in srgb,var(--panel) 75%,var(--soft));padding-inline:12px
-}
-#chat-workbench #compose textarea:focus-visible{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
-#compose .compose-tools{display:flex;gap:4px;align-items:center}
-.compose-tools button{background:var(--soft);border:0;border-radius:8px;color:var(--ink)}
-#compose footer{padding:6px 0 0}#compose footer>button{border-radius:12px;white-space:nowrap}
 #suggestions{max-height:240px;overflow:auto;border-bottom:1px solid var(--line);padding:6px;font-size:.9rem}
 #suggestions button{width:100%;text-align:left;border:0;background:transparent;overflow-wrap:anywhere}
 #suggestions .active,#suggestions button:hover{background:var(--soft)}
@@ -32,13 +23,11 @@ body{font-family:var(--font-ui)}
 .upload-box{display:grid;gap:10px;padding:16px;border:1px dashed var(--line);border-radius:12px}
 .upload-choices{display:flex;gap:8px;flex-wrap:wrap}.upload-choices label{position:relative;border:1px solid var(--line);border-radius:8px;padding:6px 14px;cursor:pointer}
 .upload-choices input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.upload-choices label:focus-within{outline:2px solid var(--accent)}
-.upload-box>button{justify-self:start}#chat-upload{width:min(420px,92vw)}#chat-upload>button{margin-top:12px}
+.upload-box>button{justify-self:start}#chat-upload{width:min(42rem,94vw);overflow-wrap:anywhere}#chat-upload>button{margin-top:12px}
 @media(max-width:720px){
  #compose-keys{display:none}.welcome{margin:12vh auto 22px}
 }
 
-#compose .compose-tools button{white-space:nowrap}
-#compose footer{flex-wrap:wrap}#compose footer>button{margin-left:auto}
 @media(min-width:1051px){#chat-workbench:has(#artifact-panel:not([hidden])) #compose-keys{display:none}}
 .explorer-search{display:flex;gap:8px}.explorer-search input[type=search]{flex:1;max-width:36rem}.file-results{max-height:35vh;overflow:auto}
 .connection-list details{border-top:1px solid var(--line);padding:10px 0}
@@ -46,15 +35,16 @@ body{font-family:var(--font-ui)}
 .connection-list label:has(input:not([type=checkbox])){display:grid;width:min(100%,36rem)}
 
 
-.prompt-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:0 0 8px}
-#compose .prompt-options label{align-items:center;gap:5px;font-size:.82rem;color:var(--muted)}
-.prompt-options select{color:var(--ink);background:var(--soft);border:0;border-radius:7px;padding:4px 6px;max-width:min(34ch,65vw);text-overflow:ellipsis}
-#tool-dialog,#title-dialog{width:min(26rem,92vw);max-height:80vh;overflow:auto}
-#tool-dialog h2{margin:0 0 12px}#tool-dialog fieldset{margin:12px 0;border:1px solid var(--line);border-radius:8px}
+#title-dialog{width:min(34rem,94vw)}
+#tool-dialog{width:min(48rem,94vw)}
+#tool-dialog[open]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:12px}
+#tool-dialog :is(h2,footer,#skills-settings){grid-column:1/-1}
+#tool-dialog fieldset{min-width:0}
+#tool-dialog h2{margin:0 0 12px}#tool-dialog fieldset{margin:0;border:1px solid var(--line);border-radius:8px}
 #tool-dialog label,#title-dialog label{display:block;padding:4px;overflow-wrap:anywhere}
 #title-dialog input{width:100%}#tool-dialog footer,#title-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .chat-heading h1{overflow-wrap:anywhere}.chat-heading>div{min-width:0;flex-wrap:wrap}
-.prompt-options #open-tools,#edit-title{font-size:.82rem}
+#edit-title{font-size:.82rem}
 .connections{padding-block:8px}.connections h1{margin:14px 0 6px}
 .connections-head,.connection-actions,.argument-row{display:flex;align-items:center;gap:12px}
 .connections-head{justify-content:space-between}.connections-head p{margin:0;color:var(--muted)}
@@ -101,12 +91,6 @@ body{font-family:var(--font-ui)}
 #mobile-navigation .history{max-height:none}
 #mobile-navigation button{min-height:40px}
 #chat-workbench .welcome h2{font-size:clamp(1.55rem,2.6vw,2.3rem);letter-spacing:-.05em}
-#chat-workbench #compose{border-radius:14px;box-shadow:0 3px 16px #0000000a}
-#chat-workbench #compose textarea{background:var(--input);border-color:var(--input-line);padding-block:8px;min-height:calc(1lh + 18px);max-height:calc(10lh + 18px)}
-#compose:focus-within{border-color:var(--muted)}
-#compose footer>button{border-radius:8px;font-weight:650}
-#compose .prompt-options select{border:1px solid var(--input-line);background:var(--input)}
-#compose .prompt-options{gap:6px 10px}
 #artifact-panel>header{border-bottom:1px solid var(--line);padding-bottom:10px}
 @media(max-width:720px){
  #nav-toggle{display:inline-grid;place-items:center;width:40px;height:40px;font-size:1.15rem;background:transparent;border:0}

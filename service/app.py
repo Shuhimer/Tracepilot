@@ -170,7 +170,7 @@ def role_labels():
 
 @app.context_processor
 def page_sidebar():
-    if request.endpoint not in {"explore","admin_storage","delete_inactive_storage","published","manage_connections","manage_skills","manage_memory","system_settings_page"}: return {}
+    if request.endpoint not in {"explore","published","workspace_memory"}: return {}
     with db() as c:
         return {"sidebar_spaces":visible_stores(c),
                 "sessions":recent_sessions(c)}
@@ -238,7 +238,7 @@ def visible_stores(c):
                         WHERE a.member_id IS NOT NULL OR %s ORDER BY s.name,s.id""",(g.owner,g.is_viewer)).fetchall()
 
 
-memory.init_app(app, db, visible_stores)
+memory.init_app(app, db)
 
 
 def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=False,read_lock=False,admin_delete=False):
@@ -1169,6 +1169,13 @@ class DocumentRenderer(mistune.HTMLRenderer):
 
 
 markdown_preview=mistune.create_markdown(renderer=DocumentRenderer(escape=True),plugins=["table","strikethrough"])
+
+
+@app.template_filter("guide_markdown")
+def guide_markdown(source):
+    """Render bundled guide text with the same escaping as document previews."""
+    from markupsafe import Markup
+    return Markup(markdown_preview(str(source)))
 
 
 @app.template_filter("chat_markdown")

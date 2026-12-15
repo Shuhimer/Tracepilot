@@ -1,9 +1,15 @@
-{% extends 'base.html' %}{% block title %}{{ tr('System settings') }}{% endblock %}{% block body %}
+{% extends 'base.html' %}
+{% from 'setup_guide.html' import setup_guide with context %}
+{% block title %}{{ tr('System settings') }}{% endblock %}{% block body %}
 <div class="system-settings">
 <h1>{{ tr('System settings') }}</h1>
-<p>{{ tr('Manage runtime capacity and deadlines for all users.') }}</p>
-{% if saved %}<p class="settings-notice" role="status">{{ tr('System settings saved.') }}</p>{% endif %}
-{% if error %}<p class="settings-error" role="alert">{{ error }}</p>{% endif %}
+<nav class="system-nav" aria-label="{{ tr('System settings') }}">
+<a href="#overview">{{ tr('Overview') }}</a>
+<a href="#limits">{{ tr('Runtime limits') }}</a>
+<a href="#profiles">{{ tr('Runtime profiles') }}</a>
+<a href="#registries">{{ tr('Package registries') }}</a>
+</nav>
+<div id="overview" class="system-panel">
 <section aria-labelledby="capacity-heading">
 <h2 id="capacity-heading">{{ tr('Runtime capacity') }}</h2>
 <p>{{ tr('Analysis jobs and MCP stdio connection tests share the same runtime slots.') }}</p>
@@ -13,7 +19,7 @@
 <div class="runtime-usage-header"><div><h2 id="runtime-usage-heading">{{ tr('Runtime usage') }}</h2>
 <p>{{ tr('Current queued and running jobs, with completed jobs from the past 24 hours. Limits and measured usage are shown separately.') }}</p></div><button type="button" id="runtime-usage-refresh">{{ tr('Refresh') }}</button></div>
 <p id="runtime-usage-status" role="status" aria-live="polite"></p><p id="runtime-metrics-status"></p>
-<div class="scroll"><table><thead><tr>
+<div class="scroll" hidden><table><thead><tr>
 <th scope="col">{{ tr('Runtime profile') }}</th><th scope="col">{{ tr('Queued') }}</th><th scope="col">{{ tr('Running') }}</th><th scope="col">{{ tr('Succeeded') }}</th><th scope="col">{{ tr('Failed') }}</th><th scope="col">{{ tr('Canceled') }}</th><th scope="col">{{ tr('Completed runtime') }}</th><th scope="col">{{ tr('Active CPU limit') }}</th><th scope="col">{{ tr('Active memory limit') }}</th><th scope="col">{{ tr('Measured CPU') }}</th><th scope="col">{{ tr('Measured memory') }}</th><th scope="col">{{ tr('Measured pods') }}</th>
 </tr></thead><tbody id="runtime-usage-rows"></tbody></table></div></section>
 {% if startups %}
@@ -27,31 +33,62 @@
 {% if timing.samples %}<p>{{ tr('Median times in seconds. Successful runs measured in the past 24 hours: {count}.').format(count=timing.samples) }}</p>
 <dl class="system-counts">{% for key,label in [('queue','Queue wait'),('startup','Worker startup'),('preparation','Workspace preparation'),('first_text','Submission to first response'),('saving','Saving results')] %}<div><dt>{{ tr(label) }}</dt><dd>{{ '%.1f'|format(timing[key]) if timing[key] is not none else '—' }}</dd></div>{% endfor %}</dl>
 {% else %}<p>{{ tr('Timing appears after a measured run succeeds.') }}</p>{% endif %}</section>
-<form method="post" class="system-settings-form">
+</div>
+<div id="limits" class="system-panel">
+<p>{{ tr('Manage runtime capacity and deadlines for all users.') }}</p>
+{% if saved %}<p class="settings-notice" role="status">{{ tr('System settings saved.') }}</p>{% endif %}
+{% if error %}<p class="settings-error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="#limits" class="system-settings-form">
 <input type="hidden" name="revision" value="{{ revision }}">
 <section aria-labelledby="limits-heading"><h2 id="limits-heading">{{ tr('Runtime limits') }}</h2>
 <p>{{ tr('Deadlines apply when a job is created. Changing a deadline does not change existing jobs.') }}</p>
-{% for key, label, help in [('max_runtimes', 'Maximum concurrent runtimes', 'Set to 0 to pause new jobs while running jobs finish. Increase the limit to resume.'), ('analysis_timeout_seconds', 'Analysis deadline (seconds)', 'Time allowed for a new analysis job.'), ('probe_timeout_seconds', 'MCP test deadline (seconds)', 'Applies to MCP stdio connection tests that start a sandbox.')] %}
+<div class="profile-fields">{% for key, label, help in [('max_runtimes', 'Maximum concurrent runtimes', 'Set to 0 to pause new jobs while running jobs finish. Increase the limit to resume.'), ('analysis_timeout_seconds', 'Analysis deadline (seconds)', 'Time allowed for a new analysis job.'), ('probe_timeout_seconds', 'MCP test deadline (seconds)', 'Applies to MCP stdio connection tests that start a sandbox.')] %}
 <div class="system-field"><label for="{{ key }}">{{ tr(label) }}</label><input id="{{ key }}" name="{{ key }}" type="number" required step="1" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" value="{{ values[key] }}" aria-describedby="{{ key }}-help"><small id="{{ key }}-help">{{ tr(help) }} {{ tr('Allowed range:') }} {{ limits[key][0] }}–{{ limits[key][1] }}</small></div>
-{% endfor %}
+{% endfor %}</div>
 <button type="submit">{{ tr('Save settings') }}</button></section></form>
+</div>
+<div id="profiles" class="system-panel">
+{% set resources=[('cpu_millis','CPU (millicores)'),('memory_mib','Memory (MiB)'),('temporary_mib','Temporary storage (MiB)'),('timeout_seconds','Deadline (seconds)')] %}
 <section id="runtime-profiles" aria-labelledby="profiles-heading">
-<h2 id="profiles-heading">{{ tr('Runtime profiles') }}</h2>
-<p>{{ tr('Choose resource limits available to users. Changes apply to new runs.') }}</p>
+<div class="profile-toolbar"><h2 id="profiles-heading">{{ tr('Runtime profiles') }}</h2>
+<button type="button" id="bounds-open" disabled>{{ tr('Resource ranges') }}</button>
+<button type="button" id="profile-add" disabled>{{ tr('Add profile') }}</button></div>
 <div id="profile-list" aria-live="polite"></div>
-<button type="button" id="profile-add">{{ tr('Add profile') }}</button>
 <p id="profile-status" role="status"></p>
+<dialog id="bounds-dialog" aria-labelledby="bounds-title">
+<form id="bounds-form">
+<div class="guide-heading"><h2 id="bounds-title">{{ tr('Resource ranges') }}</h2>{{ setup_guide('bounds') }}</div>
+<p>{{ tr('All saved profiles must fit these ranges. Queued runs keep their original limits.') }}</p>
+<div class="bounds-grid">
+<span></span><strong>{{ tr('Minimum') }}</strong><strong>{{ tr('Maximum') }}</strong>
+{% for key,label in resources %}
+<div>{{ tr(label) }}<small data-range="{{key}}"></small></div>
+{% for side in ['Minimum','Maximum'] %}
+<input aria-label="{{tr(label)}} · {{tr(side)}}" name="{{key}}_{{loop.index0}}" type="number" required step="1">
+{% endfor %}
+{% endfor %}
+</div>
+<p id="bounds-error" role="alert"></p>
+<footer><button type="button" id="bounds-cancel">{{ tr('Cancel') }}</button><button type="submit">{{ tr('Save ranges') }}</button></footer>
+</form></dialog>
 <dialog id="profile-dialog" aria-labelledby="profile-dialog-title">
 <form id="profile-form">
-<h2 id="profile-dialog-title">{{ tr('Runtime profile') }}</h2>
+<div class="guide-heading"><h2 id="profile-dialog-title">{{ tr('Runtime profile') }}</h2>{{ setup_guide('profile') }}</div>
+<small id="profile-id" hidden></small>
+<div class="profile-toolbar"><label>{{ tr('Name') }}<input name="name" required maxlength="80" autofocus></label>
+<label class="profile-default"><input type="checkbox" name="is_default"> {{ tr('Use as default profile') }}</label></div>
+<div class="profile-fields profile-resources">
+{% for key,label in resources %}
+<label>{{ tr(label) }}<input type="number" name="{{key}}" step="1" required><small data-range="{{key}}"></small></label>
+{% endfor %}
+</div>
+<fieldset><legend>{{ tr('Package registries') }}</legend>
 <div class="profile-fields">
-<label>{{ tr('Profile ID') }}<input name="id" required maxlength="48" pattern="[a-z0-9][a-z0-9-]*" autocomplete="off"><small>{{ tr('Lowercase letters, numbers and hyphens.') }}</small></label>
-<label>{{ tr('Name') }}<input name="name" required maxlength="80"></label>
-<label>{{ tr('CPU (millicores)') }}<input type="number" name="cpu_millis" min="100" max="64000" step="1" required></label>
-<label>{{ tr('Memory (MiB)') }}<input type="number" name="memory_mib" min="256" max="262144" step="1" required></label>
-<label>{{ tr('Temporary storage (MiB)') }}<input type="number" name="temporary_mib" min="512" max="262144" step="1" required></label>
-<label>{{ tr('Deadline (seconds)') }}<input type="number" name="timeout_seconds" min="1" max="86400" step="1" required></label>
-</div><label class="profile-default"><input type="checkbox" name="is_default"> {{ tr('Use as default profile') }}</label>
+<label>PyPI<select name="pip_registry"></select></label>
+<label>npm<select name="npm_registry"></select></label>
+</div>
+<div class="profile-toolbar" id="profile-registry-note"><small>{{ tr('Disabled keeps the package manager offline. Local packages remain available.') }}</small><button type="button" id="profile-add-registry">{{ tr('Add registry') }}</button></div>
+</fieldset>
 <fieldset class="profile-workspaces"><legend>{{ tr('Workspace access') }}</legend>
 <label><input type="radio" name="workspace_scope" value="all" checked> {{ tr('All workspaces') }}</label>
 <label><input type="radio" name="workspace_scope" value="selected"> {{ tr('Selected workspaces') }}</label>
@@ -63,6 +100,14 @@
 </div></fieldset><p id="profile-error" role="alert"></p>
 <footer><button type="button" id="profile-cancel">{{ tr('Cancel') }}</button><button type="submit">{{ tr('Save') }}</button></footer>
 </form></dialog></section>
+</div>
+<div id="registry-manager">
+<div id="registries" class="system-panel">
+<section aria-labelledby="registries-title">
+<div class="profile-toolbar"><h2 id="registries-title">{{ tr('Package registries') }}</h2>
+<button type="button" id="registry-add">{{ tr('Add registry') }}</button></div>
+<div id="registry-list"></div><p id="registry-status" role="status"></p>
+</section>
 <section aria-labelledby="diagnostics-heading"><h2 id="diagnostics-heading">{{ tr('Package registry diagnostics') }}</h2>
 <p>{{ tr('Test approved packages in an isolated runtime using its configured registries.') }}</p>
 <form id="runtime-diagnostics"><div class="profile-fields">
@@ -70,5 +115,28 @@
 <label>{{ tr('Python package name') }}<input name="pip_package" autocomplete="off" placeholder="pandas"></label>
 <label>{{ tr('npm package name') }}<input name="npm_package" autocomplete="off" placeholder="typescript"></label>
 </div><p><button type="submit">{{ tr('Run test') }}</button></p><p id="runtime-diagnostics-status" role="status" aria-live="polite"></p><ul id="runtime-diagnostics-stages" aria-live="polite"></ul></form></section>
+</div>
+<dialog id="registry-dialog" aria-labelledby="registry-title">
+<form id="registry-form">
+<div class="guide-heading"><h2 id="registry-title">{{ tr('Add registry') }}</h2>{{ setup_guide('registry') }}</div>
+<div class="profile-fields">
+<label>{{ tr('Package manager') }}<select name="kind"><option value="pip">PyPI · pip.conf</option><option value="npm">npm · .npmrc</option></select></label>
+<label>{{ tr('Registry alias') }}<input name="alias" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="analytics" autocomplete="off"></label>
+</div>
+<div class="profile-toolbar">
+<label for="registry-content" id="registry-filename">pip.conf</label>
+<input id="registry-file" type="file" hidden>
+<button type="button" id="registry-import">{{ tr('Load file') }}</button>
+</div>
+<textarea id="registry-content" name="content" rows="6" maxlength="8192" spellcheck="false" required autocomplete="off" autocapitalize="off"></textarea>
+<small>{{ tr('Use a trusted HTTPS mirror. Keep passwords and tokens out of these files.') }}</small>
+<details><summary>{{ tr('Supported settings') }} · ASCII · 8 KiB</summary><small id="registry-options"></small></details>
+<div class="registry-check"><label>{{ tr('Test package') }}<input required name="package" autocomplete="off"></label>
+<button type="submit" id="registry-test">{{ tr('Test connection') }}</button></div>
+<p id="registry-result" role="status"></p>
+<footer><button type="button" id="registry-cancel">{{ tr('Cancel') }}</button>
+<button type="button" id="registry-save" disabled>{{ tr('Save') }}</button></footer>
+</form></dialog>
+</div>
 <script defer src="/static/runtime-profiles.js"></script>
 </div>{% endblock %}

@@ -1,15 +1,23 @@
 """Administrator-managed, bounded resource profiles for analysis jobs."""
 import re
-from uuid import UUID
+from uuid import UUID, uuid4
 from flask import abort, g, jsonify, request
+from psycopg.types.json import Jsonb
+
+from . import runtime_registries, registry_admin
+from .registry_admin import lock_profiles
 
 FIELDS = ("id", "name", "cpu_millis", "memory_mib", "temporary_mib", "timeout_seconds", "is_default")
 BOUNDS = {"cpu_millis": (100, 64000), "memory_mib": (256, 262144),
           "temporary_mib": (512, 262144), "timeout_seconds": (1, 86400)}
 
 
-def validate(data):
-    if not isinstance(data, dict) or set(data) - set(FIELDS) - {'workspace_ids'} or not set(FIELDS).issubset(data):
+def current_bounds(c):
+    return c.execute('SELECT runtime_bounds FROM system_settings WHERE singleton').fetchone()['runtime_bounds'] or BOUNDS
+
+
+def validate(data, bounds):
+    if not isinstance(data, dict) or set(data) - set(FIELDS) - {'workspace_ids', 'pip_registry', 'npm_registry'} or not set(FIELDS).issubset(data):
         raise ValueError("Invalid profile fields")
     if not isinstance(data['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,47}', data['id']):
         raise ValueError("Invalid profile ID")
@@ -17,7 +25,7 @@ def validate(data):
         raise ValueError("Invalid name")
     if type(data['is_default']) is not bool:
         raise ValueError("Invalid default")
-    for key, (lower, upper) in BOUNDS.items():
+    for key, (lower, upper) in bounds.items():
         if type(data[key]) is not int or not lower <= data[key] <= upper:
             raise ValueError("Invalid " + key)
     workspaces = data.get('workspace_ids', [])
@@ -32,17 +40,19 @@ def validate(data):
 
 
 def list_profiles(c, storage_id=None, admin=False):
-    rows = c.execute("""SELECT p.id,p.name,p.cpu_millis,p.memory_mib,p.temporary_mib,p.timeout_seconds,p.is_default,p.restricted,
+    rows = c.execute("""SELECT p.id,p.name,p.cpu_millis,p.memory_mib,p.temporary_mib,p.timeout_seconds,p.is_default,p.restricted,p.pip_registry,p.npm_registry,
         COALESCE((SELECT array_agg(w.storage_id::text ORDER BY w.storage_id::text) FROM runtime_profile_workspace w WHERE w.profile_id=p.id), ARRAY[]::text[]) AS workspace_ids
         FROM runtime_profile p WHERE %s OR NOT p.restricted OR EXISTS
         (SELECT 1 FROM runtime_profile_workspace w WHERE w.profile_id=p.id AND w.storage_id=%s)
         ORDER BY p.name,p.id""", (admin, storage_id)).fetchall()
     if not admin:
-        for row in rows: row.pop('workspace_ids', None); row.pop('restricted', None)
+        return [{key: row[key] for key in FIELDS} for row in rows]
     return rows
 
 
 def init_app(app, db):
+    registry_admin.init_app(app, db)
+
     @app.get('/runtime-profiles')
     def available_runtime_profiles():
         with db() as c:
@@ -53,30 +63,93 @@ def init_app(app, db):
                 if not c.execute("SELECT 1 FROM workspace_access WHERE storage_id=%s AND member_id=%s AND role IN ('owner','admin','editor')", (storage_id,g.owner)).fetchone(): abort(404)
             return jsonify(profiles=list_profiles(c, storage_id))
 
+    @app.put('/admin/runtime-bounds')
+    def set_runtime_bounds():
+        if not g.is_admin:
+            abort(403)
+        bounds = request.get_json(silent=True)
+        if not isinstance(bounds, dict) or bounds.keys() != BOUNDS.keys():
+            return jsonify(message='Specify a minimum and maximum for every resource.'), 400
+        for key, (lower, upper) in BOUNDS.items():
+            limits = bounds[key]
+            if (not isinstance(limits, list) or len(limits) != 2
+                    or any(type(value) is not int for value in limits)
+                    or not lower <= limits[0] <= limits[1] <= upper):
+                return jsonify(message='Invalid resource range.', field=key), 400
+        with db() as c:
+            lock_profiles(c)
+            profiles = c.execute("""SELECT name,cpu_millis,memory_mib,temporary_mib,timeout_seconds
+                                    FROM runtime_profile ORDER BY name,id""").fetchall()
+            conflicts = [row['name'] for row in profiles if any(
+                not low <= row[key] <= high for key, (low, high) in bounds.items())]
+            if conflicts:
+                return jsonify(message='Update profiles outside the proposed ranges first.',
+                               conflicts=conflicts), 409
+            c.execute('UPDATE system_settings SET runtime_bounds=%s WHERE singleton', (Jsonb(bounds),))
+        return jsonify(bounds=bounds)
+
     @app.route('/admin/runtime-profiles', methods=['GET', 'POST'])
     def manage_runtime_profiles():
-        if not g.is_admin: abort(403)
+        if not g.is_admin:
+            abort(403)
         with db() as c:
-            if request.method == 'GET': return jsonify(profiles=list_profiles(c, admin=True))
+            if request.method == 'POST':
+                lock_profiles(c)
             try:
-                data = validate(request.get_json(silent=True))
+                registries = registry_admin.aliases(c)
+            except runtime_registries.RegistryError:
+                return jsonify(message='Invalid deployment registry configuration.'), 503
+            if request.method == 'GET':
+                return jsonify(profiles=list_profiles(c, admin=True), bounds=current_bounds(c),
+                               hard_bounds=BOUNDS, registries=registries)
+            submitted = request.get_json(silent=True)
+            if not isinstance(submitted, dict):
+                return jsonify(message='Invalid profile fields'), 400
+            creating = 'id' not in submitted
+            if creating:
+                submitted['id'] = str(uuid4())
+            try:
+                data = validate(submitted, current_bounds(c))
             except ValueError as exc:
                 return jsonify(message=str(exc)), 400
-            # Serialize default changes, including concurrent creation of the first profile.
-            c.execute('SELECT pg_advisory_xact_lock(%s)', (51983421,))
+            previous = {}
+            if not creating:
+                previous = c.execute("""SELECT pip_registry,npm_registry,restricted
+                                        FROM runtime_profile WHERE id=%s FOR UPDATE""",
+                                     (data['id'],)).fetchone()
+                if not previous:
+                    return jsonify(message='Runtime profile unavailable.'), 404
+            for kind in ('pip', 'npm'):
+                field = kind + '_registry'
+                alias = data.get(field, previous.get(field, ''))
+                if not isinstance(alias, str) or (alias not in ('', '!disabled') and alias not in registries[kind]):
+                    return jsonify(message='Registry unavailable.', field=field), 400
+                data[field] = alias
+            if 'workspace_ids' not in submitted and previous.get('restricted'):
+                # A restricted profile may have lost its last workspace to deletion.
+                data['restricted'] = True
+                data['workspace_ids'] = [row['id'] for row in c.execute(
+                    'SELECT storage_id::text AS id FROM runtime_profile_workspace WHERE profile_id=%s',
+                    (data['id'],))]
             if data['workspace_ids']:
-                count = c.execute('SELECT count(*) AS count FROM personal_storage WHERE id=ANY(%s::uuid[])', (data['workspace_ids'],)).fetchone()['count']
-                if count != len(data['workspace_ids']): return jsonify(message='Workspace unavailable'), 400
+                spaces = c.execute('SELECT id FROM personal_storage WHERE id=ANY(%s::uuid[]) FOR KEY SHARE',
+                                   (data['workspace_ids'],)).fetchall()
+                if len(spaces) != len(data['workspace_ids']):
+                    return jsonify(message='Workspace unavailable'), 400
             if data['is_default']:
                 c.execute('UPDATE runtime_profile SET is_default=false WHERE is_default AND id<>%s', (data['id'],))
-            c.execute('''INSERT INTO runtime_profile(id,name,cpu_millis,memory_mib,temporary_mib,timeout_seconds,is_default,restricted)
-                VALUES (%(id)s,%(name)s,%(cpu_millis)s,%(memory_mib)s,%(temporary_mib)s,%(timeout_seconds)s,%(is_default)s,%(restricted)s)
+            c.execute('''INSERT INTO runtime_profile(id,name,cpu_millis,memory_mib,temporary_mib,
+                    timeout_seconds,is_default,restricted,pip_registry,npm_registry)
+                VALUES (%(id)s,%(name)s,%(cpu_millis)s,%(memory_mib)s,%(temporary_mib)s,
+                    %(timeout_seconds)s,%(is_default)s,%(restricted)s,%(pip_registry)s,%(npm_registry)s)
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name,cpu_millis=excluded.cpu_millis,
                 memory_mib=excluded.memory_mib,temporary_mib=excluded.temporary_mib,
-                timeout_seconds=excluded.timeout_seconds,is_default=excluded.is_default,restricted=excluded.restricted''', data)
+                timeout_seconds=excluded.timeout_seconds,is_default=excluded.is_default,
+                restricted=excluded.restricted,pip_registry=excluded.pip_registry,npm_registry=excluded.npm_registry''', data)
             c.execute('DELETE FROM runtime_profile_workspace WHERE profile_id=%s', (data['id'],))
             for workspace_id in data['workspace_ids']:
-                c.execute('INSERT INTO runtime_profile_workspace(profile_id,storage_id) VALUES (%s,%s)', (data['id'],workspace_id))
+                c.execute('INSERT INTO runtime_profile_workspace(profile_id,storage_id) VALUES (%s,%s)',
+                          (data['id'], workspace_id))
         return jsonify(profile=data)
 
     @app.get('/admin/runtime-profile-workspaces')
@@ -138,7 +211,7 @@ def init_app(app, db):
     def delete_runtime_profile(profile_id):
         if not g.is_admin: abort(403)
         with db() as c:
-            c.execute('SELECT pg_advisory_xact_lock(%s)', (51983421,))
+            lock_profiles(c)
             deleted = c.execute('DELETE FROM runtime_profile WHERE id=%s RETURNING id', (profile_id,)).fetchone()
             if not deleted: abort(404)
         return '', 204

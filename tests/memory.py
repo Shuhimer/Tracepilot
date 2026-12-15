@@ -60,7 +60,12 @@ def main():
     assert save(bob, "Exclude test stores.", storage).status_code == 302
     assert save(carol, "Viewer note", storage).status_code == 404
     assert "Revenue is in KRW thousands." not in client.get("/settings/memory", headers=carol).data.decode()
-    bob_page = client.get("/settings/memory", headers=bob).data.decode()
+    workspace_url = f"/storage/{storage}/memory"
+    assert "Revenue is in KRW thousands." not in client.get("/settings/memory", headers=bob).data.decode()
+    assert client.get(workspace_url, headers=carol).status_code == 404
+    assert client.post(workspace_url, headers=alice, data={"scope": "personal", "action": "save", "body": "x"}).status_code == 404
+    bob_page = client.get(workspace_url, headers=bob).data.decode()
+    assert "Bob prefers charts." not in bob_page
     assert "Revenue is in KRW thousands." in bob_page and "Added by alice" in bob_page
     assert save(bob, "Revenue is in KRW thousands (VAT excluded).", storage, id=note_id("Revenue is in KRW thousands.")).status_code == 302
     assert save(alice, "Wrong scope", other, id=note_id("Exclude test stores.")).status_code == 404
@@ -114,6 +119,7 @@ def main():
     assert save(bob, "after revocation", storage).status_code == 404
     assert client.post("/settings/memory", headers=bob, data={"action": "delete", "scope": str(storage),
                                                                "id": note_id("Exclude test stores.")}).status_code == 404
+    assert client.get(workspace_url, headers=bob).status_code == 404
     assert "Exclude test stores." not in client.get("/settings/memory", headers=bob).data.decode()
     assert "Exclude test stores." in notes(storage)
     assert client.post("/settings/memory", headers=alice, data={"action": "delete", "scope": str(storage),

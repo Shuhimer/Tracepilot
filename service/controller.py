@@ -11,6 +11,7 @@ from .run_files import capture_outputs
 from .i18n import tr, set_language
 from .system_settings import RUNTIME_ADMISSION_LOCK, current_settings
 from . import runtime_metrics
+from .runtime_registries import registry_maps, RegistryError
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
 
@@ -85,6 +86,9 @@ def worker_image(profile):
 def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
     rid = str(run["id"])
     name = ("probe-" if probe else "run-")+rid
+    runtime = not probe or run.get("kind") == "runtime"
+    candidate = probe and runtime and bool(run.get("config", {}).get("registry"))
+    registries = registry_maps(profile) if runtime else {}
     if probe or os.getenv("S3_BUCKET"):
         volume={"emptyDir":{"sizeLimit":"2Gi" if probe else "4Gi"}}
     else:
@@ -110,20 +114,21 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
         container["command"]=["python","-m","service.runtime_diagnostics" if run.get("kind") == "runtime" else "service.mcp_probe"]
         env["RUN_TOKEN"]=token("probe-"+rid)
         container["env"]=[{"name":k,"value":v} for k,v in env.items() if k!="MODEL_ID"]
-    if not probe or run.get("kind") == "runtime":
+    if runtime:
         container["env"].append({"name":"TRACEPILOT_TEMPORARY_MIB", "value":str(profile["temporary_mib"] if profile else 512)})
     pod = {"restartPolicy":"Never","automountServiceAccountToken":False,"runtimeClassName":os.environ["RUNTIME_CLASS"],
         "securityContext":{"runAsNonRoot":True,"runAsUser":10001,"fsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},
         "containers":[container],"volumes":[{"name":"workspace",**volume},
                                            {"name":"tmp","emptyDir":{"sizeLimit":"512Mi"}}]}
-    if (not probe or run.get("kind") == "runtime") and os.getenv("RUNTIME_PACKAGE_CACHE_PVC"):
+    disabled = all((profile or {}).get(kind + "_registry") == "!disabled" for kind in ("pip", "npm"))
+    if runtime and not disabled and not candidate and os.getenv("RUNTIME_PACKAGE_CACHE_PVC"):
         pod["volumes"].append({"name": "package-cache", "persistentVolumeClaim": {
             "claimName": os.environ["RUNTIME_PACKAGE_CACHE_PVC"], "readOnly": True}})
         container["volumeMounts"].append({"name": "package-cache", "mountPath": "/opt/tracepilot/package-cache", "readOnly": True})
-    if (not probe or run.get("kind") == "runtime") and os.getenv("RUNTIME_ENV_CONFIG_MAP"):
+    if runtime and os.getenv("RUNTIME_ENV_CONFIG_MAP"):
         # Explicit env entries always override envFrom, including run credentials.
         container["envFrom"] = [{"configMapRef": {"name": os.environ["RUNTIME_ENV_CONFIG_MAP"]}}]
-    if (not probe or run.get("kind") == "runtime") and profile:
+    if runtime and profile:
         temporary = int(profile["temporary_mib"])
         container["resources"]["limits"].update({"cpu": str(profile["cpu_millis"]) + "m",
             "memory": str(profile["memory_mib"]) + "Mi",
@@ -131,7 +136,16 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
         pod["volumes"][1]["emptyDir"]["sizeLimit"] = str(temporary) + "Mi"
         if not probe:
             timeout_seconds = profile["timeout_seconds"]
-    if not probe or run.get("kind") == "runtime":
+    if runtime:
+        for manager in ("pip", "npm"):
+            selected = (profile or {}).get(manager + "_registry")
+            content = (profile or {}).get(manager + "_registry_content")
+            if selected == "!disabled":
+                key, value = ("PIP_NO_INDEX", "1") if manager == "pip" else ("NPM_CONFIG_OFFLINE", "true")
+                container["env"].append({"name": key, "value": value})
+                content = "!disabled"
+            if content is not None:
+                container["env"].append({"name": "TRACEPILOT_" + manager.upper() + "_CONFIG", "value": content})
         # These names are set by the cluster operator, not by workspace users.
         # Referenced ConfigMaps must exist in the run namespace.
         for setting, volume_name, key, path, variables in (
@@ -139,7 +153,9 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
             ("RUNTIME_NPM_CONFIG_MAP", "npm-config", "npmrc", "/etc/tracepilot/npmrc", ("NPM_CONFIG_USERCONFIG",)),
             ("RUNTIME_CA_CONFIG_MAP", "runtime-ca", "ca-bundle.crt", "/etc/tracepilot/ca-bundle.crt", ("PIP_CERT", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")),
         ):
-            config_map = os.getenv(setting)
+            if candidate and setting != "RUNTIME_CA_CONFIG_MAP":
+                continue
+            config_map = registries.get(setting, os.getenv(setting))
             if config_map:
                 pod["volumes"].append({"name": volume_name, "configMap": {"name": config_map, "items": [{"key": key, "path": key}]}})
                 container["volumeMounts"].append({"name": volume_name, "mountPath": path, "subPath": key, "readOnly": True})
@@ -193,6 +209,9 @@ def reconcile(core, batch, rid, startup_pods=None):
                 try:
                     profile = run["runtime_profile_snapshot"]
                     job = schedule(core, batch, run, timeout_seconds=current_settings(c)["analysis_timeout_seconds"], profile=profile)
+                except RegistryError as error:
+                    reason = tr("Unavailable runtime profile")
+                    logging.warning("Cannot schedule run %s: %s", rid, error)
                 except ApiException as create_error:
                     if create_error.status not in (400, 403, 422):
                         raise
@@ -301,6 +320,8 @@ def reconcile_probe(core, batch, pid):
                     job = schedule(core, batch, probe, probe=True,
                                    timeout_seconds=current_settings(c)["probe_timeout_seconds"],
                                    profile=(probe["config"].get("profile") if probe["kind"] == "runtime" else None))
+                except RegistryError as config_error:
+                    logging.warning("Cannot schedule runtime diagnostic %s: %s", pid, config_error)
                 except ApiException as create_error:
                     if create_error.status not in (400, 403, 404, 422):
                         raise

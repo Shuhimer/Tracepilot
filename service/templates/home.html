@@ -7,28 +7,29 @@
 {% if view in ('home','chats') %}<section id="pending-questions" class="spaces" {% if not questions %}hidden{% endif %}><h2>{{ tr('Needs my answer · ') }}{{questions|length}}</h2>
 {% for q in questions %}<a class="item" href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}"><span>{{q.question}}<small>{{q.name}}</small></span><span>{{ tr('Answer') }}</span></a>{% endfor %}</section>{% endif %}
 {% if view in ('home','files') %}
+{% for is_owner,title in [(true,tr('My workspaces')),(false,tr('Shared with me'))] %}
+{% set group = (stores|selectattr('role','equalto','owner') if is_owner else stores|rejectattr('role','equalto','owner'))|list %}
+{% if group %}<section class="workspace-list"><h2>{{ title }} <small>{{ group|length }}</small></h2>
+{% for s in group %}<div class="workspace-record"><a class="item" href="{{url_for('explore',sid=s.id)}}">
+<svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg>
+<span>{{ s.name }}{% if not is_owner %}<small>{{ tr('Owner') }} · {{ s.owner_id }}</small>{% endif %}<small>{{ tr('Last activity') }} · <time data-local-time datetime="{{ s.last_active_at.isoformat() }}">{{ s.last_active_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></span>
+{% if not is_owner %}<small>{{ role_name(s.role) }}</small>{% endif %}<span aria-hidden="true">›</span></a>
+{% if s.role in ('owner','admin') %}<a class="workspace-settings-link" href="{{ url_for('explore',sid=s.id,panel='settings') }}" aria-label="{{ tr('Workspace settings') }} · {{s.name}}" title="{{ tr('Workspace settings') }}">{{ icon('system') }}</a>{% endif %}</div>
+{% endfor %}</section>{% endif %}
+{% endfor %}
+{% if pending_cleanup %}<section class="workspace-list"><h2>{{tr('Cleanup pending')}}</h2>{% for s in pending_cleanup %}<div class="workspace-record"><span>{{s.name}}</span><button type="button" class="workspace-remove" aria-haspopup="dialog" data-pending="1" data-url="{{url_for('delete_owned_storage',sid=s.id)}}" data-name="{{s.name}}" data-owner="{{g.owner}}">{{tr('Retry cleanup')}}</button></div>{% endfor %}</section>{% endif %}
 <section class="workspace-create"><h2>{{ tr('Create workspace') }}</h2>
 <p>{{ tr('Create a space for your files. You can grant access to other users after creation.') }}</p>
 <form class="new-space" method="post" action="{{ url_for('storage') }}">
 <label for="workspace-name">{{ tr('Workspace name') }}</label>
 <input id="workspace-name" name="name" required maxlength="100" pattern=".*\S.*" placeholder="{{ tr('e.g. Quarterly analysis') }}">
 <button>{{ tr('Create workspace') }}</button></form></section>
-{% for is_owner,title in [(true,tr('My workspaces')),(false,tr('Shared with me'))] %}
-{% set group = (stores|selectattr('role','equalto','owner') if is_owner else stores|rejectattr('role','equalto','owner'))|list %}
-{% if is_owner or group %}<section class="workspace-list"><h2>{{ title }} <small>{{ group|length }}</small></h2>
-{% for s in group %}<div class="workspace-record"><a class="item" href="{{url_for('explore',sid=s.id)}}">
-<svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg>
-<span>{{ s.name }}{% if not is_owner %}<small>{{ tr('Owner') }} · {{ s.owner_id }}</small>{% endif %}<small>{{ tr('Last activity') }} · <time data-local-time datetime="{{ s.last_active_at.isoformat() }}">{{ s.last_active_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></span>
-{% if not is_owner %}<small>{{ role_name(s.role) }}</small>{% endif %}<span aria-hidden="true">›</span></a>
-{% if is_owner %}<button type="button" class="workspace-remove" aria-haspopup="dialog" data-url="{{url_for('delete_owned_storage',sid=s.id)}}" data-name="{{s.name}}" data-owner="{{g.owner}}" aria-label="{{tr('Delete {name}').format(name=s.name)}}">{{tr('Delete')}}</button>{% endif %}</div>
-{% else %}<p>{{ tr('Your workspaces will appear here.') }}</p>{% endfor %}</section>{% endif %}
-{% endfor %}
-{% if pending_cleanup %}<section class="workspace-list"><h2>{{tr('Cleanup pending')}}</h2>{% for s in pending_cleanup %}<div class="workspace-record"><span>{{s.name}}</span><button type="button" class="workspace-remove" aria-haspopup="dialog" data-pending="1" data-url="{{url_for('delete_owned_storage',sid=s.id)}}" data-name="{{s.name}}" data-owner="{{g.owner}}">{{tr('Retry cleanup')}}</button></div>{% endfor %}</section>{% endif %}
 {% include 'workspace_delete.html' %}{% endif %}
 {% if view in ('home','chats') %}<section id="session-list"><h2>{{tr('Recent chats') if view=='home' else tr('All chats')}}</h2>
 {% for s in sessions %}<a class="item" data-status="{{s.status}}" href="{{url_for('conversation',sid=s.id)}}"><span>{{s.topic or tr('New chat')}}<small>{{tr('Needs my answer') if s.id in pending_sessions else {'running':tr('Running'),'queued':tr('Queued'),'succeeded':tr('Ready to review'),'failed':tr('Failed'),'canceled':tr('Canceled')}.get(s.status,tr('New chat'))}} · {{s.name}} · {% if s.expiring %}<strong class="expiring">{{ tr('Expires soon: {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}</strong>{% else %}{{ tr('Expires {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}{% endif %}</small></span><span aria-hidden="true">›</span></a>
 {% else %}<p>{{ tr('Chats started in storage will appear here.') }}</p>{% endfor %}</section>{% endif %}
 {% if view in ('home','reports') %}<section><h2>{{ tr('Published reports') }}</h2>
 {% for p in pubs %}<a class="item" href="{{url_for('published',pid=p.id)}}">{{p.title}}<span aria-hidden="true">›</span></a>
-{% else %}<p>{{ tr('Published analysis results will appear here.') }}</p>{% endfor %}</section>{% endif %}
+{% else %}<p>{{ tr('To publish a report, open a completed analysis in Chats, review the table and select Publish results.') }}</p>
+<a href="{{url_for('home', view='chats') if sessions else url_for('home')}}">{{ tr('Chats') if sessions else tr('New chat') }} →</a>{% endfor %}</section>{% endif %}
 </div></div>{% if view in ('home','chats') %}<script src="/static/activity.js" defer></script>{% endif %}{% endblock %}

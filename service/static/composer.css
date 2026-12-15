@@ -12,47 +12,6 @@
   box-shadow: none;
 }
 
-#compose .prompt-options {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 2px 6px;
-}
-
-#compose .prompt-options .composer-choice {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  min-width: 0;
-  gap: 4px;
-  padding-inline-start: 5px;
-  color: var(--muted);
-  border-radius: 6px;
-}
-
-#compose .composer-choice svg { flex: none; }
-#compose .composer-choice select {
-  max-width: min(22ch, 32cqw);
-  height: 32px;
-  padding: 0 2px;
-  text-overflow: ellipsis;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font-size: .85rem;
-}
-#compose #open-tools {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-}
-#compose :is(.composer-choice, #open-tools):hover { background: var(--soft); }
-
 #compose .message-entry {
   min-width: 0;
   border: 1px solid var(--input-line);
@@ -78,46 +37,71 @@
 }
 #chat-workbench #compose textarea:focus-visible { outline: none; }
 #compose .message-actions {
+  --target: 36px;
   display: flex;
-  flex-wrap: nowrap;
   align-items: center;
-  justify-content: space-between;
-  padding: 3px 8px 8px;
-  gap: 8px;
+  justify-content: start;
+  gap: 2px;
+  padding: 4px 8px 8px;
+}
+#compose .prompt-options {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  min-width: 0;
+}
+#compose .prompt-options .composer-choice {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding-inline-start: 6px;
+  min-width: 0;
+  color: var(--muted);
+  border-radius: 10px;
+}
+#compose .composer-choice svg { flex: none; }
+#compose .composer-choice select, #compose #live-mode {
+  field-sizing: content;
+  min-width: 0;
+  max-width: min(22ch, 32cqw);
+  height: var(--target);
+  padding: 0 2px;
+  text-overflow: ellipsis;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: .85rem;
+  cursor: pointer;
 }
 #compose .message-delivery {
   display: flex;
+  align-items: center;
   justify-content: end;
-  align-items: center;
-  gap: 6px;
+  margin-inline-start: auto;
   min-width: 0;
-}
-#compose #live-mode { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
-#compose #live-mode[hidden] { display: none; }
-#compose #show-upload, #compose #send-message {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 6px;
-  min-height: 34px;
+}
+#compose .message-actions button {
+  display: grid;
+  place-items: center;
   flex: none;
-}
-#compose #show-upload {
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: .85rem;
-  font-weight: 500;
-}
-#compose #show-upload:hover { background: var(--soft); color: var(--ink); }
-#compose #send-message {
-  width: 34px;
+  width: var(--target);
+  height: var(--target);
   padding: 0;
+  margin: 0;
   border: 0;
   border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+}
+#compose .message-actions button svg { width: 20px; height: 20px; }
+#compose .message-actions :is(.composer-choice, button, #live-mode):hover {
+  color: var(--ink);
+  background: var(--soft);
+}
+#compose #send-message {
   color: var(--on-button);
   background: var(--button);
 }
@@ -126,6 +110,7 @@
   color: var(--muted);
   background: var(--soft);
 }
+#compose .message-actions [hidden], #content .chat-heading > a[hidden] { display: none; }
 #compose .compose-feedback {
   display: flex;
   justify-content: space-between;
@@ -136,20 +121,34 @@
 }
 #compose .compose-feedback small:not(:empty) { margin-top: 4px; }
 #chat-workbench #compose #compose-keys {font-size: .78rem;}
-@container composer (max-width: 25rem) {
-  #compose:has(#live-mode:not([hidden])) #show-upload span,
-  #chat-workbench #compose #compose-keys {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
 @media (pointer: coarse) {
-  #compose :is(#show-upload, #send-message, #open-tools, #live-mode, .composer-choice select) { min-height: 44px; }
-  #compose :is(#show-upload, #send-message, #open-tools) { min-width: 44px; }
+  #compose .message-actions { --target: 44px; }
 }
-
-.composer-workspace{display:flex;gap:.25rem;align-items:center;color:var(--muted);font-size:var(--text-label);min-width:0}.composer-workspace a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}.composer-workspace [hidden]{display:none}
+@container composer (max-width: 36rem) {
+  #compose .message-actions:has(#live-mode:not([hidden])) { flex-wrap: wrap; }
+  #compose .message-delivery:has(#live-mode:not([hidden])) { width: 100%; }
+  #compose #live-mode { max-width: 75%; }
+  #compose .prompt-options .composer-choice:not(:first-child) {
+    position: relative;
+    justify-content: center;
+    flex: none;
+    width: var(--target);
+    height: var(--target);
+    padding: 0;
+  }
+  #compose .composer-choice:not(:first-child) select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+  }
+  #compose .composer-choice:focus-within { outline: 2px solid var(--accent); }
+}
+@container composer (max-width: 21rem) {
+  #compose .message-actions { --target: 40px; }
+  #compose .prompt-options .composer-choice:first-child { padding: 0; }
+  #compose .composer-choice:first-child svg { display: none; }
+}
+@container composer (max-width: 18rem) {
+  #compose .message-actions { flex-wrap: wrap; }
+}

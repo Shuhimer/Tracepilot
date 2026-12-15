@@ -17,6 +17,7 @@ def init_app(app, db):
     from flask import abort, g, jsonify, request
     from psycopg.types.json import Jsonb
     from .db import token
+    from .runtime_registries import registry_maps, RegistryError, validate_registry
     @app.post('/admin/runtime/diagnostics')
     def runtime_diagnostic_start():
         if not g.is_admin:
@@ -32,16 +33,34 @@ def init_app(app, db):
                 or not (pip_name or npm_name) or (pip_name and not NAME.fullmatch(pip_name))
                 or (npm_name and not NPM_NAME.fullmatch(npm_name))):
             abort(400)
+        config = {'pip_package': pip_name, 'npm_package': npm_name}
+        if 'registry' in data:
+            try:
+                candidate = validate_registry(data['registry'])
+            except RegistryError:
+                abort(400)
+            if (profile_id is not None or bool(pip_name) != (candidate['kind'] == 'pip')
+                    or bool(npm_name) != (candidate['kind'] == 'npm')):
+                abort(400)
+            config['registry'] = candidate
         with db() as c:
             c.execute('SELECT pg_advisory_xact_lock(hashtext(%s))', (g.owner,))
             if c.execute("SELECT 1 FROM connection_probe WHERE actor=%s AND status IN ('queued','running') AND expires_at>now()", (g.owner,)).fetchone():
                 return jsonify(message='A connection test is already in progress.'), 409
             profile = None
             if profile_id is not None:
-                profile = c.execute('SELECT id,name,cpu_millis,memory_mib,temporary_mib,timeout_seconds FROM runtime_profile WHERE id=%s', (profile_id,)).fetchone()
+                profile = c.execute("""SELECT id,name,cpu_millis,memory_mib,temporary_mib,timeout_seconds,
+                    pip_registry,npm_registry,runtime_registry_configs(pip_registry,npm_registry) AS configs
+                    FROM runtime_profile WHERE id=%s""", (profile_id,)).fetchone()
                 if not profile:
                     return jsonify(message='Runtime profile unavailable.'), 404
-            row = c.execute("INSERT INTO connection_probe(actor,scope,kind,config,status) VALUES (%s,'admin','runtime',%s,'queued') RETURNING id,status", (g.owner, Jsonb({'pip_package': pip_name, 'npm_package': npm_name, 'profile': profile}))).fetchone()
+                profile.update(profile.pop('configs') or {})
+            config['profile'] = profile
+            try:
+                registry_maps(profile)
+            except RegistryError:
+                return jsonify(message='Runtime registry unavailable.'), 409
+            row = c.execute("INSERT INTO connection_probe(actor,scope,kind,config,status) VALUES (%s,'admin','runtime',%s,'queued') RETURNING id,status", (g.owner, Jsonb(config))).fetchone()
         return jsonify(row)
 
     @app.get('/internal/<uuid:pid>/runtime-probe')
@@ -114,14 +133,28 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
         from .worker import agent_environment
         values = {}
         def prepare():
-            values['env'] = agent_environment(directory, timeout=remaining())
+            candidate = config.get('registry')
+            options = {'candidate':candidate} if candidate else {}
+            values['env'] = agent_environment(directory, timeout=remaining(), **options)
             values['env']['PIP_DISABLE_PIP_VERSION_CHECK'] = '1'
         stage('environment', prepare)
+        candidate = config.get('registry')
         commands = []
+        pip_options = ['--only-binary=:all:']
+        npm_options = []
+        if candidate:
+            # Ignore all site-level pip indexes, including extra-index-url.
+            # Forward only the candidate's approved settings for this isolated test.
+            if candidate['kind'] == 'pip':
+                env = values['env']
+                env['PIP_CONFIG_FILE'] = os.devnull
+                pip_options += ['--no-cache-dir', '--no-deps']
+            else:
+                npm_options = ['--prefer-online', '--cache', directory + '/fresh-cache']
         if config.get('pip_package'):
-            commands.append(('python', ['python', '-m', 'pip', 'install', '--ignore-installed', '--no-compile', '--', config['pip_package']]))
+            commands.append(('python', ['python', '-m', 'pip', 'install', '--ignore-installed', '--no-compile', *pip_options, '--', config['pip_package']]))
         if config.get('npm_package'):
-            commands.append(('npm', ['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', directory + '/npm-project', '--', config['npm_package']]))
+            commands.append(('npm', ['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', *npm_options, '--prefix', directory + '/npm-project', '--', config['npm_package']]))
         if not commands:
             raise ValueError('No package specified')
         for name, command in commands:

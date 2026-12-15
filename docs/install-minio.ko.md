@@ -125,6 +125,42 @@ MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소�
 
 사용자 코드가 이 설정을 읽을 수 있으므로 공용 비밀번호나 토큰을 넣지 않는다. 읽기 전용 익명 미러나 자격 증명을 별도로 관리하는 게이트웨이를 사용한다. 사용자는 패키지 관리자 설정을 변경할 수 있으므로 허용 목적지는 네트워크 정책으로 제한한다. 이미지 빌드는 별도이며 내부 빌드 환경이나 사전 준비한 이미지를 사용한다. 배포 후 승인된 작은 패키지를 각각 설치하는 분석 작업으로 연결을 확인한다.
 
+### 프로필별 패키지 저장소 선택
+
+승인한 저장소마다 실행 네임스페이스에 위 표의 키를 사용하는 ConfigMap을 만든다. 설치 설정 파일의 `env` 객체에 아래 항목을 추가한다. 수동 설치에서는 이스케이프를 해제한 JSON 문자열을 `analysis-config`의 `RUNTIME_REGISTRIES_JSON` 값으로 지정한다.
+
+```json
+{
+  "RUNTIME_REGISTRIES_JSON": "{\"pip\":{\"science\":\"pip-science\",\"general\":\"pip-general\"},\"npm\":{\"frontend\":\"npm-frontend\"}}"
+}
+```
+
+웹과 컨트롤러를 함께 재배포하고 **시스템 설정 → 런타임 프로필**에서 pip와 npm 저장소를 각각 선택한다. 예를 들어 pip에서 `science`를 선택하면 `pip-science`의 `pip.conf`를 연결한다. npm을 배포 기본값으로 두면 `RUNTIME_NPM_CONFIG_MAP`을 사용한다. 카탈로그를 설정하지 않아도 기존 기본값을 사용할 수 있다. 별칭은 영문자나 숫자로 시작하며 영문자, 숫자, 마침표, 밑줄, 하이픈으로 1~64자까지 지정한다.
+
+분석과 진단 모두 Job 생성 시점에 저장한 별칭을 조회한다. 저장소를 폐기할 때는 프로필을 변경하고 대기 중인 작업이 끝난 뒤 별칭을 삭제한다. 별칭이 사라진 작업은 다른 저장소로 전환하지 않고 실패한다. CA 번들, 공용 캐시와 네트워크 정책은 모든 프로필이 공유한다. 별칭은 패키지 도구의 설정에 사용하며 목적지 접근 권한은 클러스터 정책으로 제한한다.
+
+### 시스템 설정에서 저장소 추가
+
+관리자가 고유한 별칭과 `pip.conf` 또는 `.npmrc` 내용을 입력하고 승인된 패키지 설치 테스트에 성공하면 설정을 저장할 수 있다. 새 저장소 테스트는 기본 워커를 사용하며 공용 캐시를 건너뛴다. pip는 의존성을 제외한 wheel을 설치하고 npm은 설치 스크립트를 실행하지 않는다. 프로필 진단으로 선택한 워커 이미지에서 전체 설치를 확인한다.
+
+```ini
+[global]
+index-url = https://packages.example.internal/pypi/simple/
+timeout = 30
+retries = 2
+```
+
+```ini
+registry=https://packages.example.internal/npm/
+strict-ssl=true
+audit=false
+fund=false
+```
+
+최대 8192자까지 ASCII 문자로 작성한다. 주석과 들여쓰기 없이 한 줄에 한 항목만 입력한다. pip는 `[global]`과 `index-url`이 필수이며 `timeout`(1~600초), `retries`(0~10), `disable-pip-version-check`(true 또는 false)를 추가할 수 있다. npm은 `registry`가 필수이며 `strict-ssl=true`, `audit`와 `fund`(true 또는 false), `fetch-timeout`(1~600000밀리초), `fetch-retries`(0~10)를 지원한다. 인증 정보나 쿼리, 프래그먼트가 없는 HTTPS 주소를 사용한다. 파일 내용은 PostgreSQL에 저장되고 워커에 노출되므로 인증은 패키지 게이트웨이에서 처리한다. 배포 설정과 관리자 등록 항목에는 서로 다른 별칭을 사용한다.
+
+관리자가 등록한 파일 내용은 요청 제출 시점에 저장하고 워커의 임시 디렉터리에 전용 파일로 만든다. 저장소를 사용하지 않도록 선택하면 해당 패키지 관리자의 기본 저장소와 자동 캐시 사용을 해제하고 `PIP_NO_INDEX=1` 또는 `NPM_CONFIG_OFFLINE=true`를 설정한다. 사용자 코드가 설정을 바꿀 수 있으므로 네트워크 접근은 별도로 제한한다.
+
 ## 대용량 파일
 
 파일당 1 GiB까지 업로드할 수 있다. 브라우저는 큰 파일을 단독 요청으로 보낸다. 웹은 multipart 파일을 임시 디스크에 스풀하고 PVC에 복사하거나 S3 멀티파트 업로드로 저장한다. 웹 Pod의 임시 디스크에는 동시에 전송하는 대형 파일들의 합계만큼 여유가 필요하다. 설치 도구가 생성하는 Ingress에는 ingress-nginx 본문 크기 1025m와 요청 버퍼링 비활성화 설정이 포함된다. 다른 Ingress나 앞단 프록시에서는 해당 제품의 본문 크기·시간 제한을 설정한다.
@@ -169,4 +205,4 @@ Metrics Server가 설치되어 있다면 운영자는 `kubectl top pods -n analy
 
 ## 런타임 업그레이드
 
-마이그레이션 030과 032를 먼저 적용하고 웹과 컨트롤러, 워커 이미지를 함께 업데이트하세요. Ingress에는 `/runtime-profiles` 경로가 필요합니다. 공용 캐시는 실행 네임스페이스에 운영자가 준비한 PVC 이름을 `env.RUNTIME_PACKAGE_CACHE_PVC`에 지정하면 읽기 전용으로 연결됩니다. [캐시 구조와 크기 제한](runtime-dependencies.md) 및 [승인 이미지와 환경변수 설정](offline-build.md)을 참고하세요. 캐시만으로 설치가 성공할 수 있으므로 저장소 연결을 확인할 때는 캐시에 없는 승인 패키지를 사용하세요.
+마이그레이션 030, 032, 033, 034를 먼저 적용하고 웹과 컨트롤러, 워커 이미지를 함께 업데이트하세요. Ingress에는 `/runtime-profiles` 경로가 필요합니다. 공용 캐시는 실행 네임스페이스에 운영자가 준비한 PVC 이름을 `env.RUNTIME_PACKAGE_CACHE_PVC`에 지정하면 읽기 전용으로 연결됩니다. [캐시 구조와 크기 제한](runtime-dependencies.md) 및 [승인 이미지와 환경변수 설정](offline-build.md)을 참고하세요. 프로필 진단은 캐시만으로 설치가 성공할 수 있으므로 저장소 연결을 확인할 때는 캐시에 없는 승인 패키지를 사용하세요.

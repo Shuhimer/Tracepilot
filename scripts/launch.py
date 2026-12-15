@@ -18,6 +18,10 @@ from urllib.error import HTTPError
 from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+from service.runtime_registries import catalog as registry_catalog
+
 DEPLOY = ROOT / "deploy"
 TEMPLATE = DEPLOY / "minio.example.json"
 SALES_FIXTURE = ROOT / "examples/sales"
@@ -107,6 +111,7 @@ def validate(config):
         raise ValueError("MAX_JOBS must be positive and WORKER_SECRET must be at least 32 bytes.")
     if not all(isinstance(v, str) for v in env.values()):
         raise ValueError("All env values must be strings.")
+    registry_catalog(env)
     try:
         images = json.loads(env.get("RUNTIME_IMAGE_CATALOG_JSON") or "{}")
     except json.JSONDecodeError:

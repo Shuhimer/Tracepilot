@@ -150,12 +150,10 @@ if (uploadBox) {
           const {storage, storage_name}=await response.json();
           chatForm.dataset.space=storage;
           const link = document.querySelector('#composer-workspace-link');
-          const personal = document.querySelector('#composer-personal');
-          if (link && personal) {
+          if (link) {
             link.href = '/storage/' + encodeURIComponent(storage);
-            link.textContent = storage_name;
+            link.querySelector('span').textContent = storage_name;
             link.hidden = false;
-            personal.hidden = true;
           }
           if (!chatForm.querySelector('[name=storage]') && chatForm.action.endsWith('/sessions')) {
             const field = document.createElement('input');

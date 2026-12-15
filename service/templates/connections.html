@@ -1,5 +1,9 @@
 {% extends 'base.html' %}
+{% from 'setup_guide.html' import setup_guide with context %}
+
 {% set kinds={'models':tr('Model'),'servers':tr('MCP server'),'agents':tr('A2A agent')} %}
+{% set shared=scope=='shared' %}
+{% set add_label=tr('Add shared connection') if shared else tr('Add personal connection') %}
 {% set heading=tr('Manage shared connections') if scope=='shared' else tr('My connections') %}
 {% set list_url=url_for('manage_connections',scope=scope,group=group if group else none) %}
 {% set return_url=list_url~('#edit-'~row.id if row else '#add-connection') %}
@@ -8,7 +12,7 @@
 <div class="connections">
 
 <header class="connections-head"><div><h1>{{heading}}</h1><p>{{tr('Connections available to all users in chats.') if scope=='shared' else tr('Manage models and tools available only to your account.')}}</p></div>
-<a id="add-connection" class="connection-primary" href="{{url_for('manage_connections',scope=scope,new=group or 'models',group=group or none)}}">{{ tr('Add connection') }}</a></header>
+<a id="add-connection" class="connection-primary" href="{{url_for('manage_connections',scope=scope,new=group or 'models',group=group or none)}}">{{ add_label }}</a></header>
 {% if scope == 'personal' %}<p class="connection-default-info">{{ tr('Shared default model') }} · {{ shared_default_model }}</p>{% endif %}
 <nav class="connection-filters" aria-label="{{ tr('Connection type') }}">{% for key,title in [('', tr('All'))]+kinds.items()|list %}
 <a href="{{url_for('manage_connections',scope=scope,group=key or none)}}" {% if group==key %}aria-current="page"{% endif %}>{{title}} <span>{{entries|length if not key else entries|selectattr('kind','equalto',key)|list|length}}</span></a>{% endfor %}</nav>
@@ -17,14 +21,35 @@
 <li class="connection-card"><div class="connection-identity"><small>{{kinds[row.kind]}}</small><strong>{{row.label}} {% if row.kind=='models' and row.is_default %}<span class="connection-default">{{ tr('Default model') }}</span>{% endif %}</strong>
 <span>{{(('SSE · ' if row.config.config.type=='sse' else 'HTTP · ')~row.config.config.url.split('?')[0] if row.config.config.url else 'stdio · '~row.config.config.command) if row.kind=='servers' else (row.config.id~' · ' if row.kind=='models' else ('SSE · ' if row.config.transport=='stream' else 'JSON-RPC · '))~row.config.url.split('?')[0]}}</span></div>
 <a id="edit-{{row.id}}" class="connection-action" aria-label="{{ tr('Edit {label}').format(label=row.label) }}" href="{{url_for('manage_connections',scope=scope,edit=row.id,group=group or none)}}">{{ tr('Edit') }}</a></li>
-{% else %}<li class="connection-empty">{{ tr('No {kind} connections configured.').format(kind=kinds.get(group,tr('connections'))) }}</li>{% endfor %}</ul>
-{% if mode!='list' %}<dialog class="connection-dialog" id="connection-dialog" aria-labelledby="connection-dialog-title" data-list="{{return_url}}" data-test="{{url_for('test_connection',scope=scope)}}">
-<div class="dialog-context"><small>{{heading}}</small><a href="{{return_url}}" aria-label="{{ tr('Close dialog') }}">{{ tr('Close') }}</a></div>
-{% if mode=='delete' %}
-<h2 id="connection-dialog-title">{{ tr('Delete connection') }}</h2><p>{{ tr('Delete connection {label}?').format(label=row.label) }} {{tr('This affects all users’ next requests.') if scope=='shared' else tr('You must add this connection again to use it in your chats.')}}</p>
-<form method="post" class="connection-actions"><input type="hidden" name="id" value="{{row.id}}"><a href="{{url_for('manage_connections',scope=scope,edit=row.id,group=group or none)}}">{{ tr('Cancel') }}</a><button class="danger" name="action" value="delete">{{ tr('Confirm deletion') }}</button></form>
+{% else %}<li class="connection-empty">{{ tr('No connections configured.') }}
+<nav class="connection-filters" aria-label="{{add_label}}">
+{% for key,title in kinds.items() if not group or group==key %}
+<a class="connection-action" href="{{url_for('manage_connections',scope=scope,new=key,group=group or none)}}">{{tr('Add {kind}').format(kind=title)}}</a>
+{% endfor %}</nav></li>{% endfor %}</ul>
+{% if mode!='list' %}
+{% set item=tr('model') if kind=='models' else kinds[kind] %}
+{% if shared %}
+{% set title={'add':tr('Add shared {kind}'),'edit':tr('Edit shared {kind}'),'delete':tr('Delete shared {kind}')}[mode] %}
+{% set submit={'add':tr('Register shared {kind}'),'edit':tr('Save shared {kind}'),'delete':tr('Delete shared {kind}')}[mode] %}
 {% else %}
-<h2 id="connection-dialog-title">{{kinds[kind]}} {{tr('Edit') if row else tr('Add')}}</h2>
+{% set title={'add':tr('Add personal {kind}'),'edit':tr('Edit personal {kind}'),'delete':tr('Delete personal {kind}')}[mode] %}
+{% set submit={'add':tr('Register personal {kind}'),'edit':tr('Save personal {kind}'),'delete':tr('Delete personal {kind}')}[mode] %}
+{% endif %}
+<dialog aria-describedby="connection-impact" class="connection-dialog" id="connection-dialog" aria-labelledby="connection-dialog-title" data-list="{{return_url}}" data-test="{{url_for('test_connection',scope=scope)}}">
+<div class="dialog-context"><small>{{heading}}</small><a href="{{return_url}}" aria-label="{{ tr('Close dialog') }}">{{ tr('Close') }}</a></div>
+<div class="guide-heading"><h2 id="connection-dialog-title">{{title.format(kind=item)}}</h2>
+{% if mode != 'delete' %}{{ setup_guide('connection',kind) }}{% endif %}</div>
+{% if mode=='delete' %}
+<p id="connection-impact">{{ tr('Delete connection {label}?').format(label=row.label) }} {{tr('This affects all users’ next requests.') if scope=='shared' else tr('You must add this connection again to use it in your chats.')}}</p>
+<form method="post" class="connection-actions"><input type="hidden" name="id" value="{{row.id}}"><a href="{{url_for('manage_connections',scope=scope,edit=row.id,group=group or none)}}">{{ tr('Cancel') }}</a><button class="danger" name="action" value="delete">{{submit.format(kind=item)}}</button></form>
+{% else %}
+<p id="connection-impact" class="connection-notice">
+{{tr('Everyone can use this {kind} in chats.').format(kind=item) if shared else tr('Only you can use this {kind} in chats.').format(kind=item)}}
+{% if kind=='models' %}{{tr('The selected model receives chat requests.')}}
+{% elif kind=='servers' %}{{tr('The server receives arguments when its tools run.')}}
+{% else %}{{tr('The agent receives messages sent to it.')}}{% endif %}
+</p>
+
 {% if not row %}<nav class="connection-filters" aria-label="{{ tr('Connection type to add') }}">{% for key,title in kinds.items() %}<a {% if key==kind %}aria-current="page"{% endif %} href="{{url_for('manage_connections',scope=scope,new=key,group=group or none)}}">{{title}}</a>{% endfor %}</nav>{% endif %}
 {% if error %}<p class="connection-notice" role="alert">{{error}}</p>{% endif %}
 <form class="connection-editor" method="post" data-new="{{1 if not row else 0}}"><input type="hidden" name="proof">
@@ -33,19 +58,21 @@
 {% if kind=='servers' %}
 <button type="button" id="toggle-mcp-json" aria-expanded="false">{{ tr('View or edit JSON') }}</button>
 <div id="mcp-fields"><label>{{ tr('Transport') }}<select name="transport"><option value="stdio">{{ tr('stdio · Worker command') }}</option><option value="http" {% if row and row.config.config.type in ('http','streamable-http') %}selected{% endif %}>{{ tr('Streamable HTTP · Remote server') }}</option><option value="sse" {% if row and row.config.config.type=='sse' %}selected{% endif %}>{{ tr('HTTP + SSE · Legacy server') }}</option></select></label>
+<label>{{ tr('Tool exposure') }}<select name="exposure">{% for value in ['direct','deferred','codemode'] %}<option {% if row and row.config.config.exposure==value %}selected{% endif %}>{{value}}</option>{% endfor %}</select></label>
 <fieldset data-transport="remote"><legend>{{ tr('HTTP connection') }}</legend><label>{{ tr('Endpoint URL') }}<input type="url" name="url" required value="{{row.config.config.url if row else ''}}" placeholder="https://mcp.example.com/mcp"><small>{{tr('Use a public HTTPS address.') if scope=='personal' else tr('Use an HTTP(S) address accessible to the web service.')}}</small></label><label>{{ tr('Authentication header') }}<select name="auth_header">{% for header in ['Authorization','X-API-Key','Api-Key','X-Auth-Token','Private-Token'] %}<option value="{{header}}" {% if row and row.config.auth_header==header %}selected{% endif %}>{{'Authorization · Bearer' if header=='Authorization' else header}}</option>{% endfor %}</select></label></fieldset>
 <fieldset data-transport="stdio"><legend>{{ tr('Worker command') }}</legend><label>{{ tr('Command') }}<input name="command" required value="{{values.get('command',row.config.config.command if row else '')}}"><small>{{ tr('Enter a command installed in the worker image.') }}</small></label>
 <fieldset><legend>{{ tr('Arguments ') }}<small>{{ tr('Optional') }}</small></legend><div id="connection-args">{% for arg in arguments %}<div class="argument-row"><input name="argument" aria-label="{{ tr('Argument {index}').format(index=loop.index) }}" value="{{arg}}"><button type="button" data-remove>{{ tr('Remove') }}</button></div>{% endfor %}</div><button type="button" id="add-argument">{{ tr('Add argument') }}</button></fieldset></fieldset>
-<label>{{ tr('Tool exposure') }}<select name="exposure">{% for value in ['direct','deferred','codemode'] %}<option {% if row and row.config.config.exposure==value %}selected{% endif %}>{{value}}</option>{% endfor %}</select></label></div>
+</div>
 <label id="mcp-json-panel" hidden>{{ tr('Server configuration JSON') }}<textarea name="mcp_json" rows="9" spellcheck="false" disabled></textarea><small>{{ tr('Configuration for one server. Manage the authentication key below.') }}</small></label>
 {% else %}
 {% if kind=='agents' %}<button type="button" id="toggle-a2a-json" aria-expanded="false">{{ tr('View or edit JSON') }}</button>
 <div id="a2a-fields"><label>{{ tr('Transport') }}<select name="transport"><option value="jsonrpc">{{ tr('JSON-RPC · Single response') }}</option><option value="stream" {% if row and row.config.transport=='stream' %}selected{% endif %}>{{ tr('JSON-RPC · SSE streaming') }}</option></select></label>
+<label>{{ tr('Authentication header') }}<select name="auth_header">{% for header in ['Authorization','X-API-Key','Api-Key','X-Auth-Token','Private-Token'] %}<option value="{{header}}" {% if row and row.config.auth_header==header %}selected{% endif %}>{{'Authorization · Bearer' if header=='Authorization' else header}}</option>{% endfor %}</select></label>
 <label>{{ tr('Fixed capability name ') }}<small>{{ tr('Optional · Single response') }}</small><input name="capability" maxlength="128" value="{{row.config.capability if row else ''}}" placeholder="ic_presentations_list"><small>{{ tr('The connection test calls the specified capability.') }}</small></label>
 <label>{{ tr('Argument name for the message ') }}<small>{{ tr('Optional') }}</small><input name="message_argument" maxlength="128" value="{{row.config.message_argument if row else ''}}" placeholder="query"><small>{{ tr('If blank, an empty argument object is sent to the fixed capability.') }}</small></label>{% endif %}
 {% if kind=='models' %}<label>{{ tr('Model ID') }}<input name="model_id" required value="{{values.get('model_id',row.config.id if row else '')}}"><small>{{ tr('The model identifier used by the provider in requests.') }}</small></label>{% endif %}
 <label>{{ tr('Endpoint URL') }}<input type="url" name="url" required value="{{values.get('url',row.config.url if row else '')}}" placeholder="{{'https://api.example.com/v1/chat/completions' if kind=='models' else 'https://agent.example.com/rpc'}}"><small>{{tr('Use a public HTTPS address.') if scope=='personal' else tr('Enter an address accessible to the web service.')}}</small></label>
-{% if kind=='agents' %}<label>{{ tr('Authentication header') }}<select name="auth_header">{% for header in ['Authorization','X-API-Key','Api-Key','X-Auth-Token','Private-Token'] %}<option value="{{header}}" {% if row and row.config.auth_header==header %}selected{% endif %}>{{'Authorization · Bearer' if header=='Authorization' else header}}</option>{% endfor %}</select></label></div>
+{% if kind=='agents' %}</div>
 <label id="a2a-json-panel" hidden>{{ tr('Agent configuration JSON') }}<textarea name="a2a_json" rows="7" spellcheck="false" disabled></textarea><small>{{ tr('Manage the authentication key in its separate field.') }}</small></label>{% endif %}
 {% endif %}
 <div {% if kind=='servers' and scope=='shared' %}data-transport="remote"{% endif %}><label><span id="token-label">{{'MCP_TOKEN' if kind=='servers' else tr('API token')}}</span> <small>{{tr('Saved · Re-enter or remove the key when changing the destination or authentication header.') if row and row.config.token else tr('Optional')}}</small><input type="password" name="token" autocomplete="new-password"></label>
@@ -53,9 +80,9 @@
 {% if kind=='models' %}<label class="check"><input type="checkbox" name="image_input" {% if row and row.config.image_input %}checked{% endif %}>{{ tr('Supports image input') }}</label>{% endif %}
 {% if scope=='shared' and kind=='models' %}<label class="check"><input type="checkbox" name="is_default" {% if row and row.is_default %}checked{% endif %}>{{ tr('Use as the default model for new chats') }}</label>{% endif %}
 <div class="connection-test"><button type="button" id="test-connection">{{ tr('Test connection') }}</button>
-<small>{{tr('Initializes the selected transport and checks the tool list.') if kind=='servers' else tr('Sends a short test message. Provider usage charges may apply.')}}</small></div>
-<p id="test-status" role="status" aria-live="polite"></p>
-<div class="connection-actions"><button type="submit" {% if not row %}disabled{% endif %}>{{tr('Save changes') if row else tr("Register connection")}}</button><a href="{{return_url}}">{{ tr('Cancel') }}</a>
+<small>{{tr('Initializes the selected transport and checks the tool list.') if kind=='servers' else tr('Sends a real request, including any configured capability.') if kind=='agents' else tr('Sends a short test message. Provider usage charges may apply.')}}</small></div>
+<p id="test-status" role="status" aria-live="polite">{% if not row %}{{tr('Test this connection before saving.')}}{% endif %}</p>
+<div class="connection-actions"><button type="submit" {% if not row %}disabled{% endif %}>{{submit.format(kind=item)}}</button><a href="{{return_url}}">{{ tr('Cancel') }}</a>
 {% if row %}<a class="delete-link" href="{{url_for('manage_connections',scope=scope,remove=row.id,group=group or none)}}">{{ tr('Delete connection') }}</a>{% endif %}</div></form>
 {% if kind=='servers' %}<script src="/static/connection-args.js" defer></script>{% elif kind=='agents' %}<script src="/static/a2a-settings.js" defer></script>{% endif %}
 {% endif %}</dialog><script src="/static/connection-dialog.js" defer></script>{% endif %}</div>{% endblock %}

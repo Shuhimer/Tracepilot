@@ -1,0 +1,8 @@
+{% if kind == 'servers' %}
+<div class="guide-method" data-method="stdio"><strong>stdio</strong><p>{{ tr('Enter the executable installed in the worker image and add each argument separately. The test waits for a worker slot.') }}</p></div>
+<div class="guide-method" data-method="http"><strong>Streamable HTTP</strong><p>{{ tr('Choose Streamable HTTP for a single MCP endpoint. Enter the server URL, including its path.') }}</p></div>
+<div class="guide-method" data-method="sse"><strong>SSE</strong><p>{{ tr('Use legacy SSE only for a server that announces a separate POST endpoint. Enter its event stream URL, often ending in /sse.') }}</p></div>
+{% else %}
+<div class="guide-method" data-method="jsonrpc"><strong>JSON-RPC</strong><p>{{ tr('Choose a single response for message/send. Leave both capability fields blank for ordinary chat. A fixed capability receives an empty object unless you name a message argument.') }}</p></div>
+<div class="guide-method" data-method="stream"><strong>JSON-RPC · SSE</strong><p>{{ tr('Streaming uses message/stream and requires text/event-stream. Leave both capability fields blank.') }}</p></div>
+{% endif %}

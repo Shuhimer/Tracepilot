@@ -2,7 +2,7 @@
 .management-page,.connections,.system-settings{max-width:64rem}
 .management-page h1,.connections h1,.system-settings h1{margin:0 0 .35rem;line-height:1.2}
 .connections,.system-settings,.management-page{padding-block:8px}
-.connections-head p,.system-settings>p{color:var(--muted);margin:.4rem 0 0}
+.connections-head p,.system-panel>p:not([role]){color:var(--muted);margin:.4rem 0 0}
 .connections-head{gap:1rem}
 .connection-primary:hover{background:var(--button-hover)}
 .connection-filters a:hover,.connection-action:hover{background:var(--soft)}
@@ -26,6 +26,11 @@
 .skill-editor label{display:grid;gap:4px;font-weight:600}
 .skill-editor label small{font-weight:400}
 .skill-editor button{justify-self:start}
+.system-nav{display:flex;flex-wrap:wrap;gap:4px;margin:16px 0;border-bottom:1px solid var(--line)}
+.system-nav a{padding:10px 12px;text-decoration:none;color:var(--muted);border-bottom:3px solid transparent}
+.system-nav a:hover{background:var(--soft);color:var(--ink)}
+.system-nav a[aria-current]{border-color:var(--accent);color:var(--accent);font-weight:600}
+.system-panel{scroll-margin-top:14rem}
 .system-settings section{padding:20px;margin:16px 0}
 .system-settings section>p{color:var(--muted)}
 .system-counts{gap:16px 36px}
@@ -89,25 +94,174 @@
 .workspace-record time {font-variant-numeric:tabular-nums}
 .workspace-record .workspace-remove {flex:none;background:transparent;color:var(--muted)}
 .workspace-record .workspace-remove:hover {color:light-dark(#9e3436,#ffadad)}
-.runtime-profile-card {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
-.runtime-profile-card p {margin:4px 0;color:var(--muted);font-size:.875rem;overflow-wrap:anywhere}
-.runtime-profile-actions {display:flex;gap:8px;flex-wrap:wrap}
-#profile-add {margin-top:14px}
-#profile-dialog {max-width:min(40rem,calc(100vw - 2rem));max-height:calc(100vh - 2rem);overflow:auto}
-.profile-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:12px}
-.profile-fields label {display:grid;gap:4px}
-.profile-fields input {width:100%}
-.profile-fields small {color:var(--muted)}
-.profile-default {display:block;margin:16px 0}
-#profile-error:not(:empty) {color:var(--danger, #b3261e)}
-.profile-workspaces {margin:16px 0;padding:12px;display:grid;gap:8px}
-#profile-workspace-picker {display:grid;gap:8px;min-width:0}
-#profile-workspace-picker[hidden] {display:none}
-#profile-workspace-results {display:flex;flex-wrap:wrap;gap:6px;max-height:10rem;overflow:auto}
+.system-settings {max-width:82rem;min-width:0;container-type:inline-size}
+.profile-toolbar,.runtime-profile-card,.runtime-profile-actions,:is(#runtime-profiles,#registry-manager) footer {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.profile-toolbar>:first-child {flex:1 1 14rem;margin:0}
+#profile-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,33rem),1fr));gap:12px;margin-top:14px}
+#profile-list article {margin:0;padding:14px;background:var(--bg);border:1px solid var(--line);border-radius:8px;min-width:0;overflow-wrap:anywhere}
+.runtime-profile-card>div:first-child {flex:1 1 24rem;min-width:0}
+#profile-list p {margin:6px 0;font-size:var(--text-label)}
+.runtime-profile-actions {margin-left:auto}
+#runtime-profiles small,.profile-fields small {display:block;color:var(--muted);font-size:.82rem}
+#runtime-profiles strong+small {display:inline;color:var(--accent)}
+:is(#runtime-profiles,#registry-manager) > dialog {box-sizing:border-box;width:min(58rem,96vw);max-width:96vw;max-height:94dvh;overflow:auto;padding:clamp(12px,2vw,24px);container-type:inline-size}
+#runtime-profiles #bounds-dialog {width:min(42rem,96vw)}
+:is(#runtime-profiles,#registry-manager) dialog form {display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+:is(#runtime-profiles,#registry-manager) dialog :is(h2,p,fieldset):not(.setup-guide p) {margin:0}
+#runtime-profiles :is(p:empty,[hidden]) {display:none}
+#runtime-profiles #profile-status {margin:10px 0 0}
+#profile-id {margin-top:-12px;overflow-wrap:anywhere;user-select:all}
+.profile-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:12px}
+.profile-fields label,.profile-toolbar>label:first-child {display:grid;gap:5px;min-width:0}
+.profile-fields :is(input,select),.profile-toolbar input[name=name],.bounds-grid input,#profile-workspace-search,.system-settings .system-field input {box-sizing:border-box;width:100%;min-width:0;max-width:100%}
+.profile-resources {grid-template-columns:repeat(4,minmax(0,1fr));align-items:end}
+#runtime-profiles fieldset {min-inline-size:0;border:1px solid var(--line);border-radius:8px;padding:10px 14px 14px}
+#runtime-profiles legend {padding:0 5px;font-weight:600}
+#profile-registry-note {margin-top:8px}
+:is(#runtime-profiles,#registry-manager) footer {justify-content:flex-end;position:sticky;bottom:-1px;background:var(--panel);padding-top:10px;border-top:1px solid var(--line)}
+.bounds-grid {display:grid;grid-template-columns:1.6fr 1fr 1fr;align-items:center;gap:12px}
+.bounds-grid>* {min-width:0;overflow-wrap:anywhere}
+#profile-error,#bounds-error {color:var(--danger,#bd3434);overflow-wrap:anywhere}
+.profile-workspaces>label,.profile-default {display:inline-flex;align-items:center;gap:6px;margin-right:10px}
+#profile-workspace-picker {display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;min-width:0;margin-top:12px}
+#profile-workspace-results,#profile-workspace-selected {grid-row:3;max-height:10rem;overflow:auto;min-width:0}
+#profile-workspace-picker strong {grid-column:2;grid-row:1}
+#profile-workspace-selected {grid-column:2;grid-row:2/4}
+#profile-workspace-results {display:flex;flex-wrap:wrap;gap:6px}
 .profile-workspace-item {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 0;overflow-wrap:anywhere}
+@container (width < 46rem) {.profile-resources {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (width < 32rem) {
+  #profile-workspace-picker {display:flex;flex-direction:column}
+  .bounds-grid {gap:6px;font-size:.84rem}
+  .bounds-grid input {padding-inline:4px}
+  .profile-toolbar>:first-child {flex-basis:100%}
+  .system-settings section {padding:12px}
+}
+@container (width < 32rem) {
+  #profile-form {gap:10px}
+  #profile-form .profile-fields {grid-template-columns:repeat(2,minmax(0,1fr));font-size:var(--text-label);gap:8px}
+  #profile-form fieldset {padding:6px 8px 10px}
+  #profile-form .profile-workspaces>label {font-size:var(--text-label);margin-right:4px}
+}
+@container (width < 19rem) {#profile-form .profile-fields {grid-template-columns:minmax(0,1fr)}}
 .runtime-usage-header {display:flex;align-items:start;justify-content:space-between;gap:16px}
 .runtime-usage-header p {color:var(--muted);margin:.4rem 0 0}
 #runtime-usage .scroll {overflow-x:auto}
 #runtime-usage table {min-width:60rem}
 #runtime-usage th,#runtime-usage td {padding:8px 12px;text-align:left;white-space:nowrap}
 @container workspace (max-width:30rem) {.runtime-usage-header {flex-wrap:wrap}}
+#registry-manager #registry-dialog {width:min(52rem,96vw)}
+#registry-manager small,#registry-manager #registry-status {color:var(--muted);overflow-wrap:anywhere}
+#registry-manager p:empty {display:none}
+#registry-form #registry-content {width:100%;min-width:0;resize:vertical;font: .91rem/1.6 var(--font-code);background:var(--input);color:var(--ink);border:1px solid var(--input-line);border-radius:6px;padding:12px;margin-top:-8px}
+#registry-form [hidden] {display:none}
+#registry-form .profile-toolbar label {display:block;font-family:var(--font-code);flex:1}
+#registry-result {overflow-wrap:anywhere}
+#registry-result[data-error=true] {color:light-dark(#ad2727,#ff9999)}
+.registry-check {display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.registry-check label {display:grid;flex:1;gap:4px;min-width:9rem}
+.registry-check input {width:100%;min-width:0}
+#registry-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,27rem),1fr));gap:10px;margin-top:12px}
+#registry-list article {margin:0;padding:12px;background:var(--bg);display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
+#registry-list small {display:block}
+#registry-list .runtime-profile-actions {margin-left:auto}
+.skill-toggle label {display:inline-flex;align-items:center;gap:8px;cursor:pointer;min-height:36px}
+.skill-toggle input[type=checkbox] {margin:0;width:18px;height:18px;accent-color:var(--accent)}
+.skill-toggle [role=status] {font-size:var(--text-label);color:var(--muted)}
+@media(max-width:720px) {
+  .skill-toggle label,.connection-editor .check {min-height:44px}
+}
+
+/* Size editors by their contents. Confirmation dialogs keep their natural width. */
+:is(#chat-upload,#tool-dialog,#title-dialog,#account-panel,#connection-dialog,#preview,#edit) {
+  max-width:calc(100vw - 24px);
+  max-height:calc(100dvh - 24px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scroll-padding-block:12px 76px;
+}
+#preview {width:fit-content;overflow-wrap:anywhere}
+#preview img {max-height:72dvh;margin-inline:auto}
+#connection-dialog:has(.connection-editor) {
+  width:min(54rem,calc(100vw - 24px));
+  container-type:inline-size;
+}
+#connection-dialog .connection-editor {max-width:none;grid-template-columns:minmax(0,1fr)}
+.connection-editor :is(label,div,input,select,textarea) {min-width:0;max-width:100%}
+.connection-editor :is(input:not([type=checkbox]),select) {width:100%}
+.connection-editor :is(#mcp-json-panel,#a2a-json-panel) textarea,
+#registry-form #registry-content {min-height:clamp(10rem,28dvh,22rem);resize:vertical;line-height:1.55}
+#tool-dialog footer,.connection-editor .connection-actions {
+  position:sticky;bottom:-1px;background:var(--panel);z-index:1;
+  box-shadow:0 18px var(--panel);
+  border-top:1px solid var(--line);margin:0;padding:12px 0 4px;
+}
+@container (min-width:40rem) {
+  #connection-dialog .connection-editor,
+  .connection-editor :is(#a2a-fields,#mcp-fields,[data-transport]) {
+    grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:11px 18px;
+  }
+  .connection-editor > *,
+  #mcp-fields > fieldset, #a2a-fields label:has(input[type=url]) {grid-column:1/-1}
+  .connection-editor > :is(label:has(input[name=label]),label:has(input[name=model_id]),.check,button) {grid-column:auto}
+  .connection-editor > button {align-self:end;justify-self:end}
+  #mcp-fields [data-transport=remote] {grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+  .connection-editor .connection-test {align-self:center}
+  .connection-editor #test-status {align-self:center}
+  .connection-editor :is(.connection-test,#test-status) {grid-column:auto}
+  .connection-editor :is(#mcp-fields,#a2a-fields) {row-gap:10px}
+  .connection-editor #a2a-fields label:has([name=capability],[name=message_argument]) {display:block}
+  #a2a-fields input {display:block;margin-block:4px}
+  .connection-editor .connection-test small {flex:1;min-width:12rem}
+  .connection-editor :is(#a2a-fields,#mcp-fields) label {align-content:start}
+}
+
+#connection-dialog:has(#connection-help) .connection-filters {margin-block:6px}
+
+.guide-heading {display:flex;align-items:center;gap:10px;grid-column:1/-1}
+.guide-heading .guide-toggle {
+  display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border-radius:50%;
+  color:var(--accent);background:var(--bg);border:1px solid var(--line);font-size:16px;font-weight:650;
+}
+.guide-heading .guide-toggle:is(:hover,[aria-expanded=true]) {background:var(--selected);border-color:var(--accent)}
+.guide-heading dialog.setup-guide {
+  position:fixed;inset:0;margin:auto;width:min(32rem,calc(100vw - 24px));max-width:none;
+  max-height:calc(100dvh - 32px);padding:0 20px 18px;overflow:auto;overscroll-behavior:contain;
+  background:var(--bg);color:var(--ink);font:normal 1rem/1.55 var(--font-ui);text-align:left;
+  overflow-wrap:anywhere;box-shadow:0 10px 38px #0002;z-index:10;
+}
+dialog.guide-beside {right:410px}
+.guide-heading dialog.setup-guide.guide-side {
+  inset:0 16px 0 auto;width:390px;margin-inline:0;height:fit-content;
+}
+.guide-heading .setup-guide header {position:sticky;top:0;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;background:var(--bg);padding:14px 0;border-bottom:1px solid var(--line)}
+.guide-heading .setup-guide h3 {font-size:1.08rem;margin:0}
+.setup-guide .guide-content {font-size:.94rem;line-height:1.62;word-break:normal;text-wrap:pretty}
+.setup-guide .guide-content:lang(ko) {word-break:keep-all}
+.setup-guide .guide-content h4 {font-size:1.07rem;line-height:1.4;margin:18px 0 8px;letter-spacing:-.015em}
+.setup-guide .guide-content h4 ~ h4 {border-top:1px solid var(--line);padding-top:16px}
+.setup-guide .guide-content :is(ol,ul) {padding-inline-start:1.55em;margin-block:8px}
+.setup-guide .guide-content li {padding-inline-start:4px;margin-block:6px}
+.setup-guide .guide-content li::marker {color:var(--accent);font-weight:700}
+.setup-guide .guide-content p {margin:8px 0}
+.setup-guide .guide-content :is(blockquote,.guide-method) {margin:14px 0;padding:10px 12px;border-radius:7px}
+.setup-guide .guide-content blockquote {border-inline-start:3px solid var(--accent);background:var(--selected)}
+.setup-guide .guide-content blockquote p {margin:0}
+.setup-guide .guide-method {background:var(--panel);border:1px solid var(--line)}
+.setup-guide .guide-method strong {color:var(--accent)}
+.setup-guide .guide-content .guide-method p {margin:4px 0 0}
+.setup-guide .guide-content code {font:.92em/1.55 var(--font-code);word-break:normal;overflow-wrap:anywhere}
+.setup-guide .guide-content :not(pre)>code {background:var(--soft);border-radius:4px;padding:2px 4px;box-decoration-break:clone}
+.setup-guide pre {white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:12px;border-radius:6px;margin:10px 0;user-select:all}
+.setup-guide .copy-state {grid-column:1/-1;font-size:.86rem;color:var(--accent)}
+.setup-guide .copy-state:empty {display:none}
+#copy-example {color:var(--accent);white-space:nowrap}
+.guide-heading .setup-guide .guide-close {grid-column:3;white-space:nowrap}
+@media(max-width:720px) {
+  .guide-heading .guide-toggle {height:40px;width:40px}
+  .setup-guide button {min-height:44px}
+}
+
+.skills-page:has(.guide-side[open]) {width:calc(100% - 410px)}
+.guide-heading .setup-guide:modal::backdrop {background:#11182766}
+#tool-dialog .guide-heading h2 {margin:0}

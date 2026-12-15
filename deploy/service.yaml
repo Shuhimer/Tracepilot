@@ -76,6 +76,8 @@ spec:
           valueFrom: {secretKeyRef: {name: analysis-config, key: S3_BUCKET, optional: true}}
         - name: RUN_NAMESPACE
           valueFrom: {secretKeyRef: {name: analysis-config, key: RUN_NAMESPACE, optional: true}}
+        - name: RUNTIME_REGISTRIES_JSON
+          valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_REGISTRIES_JSON, optional: true}}
         - name: RUNTIME_PIP_CONFIG_MAP
           valueFrom: {secretKeyRef: {name: analysis-config, key: RUNTIME_PIP_CONFIG_MAP, optional: true}}
         - name: RUNTIME_NPM_CONFIG_MAP

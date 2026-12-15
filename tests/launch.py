@@ -138,6 +138,16 @@ class InstallerConfiguration(unittest.TestCase):
                              USERS_JSON='{"alice":"hash"}', ADMIN_USERS_JSON='["alice"]')
         return config
 
+    def test_runtime_registry_catalog(self):
+        config = self.config()
+        config["env"]["RUNTIME_REGISTRIES_JSON"] = '{"pip":{"data":"pip-data"},"npm":{"js":"npm-ui.v2"}}'
+        launch.validate(config)
+        for invalid in ("{", "[]", '{"apt":{}}', '{"pip":[]}', '{"pip":{"data":"a","data":"b"}}',
+                        '{"pip":{"":"a"}}', '{"npm":{"js":"https://example"}}', '{"pip":{"py":"bad..map"}}'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "RUNTIME_REGISTRIES_JSON"):
+                config["env"]["RUNTIME_REGISTRIES_JSON"] = invalid
+                launch.validate(config)
+
     def test_init_external_provider_needs_no_basic_credentials(self):
         with tempfile.TemporaryDirectory() as tmp, patch("builtins.input", side_effect=["private.identity:create", "private.directory:create", "operator"]), patch.object(launch.getpass, "getpass") as password:
             path = Path(tmp) / "config.json"

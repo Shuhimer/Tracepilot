@@ -48,6 +48,49 @@ class RuntimeConfigTests(unittest.TestCase):
             controller.schedule(None, Batch(), {'id': '123', 'kind': kind}, probe=probe, profile=profile)
         return created[0]['spec']['template']['spec']
 
+    def test_profile_registry_aliases_are_resolved_before_scheduling(self):
+        settings = {'INTERNAL_URL': 'http://web', 'MODEL_ID': 'model', 'WORKER_IMAGE': 'image',
+                    'RUNTIME_CLASS': '', 'S3_BUCKET': 'bucket', 'RUNTIME_PIP_CONFIG_MAP': 'global-pip',
+                    'RUNTIME_NPM_CONFIG_MAP': 'global-npm', 'RUNTIME_CA_CONFIG_MAP': 'shared-ca',
+                    'RUNTIME_REGISTRIES_JSON': '{"pip":{"science":"approved-pip"},"npm":{"ui":"approved-npm"}}'}
+        profile = {'id': 'a', 'cpu_millis': 1000, 'memory_mib': 1024, 'temporary_mib': 2048,
+                   'timeout_seconds': 60, 'pip_registry': 'science', 'npm_registry': 'ui'}
+
+        def names(pod):
+            return {v['configMap']['name'] for v in pod['volumes'] if 'configMap' in v}
+
+        with patch.dict(os.environ, settings, clear=True):
+            for probe in (False, True):
+                pod = self.schedule(probe=probe, profile=profile, kind='runtime')
+                self.assertEqual(names(pod), {'approved-pip', 'approved-npm', 'shared-ca'})
+            self.assertEqual(names(self.schedule(profile={**profile, 'npm_registry': ''})),
+                             {'approved-pip', 'global-npm', 'shared-ca'})
+            for invalid in ('removed', 'ui', 'approved-pip'):
+                with self.assertRaises(controller.RegistryError):
+                    self.schedule(profile={**profile, 'pip_registry': invalid})
+            self.assertFalse(names(self.schedule(probe=True, kind='servers')))
+
+    def test_saved_registry_contents_and_disabled_settings_skip_site_mounts(self):
+        settings = {'INTERNAL_URL':'http://web', 'MODEL_ID':'model', 'WORKER_IMAGE':'image',
+                    'RUNTIME_CLASS':'', 'S3_BUCKET':'bucket', 'RUNTIME_PIP_CONFIG_MAP':'pip',
+                    'RUNTIME_NPM_CONFIG_MAP':'npm', 'RUNTIME_PACKAGE_CACHE_PVC':'cache'}
+        profile = {'id':'data', 'cpu_millis':1000, 'memory_mib':1024, 'temporary_mib':2048,
+                   'timeout_seconds':60, 'pip_registry':'science', 'npm_registry':'ui',
+                   'pip_registry_content':'[global]\nindex-url=https://mirror.local/simple/',
+                   'npm_registry_content':'registry=https://mirror.local/npm/'}
+        with patch.dict(os.environ, settings, clear=True):
+            for probe in (False, True):
+                pod = self.schedule(probe=probe, kind='runtime', profile=profile)
+                env = {e['name']:e.get('value') for e in pod['containers'][0]['env']}
+                self.assertEqual(env['TRACEPILOT_PIP_CONFIG'], profile['pip_registry_content'])
+                self.assertEqual(env['TRACEPILOT_NPM_CONFIG'], profile['npm_registry_content'])
+                self.assertFalse(any('configMap' in v for v in pod['volumes']))
+            pod = self.schedule(profile={**profile, 'pip_registry':'!disabled', 'npm_registry':'!disabled'})
+            env = {e['name']:e.get('value') for e in pod['containers'][0]['env']}
+            self.assertEqual(env['PIP_NO_INDEX'], '1')
+            self.assertEqual(env['NPM_CONFIG_OFFLINE'], 'true')
+            self.assertEqual({v['name'] for v in pod['volumes']}, {'workspace', 'tmp'})
+
     def test_temp_limit_environment_follows_profile(self):
         settings = {'INTERNAL_URL': 'http://web', 'MODEL_ID': 'model', 'WORKER_IMAGE': 'image',
                     'RUNTIME_CLASS': '', 'S3_BUCKET': 'bucket'}

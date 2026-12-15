@@ -1,10 +1,13 @@
 /* File browser and the upload control shared with chat. */
-.explorer-head{margin:4px 0 20px;align-items:center}
-.explorer-head h1{font-size:1.65rem;letter-spacing:-.035em}
-.explorer-head-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.explorer-head{margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px}
+.explorer-head h1{overflow-wrap:anywhere;font-size:1.4rem;letter-spacing:-.035em}
+.explorer-head-actions{margin-left:auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .role-badge{margin-right:6px;padding:2px 8px;border:1px solid var(--line,#ccd);border-radius:999px;font-size:.78rem;white-space:nowrap}
 .explorer-head-actions a{font-size:.9rem}
-.workspace-sharing{margin:0 0 20px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.workspace-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;overflow-wrap:anywhere}
+.workspace-controls .workspace-remove{background:transparent;color:light-dark(#9e3436,#ffadad)}
+.workspace-sharing[open]{flex-basis:100%}
+.workspace-sharing{min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .workspace-sharing summary{cursor:pointer;font-weight:600}
 .workspace-sharing p{margin:12px 0}
 .workspace-sharing h2{font-size:1rem;margin:20px 0 8px}
@@ -14,26 +17,29 @@
 .share-list li{align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .share-member{min-width:0;overflow-wrap:anywhere;margin-right:auto}
 .share-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.explorer-search{display:flex;gap:8px;max-width:560px;margin:20px 0 12px}
+.explorer-search{display:flex;gap:8px;flex:1 1 300px;min-width:0;max-width:520px;margin-left:auto}
 .explorer-search input{flex:1;min-width:0;background:var(--input);border-color:var(--input-line)}
-.file-navigation{border-bottom:1px solid var(--line);gap:6px}
+.file-navigation{padding:8px 0;border-bottom:1px solid var(--line);gap:6px}
 .file-navigation button{min-width:34px;background:transparent}
 .file-navigation .crumbs{padding:0 4px;gap:8px;min-width:0;overflow-wrap:anywhere}
-.file-actions{gap:6px;padding:12px 0;align-items:center}
+.file-actions{gap:6px;padding:8px 0;align-items:center}
 .file-actions form{margin-right:auto}
-.file-actions button{font-size:.9rem}
+.file-actions button{font-size:.88rem;padding:6px 10px}
 .browser-pane{border-radius:12px;background:var(--bg)}
 .browser-pane aside{background:var(--panel);padding:16px 12px}
 .browser-pane aside a{border-radius:6px;padding:5px 8px;color:var(--ink)}
 .browser-pane aside a:hover{background:var(--soft)}
-.files{min-height:240px;overflow:auto}
+.files{min-height:156px;overflow:auto}
 .files th{background:var(--panel);font-weight:600}
-.files td,.files th{padding:11px 16px}
+.files td,.files th{padding:7px 12px}
 .files td a{color:var(--ink);display:inline-block}
 .files td a:hover{color:var(--accent);text-decoration:underline}
 .file-icon{display:inline-grid;place-items:center;width:24px;height:24px;margin-right:6px;border-radius:6px;color:var(--accent);background:var(--soft);font-size:1rem}
 .file-status{padding:12px 16px}
-.file-upload{margin-top:16px}
+.file-upload{margin-top:10px}
+.file-upload .upload-box{display:flex;align-items:center;flex-wrap:wrap;padding:12px;gap:8px 12px}
+.file-upload .upload-target{margin:0;flex-basis:100%;overflow-wrap:anywhere}
+.file-upload .upload-actions{margin-left:auto}
 .upload-box{background:var(--panel);gap:12px;padding:18px;border-color:var(--input-line)}
 .upload-choices label{background:var(--bg);border-color:var(--input-line);font-weight:600}
 .upload-choices label:hover{border-color:var(--accent)}
@@ -42,7 +48,10 @@
 .upload-actions .upload-clear{background:transparent}
 .upload-message{display:block;overflow-wrap:anywhere}
 @media(max-width:650px){
- .explorer-head-actions{width:100%}
+ .dashboard .workspace-record{flex-wrap:wrap;gap:4px}
+ .dashboard .workspace-record .item{flex-basis:100%}
+ .dashboard .workspace-record .workspace-remove{margin:0 0 8px auto}
+ .explorer-head-actions{width:100%;justify-content:space-between}
  .share-add label{flex:1 1 180px;min-width:0}
  .share-add input,.share-add select{width:100%}
  .share-member{flex-basis:100%}
@@ -53,3 +62,7 @@
 }
 
 .files td:nth-child(2),.files td:nth-child(3),.files th:nth-child(2),.files th:nth-child(3){white-space:nowrap}.upload-pending{max-height:14rem;overflow:auto;padding-left:1.5rem;overflow-wrap:anywhere}.upload-pending li{padding:.2rem 0}.upload-pending button{margin-inline-start:.5rem}.upload-pending:empty{display:none}
+.workspace-settings-link {display:grid;place-items:center;min-width:44px;min-height:44px;color:var(--muted);border-radius:7px}
+.workspace-settings-link:hover {background:var(--soft);color:var(--ink)}
+.dashboard .workspace-record:has(.workspace-settings-link) {flex-wrap:nowrap}
+.dashboard .workspace-record:has(.workspace-settings-link) .item {flex:1;overflow-wrap:anywhere}

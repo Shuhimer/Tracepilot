@@ -1,0 +1,23 @@
+{% macro setup_guide(key, kind='') %}
+{% set connection = key == 'connection' %}
+{% set label = tr('Setup guide and examples') if kind in ('servers','agents') else tr('Help') %}
+<button type="button" class="guide-toggle" {% if connection %}id="help-toggle"{% endif %}
+        aria-controls="{{key}}-help" aria-haspopup="dialog" aria-expanded="false"
+        aria-label="{{label}}" title="{{label}}">?</button>
+<dialog class="setup-guide" id="{{key}}-help" aria-labelledby="{{key}}-help-title">
+  <header><h3 id="{{key}}-help-title">{{label}}</h3>
+    {% if kind in ('servers','agents') %}
+      <button type="button" id="copy-example">{{ tr('Copy JSON') }}</button>
+    {% endif %}
+    <button type="button" class="guide-close" {% if connection %}id="help-close"{% endif %}>{{tr('Close')}}</button>
+    {% if kind in ('servers','agents') %}<span class="copy-state" role="status"></span>{% endif %}
+  </header>
+  <div class="guide-content">
+    {% if kind in ('servers','agents') %}
+      {% include 'connection_help.html' %}
+    {% endif %}
+    {% set topic = kind if connection else key %}
+    {% filter guide_markdown %}{% include 'guides/' ~ ui_lang ~ '/' ~ topic ~ '.md' %}{% endfilter %}
+  </div>
+</dialog>
+{% endmacro %}
