@@ -42,7 +42,7 @@
 <input type="hidden" name="revision" value="{{ revision }}">
 <section aria-labelledby="limits-heading"><h2 id="limits-heading">{{ tr('Runtime limits') }}</h2>
 <p>{{ tr('Deadlines apply when a job is created. Changing a deadline does not change existing jobs.') }}</p>
-<div class="profile-fields">{% for key, label, help in [('max_runtimes', 'Maximum concurrent runtimes', 'Set to 0 to pause new jobs while running jobs finish. Increase the limit to resume.'), ('analysis_timeout_seconds', 'Analysis deadline (seconds)', 'Time allowed for a new analysis job.'), ('probe_timeout_seconds', 'MCP test deadline (seconds)', 'Applies to MCP stdio connection tests that start a sandbox.')] %}
+<div class="profile-fields">{% for key, label, help in [('max_runtimes', 'Maximum concurrent runtimes', 'Set to 0 to pause new jobs while running jobs finish. Increase the limit to resume.'), ('analysis_timeout_seconds', 'Analysis deadline (seconds)', 'Time allowed for a new analysis job.'), ('probe_timeout_seconds', 'Sandbox test deadline (seconds)', 'Applies to MCP stdio and package registry tests.')] %}
 <div class="system-field"><label for="{{ key }}">{{ tr(label) }}</label><input id="{{ key }}" name="{{ key }}" type="number" required step="1" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" value="{{ values[key] }}" aria-describedby="{{ key }}-help"><small id="{{ key }}-help">{{ tr(help) }} {{ tr('Allowed range:') }} {{ limits[key][0] }}–{{ limits[key][1] }}</small></div>
 {% endfor %}</div>
 <button type="submit">{{ tr('Save settings') }}</button></section></form>
@@ -129,10 +129,12 @@
 <button type="button" id="registry-import">{{ tr('Load file') }}</button>
 </div>
 <textarea id="registry-content" name="content" rows="6" maxlength="8192" spellcheck="false" required autocomplete="off" autocapitalize="off"></textarea>
-<small>{{ tr('Use a trusted HTTPS mirror. Keep passwords and tokens out of these files.') }}</small>
+<small>{{ tr('Enter an HTTP or HTTPS registry URL or load a configuration file without credentials.') }}</small>
+<small id="registry-http-warning" role="status" hidden>{{ tr('HTTP downloads are unencrypted and can be tampered with. Use only on a trusted internal network.') }}</small>
 <details><summary>{{ tr('Supported settings') }} · ASCII · 8 KiB</summary><small id="registry-options"></small></details>
 <div class="registry-check"><label>{{ tr('Test package') }}<input required name="package" autocomplete="off"></label>
 <button type="submit" id="registry-test">{{ tr('Test connection') }}</button></div>
+<small>{{ tr('Choose a package available on this mirror. Save becomes available after a successful test installation.') }}</small>
 <p id="registry-result" role="status"></p>
 <footer><button type="button" id="registry-cancel">{{ tr('Cancel') }}</button>
 <button type="button" id="registry-save" disabled>{{ tr('Save') }}</button></footer>

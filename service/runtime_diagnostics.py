@@ -13,6 +13,22 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 NPM_NAME = re.compile(r"(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]{0,127}\Z")
 
 
+# Only fixed categories may leave the sandbox. Package tools may print credentials.
+INSTALL_ERRORS = {
+    'tls': (b'check_hostname requires server_hostname', b'certificate verify failed', b'certificate_verify_failed', b'self_signed_cert', b'unable_to_verify', b'cert_has_expired', b'unable_to_get_issuer'),
+    'dns': (b'enotfound', b'eai_again', b'name resolution', b'name or service not known', b'failed to resolve'),
+    'network': (b'etimedout', b'econnrefused', b'econnreset', b'connection refused', b'network is unreachable', b'timed out'),
+    'access': (b'e401', b'e403', b'401 client error', b'403 client error', b'401 error', b'credentials not correct'),
+    'missing': (b'e404', b'etarget', b'no matching distribution', b'no matching version'),
+}
+
+
+def failure_category(output):
+    output = output.lower()
+    return next((code for code, markers in INSTALL_ERRORS.items()
+                 if any(marker in output for marker in markers)), 'failed')
+
+
 def init_app(app, db):
     from flask import abort, g, jsonify, request
     from psycopg.types.json import Jsonb
@@ -32,13 +48,13 @@ def init_app(app, db):
         if (not isinstance(pip_name, str) or not isinstance(npm_name, str)
                 or not (pip_name or npm_name) or (pip_name and not NAME.fullmatch(pip_name))
                 or (npm_name and not NPM_NAME.fullmatch(npm_name))):
-            abort(400)
+            return jsonify(message='Enter a package name without a version or URL.'), 400
         config = {'pip_package': pip_name, 'npm_package': npm_name}
         if 'registry' in data:
             try:
                 candidate = validate_registry(data['registry'])
-            except RegistryError:
-                abort(400)
+            except RegistryError as error:
+                return jsonify(message=str(error)), 400
             if (profile_id is not None or bool(pip_name) != (candidate['kind'] == 'pip')
                     or bool(npm_name) != (candidate['kind'] == 'npm')):
                 abort(400)
@@ -80,7 +96,7 @@ def init_app(app, db):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             abort(400)
-        if set(data) != {'stage', 'status'} or data['stage'] not in ('environment', 'python', 'npm') or data['status'] not in ('running', 'passed', 'failed', 'timeout'):
+        if set(data) != {'stage', 'status'} or data['stage'] not in ('environment', 'python', 'npm') or data['status'] not in ('running', 'passed', 'failed', 'timeout', *INSTALL_ERRORS):
             abort(400)
         with db() as c:
             row = c.execute("""UPDATE connection_probe SET config = jsonb_set(config, '{stages}',
@@ -125,6 +141,9 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
         except subprocess.TimeoutExpired:
             emit(name, 'timeout')
             raise
+        except subprocess.CalledProcessError as error:
+            emit(name, getattr(error, 'category', 'failed'))
+            raise
         except Exception:
             emit(name, 'failed')
             raise
@@ -140,7 +159,7 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
         stage('environment', prepare)
         candidate = config.get('registry')
         commands = []
-        pip_options = ['--only-binary=:all:']
+        pip_options = ['--only-binary=:all:', '--no-input']
         npm_options = []
         if candidate:
             # Ignore all site-level pip indexes, including extra-index-url.
@@ -159,8 +178,14 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
             raise ValueError('No package specified')
         for name, command in commands:
             def install():
-                subprocess.run(command, env=values['env'], cwd=directory, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=remaining())
+                with tempfile.TemporaryFile(dir=directory) as output:
+                    try:
+                        subprocess.run(command, env=values['env'], cwd=directory, stdin=subprocess.DEVNULL,
+                                       stdout=output, stderr=subprocess.STDOUT, check=True, timeout=remaining())
+                    except subprocess.CalledProcessError as error:
+                        output.seek(0)
+                        error.category = failure_category(output.read(65536))
+                        raise
             stage(name, install)
 
 

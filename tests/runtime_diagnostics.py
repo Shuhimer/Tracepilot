@@ -27,11 +27,30 @@ class DiagnosticTest(unittest.TestCase):
                 ('npm', npm + '?token=hidden'),
                 ('npm', 'registry=https://name:pass@mirror.local/'),
                 ('npm', 'registry=https://mirror.local/#fragment'),
-                ('npm', 'registry=http://mirror.local/'),
+                ('npm', 'registry=ftp://mirror.local/'),
+                ('npm', 'registry=http://user:pass@mirror.local/'),
+                ('pip', '[global]\nindex-url=http://mirror.local/simple/\ntrusted-host=other.local'),
                 ('npm', 'registry=https://mirror.local/../other'),
                 ('npm', 'registry=https://mirror.local/${TOKEN}')]:
             with self.subTest(kind=kind, value=value), self.assertRaises(runtime_registries.RegistryError):
                 runtime_registries.validate_registry({'kind':kind, 'alias':'main', 'content':value})
+
+    def test_http_trust_scoped_to_configured_pip_index(self):
+        from service.worker import package_configuration
+        for url, authority in [('http://mirror.local/simple/', 'mirror.local:80'),
+                               ('http://10.0.0.2:8081/simple/', '10.0.0.2:8081'),
+                               ('https://mirror.local/simple/', None)]:
+            for probe in (True, False):
+                content = '[global]\nindex-url = ' + url
+                candidate = {'kind':'pip', 'alias':'test', 'content':content} if probe else None
+                env = {'PIP_TRUSTED_HOST':'unrelated.local', 'TRACEPILOT_PIP_CONFIG':content,
+                       'TRACEPILOT_NPM_CONFIG':'registry=http://mirror.local:4873/'}
+                with tempfile.TemporaryDirectory() as directory:
+                    package_configuration(env, Path(directory), candidate)
+                    self.assertEqual(env.get('PIP_TRUSTED_HOST'), authority)
+                    self.assertEqual(env['PIP_INDEX_URL'], f'http://{authority}/simple/' if authority else url)
+                    if not probe:
+                        self.assertEqual(env['NPM_CONFIG_REGISTRY'], 'http://mirror.local:4873/')
 
     def test_files_and_disabled_modes_override_deployment_settings(self):
         from service.worker import package_configuration
@@ -84,6 +103,24 @@ class DiagnosticTest(unittest.TestCase):
                     self.assertNotIn('NPM_CONFIG_OFFLINE', env)
                     self.assertIn('--cache', command)
                     self.assertIn('--ignore-scripts', command)
+
+    def test_install_failures_only_report_safe_categories(self):
+        for message, category in (
+            (b'ValueError: check_hostname requires server_hostname', 'tls'),
+            (b'certificate verify failed: no matching distribution', 'tls'),
+            (b'getaddrinfo ENOTFOUND', 'dns'), (b'ECONNREFUSED', 'network'),
+            (b'npm ERR! code E403', 'access'), (b'No matching distribution', 'missing'),
+            (b'other', 'failed')
+        ):
+            def fail(command, **options):
+                options['stdout'].write(message + b' secret')
+                raise subprocess.CalledProcessError(1, command)
+            events = []
+            with patch('service.worker.agent_environment', return_value={}), patch(
+                    'service.runtime_diagnostics.subprocess.run', side_effect=fail):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    runtime_diagnostics.run({'pip_package':'test'}, emit=lambda *item: events.append(item))
+            self.assertEqual(events[-1], ('python', category))
 
     def test_package_names(self):
         self.assertTrue(runtime_diagnostics.NAME.fullmatch('numpy'))

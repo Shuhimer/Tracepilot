@@ -10,9 +10,9 @@ class RegistryError(ValueError):
 
 
 def validate_url(url):
-    if (not isinstance(url, str) or len(url) > 2048 or not url.startswith("https://")
+    if (not isinstance(url, str) or len(url) > 2048 or not url.startswith(("https://", "http://"))
             or re.search(r"[^!-~]|[?#@\\$]", url)):
-        raise RegistryError("Use an HTTPS URL without credentials, query or fragment.")
+        raise RegistryError("Use an HTTP or HTTPS URL without credentials, query or fragment.")
     try:
         parsed = urlsplit(url)
         port = parsed.port

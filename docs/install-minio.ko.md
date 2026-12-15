@@ -141,7 +141,7 @@ MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소�
 
 ### 시스템 설정에서 저장소 추가
 
-관리자가 고유한 별칭과 `pip.conf` 또는 `.npmrc` 내용을 입력하고 승인된 패키지 설치 테스트에 성공하면 설정을 저장할 수 있다. 새 저장소 테스트는 기본 워커를 사용하며 공용 캐시를 건너뛴다. pip는 의존성을 제외한 wheel을 설치하고 npm은 설치 스크립트를 실행하지 않는다. 프로필 진단으로 선택한 워커 이미지에서 전체 설치를 확인한다.
+관리자가 고유한 별칭을 지정한 뒤 저장소 주소만 붙여 넣거나 `pip.conf` 또는 `.npmrc` 내용을 입력하고 승인된 패키지 설치 테스트에 성공하면 설정을 저장할 수 있다. 새 저장소 테스트는 기본 워커를 사용하며 공용 캐시를 건너뛴다. pip는 의존성을 제외한 wheel을 설치하고 npm은 설치 스크립트를 실행하지 않는다. 프로필 진단으로 선택한 워커 이미지에서 전체 설치를 확인한다.
 
 ```ini
 [global]
@@ -157,7 +157,9 @@ audit=false
 fund=false
 ```
 
-최대 8192자까지 ASCII 문자로 작성한다. 주석과 들여쓰기 없이 한 줄에 한 항목만 입력한다. pip는 `[global]`과 `index-url`이 필수이며 `timeout`(1~600초), `retries`(0~10), `disable-pip-version-check`(true 또는 false)를 추가할 수 있다. npm은 `registry`가 필수이며 `strict-ssl=true`, `audit`와 `fund`(true 또는 false), `fetch-timeout`(1~600000밀리초), `fetch-retries`(0~10)를 지원한다. 인증 정보나 쿼리, 프래그먼트가 없는 HTTPS 주소를 사용한다. 파일 내용은 PostgreSQL에 저장되고 워커에 노출되므로 인증은 패키지 게이트웨이에서 처리한다. 배포 설정과 관리자 등록 항목에는 서로 다른 별칭을 사용한다.
+최대 8192자까지 ASCII 문자로 작성한다. 주석과 들여쓰기 없이 한 줄에 한 항목만 입력한다. pip는 `[global]`과 `index-url`이 필수이며 `timeout`(1~600초), `retries`(0~10), `disable-pip-version-check`(true 또는 false)를 추가할 수 있다. npm은 `registry`가 필수이며 `strict-ssl=true`, `audit`와 `fund`(true 또는 false), `fetch-timeout`(1~600000밀리초), `fetch-retries`(0~10)를 지원한다. 주소에서 인증 정보와 쿼리, 프래그먼트를 제외한다. 파일 내용은 PostgreSQL에 저장되고 워커에 노출되므로 인증은 패키지 게이트웨이에서 처리한다. 배포 설정과 관리자 등록 항목에는 서로 다른 별칭을 사용한다.
+
+HTTPS를 권장한다. 신뢰할 수 있는 내부 저장소에서 HTTP만 지원한다면 `http://packages.internal:8081/pypi/simple/` 또는 `http://packages.internal:8081/npm/` 같은 주소를 입력한다. HTTP 다운로드는 암호화되지 않아 전송 중 변조될 수 있다. HTTP PyPI 저장소의 경우 워커가 pip에서 해당 호스트와 포트만 자동으로 신뢰하도록 설정한다. 런타임 NetworkPolicy에 실제 목적지 IP와 TCP 포트(예시에서는 8081)를 허용한다. 패키지를 별도 서버에서 내려받는다면 해당 서버의 IP와 포트도 허용한다.
 
 관리자가 등록한 파일 내용은 요청 제출 시점에 저장하고 워커의 임시 디렉터리에 전용 파일로 만든다. 저장소를 사용하지 않도록 선택하면 해당 패키지 관리자의 기본 저장소와 자동 캐시 사용을 해제하고 `PIP_NO_INDEX=1` 또는 `NPM_CONFIG_OFFLINE=true`를 설정한다. 사용자 코드가 설정을 바꿀 수 있으므로 네트워크 접근은 별도로 제한한다.
 

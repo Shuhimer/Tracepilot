@@ -105,11 +105,17 @@ def package_configuration(env, directory, candidate=None):
             os.fchmod(handle.fileno(), 0o600)
             handle.write(content)
         if manager == "pip":
+            index = urllib.parse.urlsplit(url)
+            if index.scheme == "http":
+                # A portless pip trusted-host would also trust HTTPS on other ports.
+                authority = f"{index.hostname}:{index.port or 80}"
+                env["PIP_TRUSTED_HOST"] = authority
+                url = index._replace(netloc=authority).geturl()
             env.update(PIP_CONFIG_FILE=str(path), PIP_INDEX_URL=url)
             if candidate:
                 for line in content.splitlines():
                     key, sep, value = line.partition("=")
-                    if sep:
+                    if sep and key.strip() != "index-url":
                         env["PIP_" + key.strip().upper().replace("-", "_")] = value.strip()
         else:
             env.update(NPM_CONFIG_USERCONFIG=str(path), NPM_CONFIG_REGISTRY=url,

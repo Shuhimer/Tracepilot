@@ -17,13 +17,36 @@ def main():
         profile.locator('[name=pip_registry]').select_option('!disabled')
         page.locator('#profile-add-registry').click()
         form = page.locator('#registry-form')
+        expect(form.locator('[name=package]')).to_have_value('requests')
+        expect(form.locator('textarea')).to_have_value('')
+        form.locator('[name=alias]').fill('python')
+        warning = form.locator('#registry-http-warning')
+        expect(warning).to_be_hidden()
+        form.locator('textarea').fill('http://mirror.local/simple/')
+        expect(warning).to_be_visible()
+        form.locator('textarea').fill('http://user:secret@mirror.local/simple/')
+        form.locator('#registry-test').click()
+        expect(form.locator('#registry-result')).to_contain_text('HTTPS')
+        save = form.locator('#registry-save')
+        expect(save).to_be_disabled()
+        form.locator('textarea').fill('https://mirror.local/simple/')
+        expect(warning).to_be_hidden()
+        with page.expect_response('**/admin/runtime/diagnostics') as started:
+            form.locator('#registry-test').click()
+        assert started.value.ok
+        expect(form.locator('textarea')).to_have_value('[global]\nindex-url = https://mirror.local/simple/')
+        with db() as c:
+            c.execute("""UPDATE connection_probe SET status='failed',
+                config=config || '{"stages":{"python":"tls"}}'::jsonb WHERE id=%s""", (started.value.json()['id'],))
+        expect(form.locator('#registry-result')).to_contain_text('TLS')
+        expect(save).to_be_disabled()
         form.locator('[name=kind]').select_option('npm')
+        expect(form.locator('[name=package]')).to_have_value('lodash')
         form.locator('[name=alias]').fill('frontend')
         config = 'registry=https://packages.example.org/npm/\nstrict-ssl=true\n'
         form.locator('#registry-file').set_input_files({'name':'.npmrc','mimeType':'text/plain','buffer':config.encode()})
         expect(form.locator('textarea')).to_have_value(config)
         form.locator('[name=package]').fill('typescript')
-        save = form.locator('#registry-save')
         expect(save).to_be_disabled()
         for width in (375,1280):
             page.set_viewport_size({'width':width,'height':720})

@@ -271,15 +271,23 @@
     test.disabled = false;
     result('');
   }
+  const transportWarning = editor.querySelector('#registry-http-warning');
+  function updateTransportWarning() {
+    if (!transportWarning) return;
+    transportWarning.hidden =
+      !/^\s*(?:(?:index-url|registry)\s*=\s*)?http:\/\//im.test(fields.content.value);
+  }
+  fields.content.addEventListener('input', updateTransportWarning);
   function configure(kind, content) {
     fields.kind.value = kind;
     editor.querySelector('#registry-filename').textContent = kind === 'pip' ? 'pip.conf' : '.npmrc';
     editor.querySelector('#registry-options').textContent = kind === 'pip'
       ? '[global] · index-url · timeout · retries · disable-pip-version-check'
       : 'registry · strict-ssl=true · audit · fund · fetch-timeout · fetch-retries';
-    fields.content.value = content ?? templates[kind];
-    fields.package.placeholder = kind === 'pip' ? 'pandas' : 'typescript';
-    fields.package.value = '';
+    fields.content.placeholder = templates[kind];
+    fields.content.value = content ?? '';
+    updateTransportWarning();
+    fields.package.value = kind === 'pip' ? 'requests' : 'lodash';
   }
   function openRegistry(entry) {
     invalidate();
@@ -304,7 +312,10 @@
     try {
       if (picked.size > 8192) throw new Error();
       const text = new TextDecoder('utf-8',{fatal:true}).decode(await picked.arrayBuffer());
-      if (seq === generation) fields.content.value = text;
+      if (seq === generation) {
+        fields.content.value = text;
+        updateTransportWarning();
+      }
     } catch {if (seq === generation) result(t('Choose a UTF-8 file up to 8 KiB.'),true);}
   };
   editor.querySelector('#registry-cancel').onclick = () => registryDialog.close();
@@ -350,10 +361,28 @@
       }
     } catch {notice.textContent = t('Could not load registries.');}
   }
+  const failures = {
+    tls: t('TLS verification failed. Check the registry hostname and runtime CA bundle.'),
+    dns: t('The runtime could not resolve the registry hostname. Check DNS.'),
+    network: t('Cannot reach the registry. Check the runtime NetworkPolicy and gateway.'),
+    access: t('Access denied. Check the package gateway permissions.'),
+    missing: t('Check the registry path and package name. PyPI tests require a compatible wheel.'),
+    timeout: t('Test timed out. Check runtime egress and the sandbox test deadline.')
+  };
+  function failureMessage(stages = {}) {
+    const code = stages.npm || stages.python || stages.environment;
+    if (failures[code]) return failures[code];
+    if (!stages.npm && !stages.python) return t('Check the runtime Job, worker image and sandbox test deadline.');
+    return t('Installation failed. Check package availability and runtime network access.');
+  }
   editor.onsubmit = async event => {
     event.preventDefault();
     invalidate();
     const seq = generation;
+    const url = fields.content.value.trim();
+    if (/^https?:\/\/\S+$/i.test(url)) {
+      fields.content.value = (fields.kind.value === 'pip' ? '[global]\nindex-url = ' : 'registry=') + url;
+    }
     const registry = entryValue();
     if (!active && entries.some(e => e.kind === registry.kind && e.alias === registry.alias)) {
       result(t('This alias is already in use.'),true);
@@ -365,25 +394,31 @@
       const payload = {registry,[registry.kind+'_package']:fields.package.value.trim()};
       const response = await fetch('/admin/runtime/diagnostics',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if (generation !== seq) return;
-      if (response.status === 400) return result(t('Check the configuration, alias and test package.'),true);
-      if (response.status === 409) return result(t('A test is already running. Try again shortly.'),true);
+      if ([400,409].includes(response.status)) {
+        const error = await response.json();
+        if (generation === seq) result(t(error.message || 'Check the configuration, alias and test package.'),true);
+        return;
+      }
       if (!response.ok) throw new Error();
       let probe = await response.json();
       const id = probe.id;
       while (generation === seq && ['queued','running'].includes(probe.status)) {
-        result(probe.status === 'queued' ? t('Waiting for a test worker…') : t('Testing package registries…'));
+        result(probe.status === 'queued' ? t('Waiting for a worker. Check runtime capacity and the controller.')
+          : probe.stages?.environment === 'passed' ? t('Testing package registries…') : t('Starting runtime…'));
         await new Promise(resolve => setTimeout(resolve,1500));
         if (generation !== seq) return;
-        const poll = await fetch('/admin/runtime/diagnostics/'+encodeURIComponent(id));
+        const poll = await fetch('/admin/runtime/diagnostics/'+encodeURIComponent(id), {cache:'no-store'});
+        if (generation !== seq) return;
+        if (poll.status === 404) return result(t('Test expired. Check runtime capacity and try again.'),true);
         if (!poll.ok) throw new Error();
         probe = await poll.json();
       }
       if (generation !== seq) return;
-      if (!id || probe.status !== 'passed') throw new Error();
+      if (!id || probe.status !== 'passed') return result(failureMessage(probe.stages),true);
       probeId = id;
       registrySave.disabled = false;
       result(t('Package registry test passed.'));
-    } catch {if (generation === seq) result(t('Package registry test failed. Check worker logs and network settings.'),true);}
+    } catch {if (generation === seq) result(t('Could not complete the package registry test.'),true);}
     finally {if (generation === seq) test.disabled = false;}
   };
   registrySave.onclick = async () => {
@@ -455,7 +490,7 @@
     const states = {running:t('Running'), passed:t('Passed'), failed:t('Failed'), timeout:t('Timed out')};
     for (const [key,label] of Object.entries(labels)) {
       if (!stages[key]) continue;
-      const item = document.createElement('li'); item.textContent = label + ' · ' + (states[stages[key]] || stages[key]);
+      const item = document.createElement('li'); item.textContent = label + ' · ' + (states[stages[key]] || failures[stages[key]] || t('Failed'));
       diagnosticStages.append(item);
     }
   }
@@ -469,15 +504,15 @@
       const response = await fetch('/admin/runtime/diagnostics', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if (!response.ok) throw new Error();
       const probe = await response.json();
-      let state = probe.status; renderStages(probe.stages);
+      let state = probe.status, stages = probe.stages; renderStages(stages);
       while (state === 'queued' || state === 'running') {
         diagnosticStatus.textContent = state === 'queued' ? t('Waiting for a test worker…') : t('Testing package registries…');
         await new Promise(resolve => setTimeout(resolve, 1500));
         const result = await fetch('/admin/runtime/diagnostics/' + encodeURIComponent(probe.id));
         if (!result.ok) throw new Error();
-        const update = await result.json(); state = update.status; renderStages(update.stages);
+        const update = await result.json(); state = update.status; stages = update.stages; renderStages(stages);
       }
-      diagnosticStatus.textContent = state === 'passed' ? t('Package registry test passed.') : t('Package registry test failed. Check worker logs and network settings.');
+      diagnosticStatus.textContent = state === 'passed' ? t('Package registry test passed.') : failureMessage(stages);
     } catch {diagnosticStatus.textContent = t('Could not complete the package registry test.');}
     finally {send.disabled = false;}
   });

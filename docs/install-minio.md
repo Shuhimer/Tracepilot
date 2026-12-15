@@ -145,7 +145,7 @@ Runs and diagnostic jobs resolve the saved aliases when a Job is created. To ret
 
 ### Add a registry from System settings
 
-An administrator can also create a registry by providing a unique alias and the contents of a `pip.conf` or `.npmrc` file. Test the configuration with a known package and save it after the installation succeeds. Candidate tests use the default worker and bypass the shared cache. The pip test requires a binary wheel and skips dependencies. The npm test disables lifecycle scripts. Run a profile diagnostic to check the complete installation with the selected worker image.
+An administrator can also create a registry by providing a unique alias and either the registry URL alone or the contents of a `pip.conf` or `.npmrc` file. Test the configuration with a known package and save it after the installation succeeds. Candidate tests use the default worker and bypass the shared cache. The pip test requires a binary wheel and skips dependencies. The npm test disables lifecycle scripts. Run a profile diagnostic to check the complete installation with the selected worker image.
 
 ```ini
 [global]
@@ -161,7 +161,9 @@ audit=false
 fund=false
 ```
 
-The editor accepts up to 8192 ASCII characters. Use one setting per line with no comments or indentation. pip requires `[global]` and `index-url`. Optional keys include `timeout` (1–600 seconds), `retries` (0–10) and `disable-pip-version-check` (true or false). npm requires `registry` and also accepts `strict-ssl=true`, `audit` and `fund` (true or false), `fetch-timeout` (1–600000 ms) and `fetch-retries` (0–10). Use an HTTPS address without embedded credentials, query or fragment. Keep authentication at the package gateway. File contents are stored in PostgreSQL and exposed to the worker. Use separate aliases for deployment and administrator entries to prevent conflicts.
+The editor accepts up to 8192 ASCII characters. Use one setting per line with no comments or indentation. pip requires `[global]` and `index-url`. Optional keys include `timeout` (1–600 seconds), `retries` (0–10) and `disable-pip-version-check` (true or false). npm requires `registry` and also accepts `strict-ssl=true`, `audit` and `fund` (true or false), `fetch-timeout` (1–600000 ms) and `fetch-retries` (0–10). Omit credentials, queries and fragments from the URL. Keep authentication at the package gateway. File contents are stored in PostgreSQL and exposed to the worker. Use separate aliases for deployment and administrator entries to prevent conflicts.
+
+Prefer HTTPS. For a trusted internal mirror that only serves HTTP, paste a URL such as `http://packages.internal:8081/pypi/simple/` or `http://packages.internal:8081/npm/`. HTTP downloads are unencrypted and can be altered in transit. For an HTTP PyPI index, the worker automatically trusts only the configured host and port for pip. Allow the actual destination IP and TCP port (8081 in these examples) in the runtime NetworkPolicy, including any separate package download endpoints.
 
 Each new submission captures administrator-managed file contents. The worker creates private files in its temporary directory. Selecting **Disabled** suppresses the inherited mirror and automatic cache usage for that package manager. It sets `PIP_NO_INDEX=1` or `NPM_CONFIG_OFFLINE=true`. Runtime code can override package manager defaults. Restrict network access separately.
 
