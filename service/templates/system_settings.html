@@ -135,6 +135,7 @@
 <div class="registry-check"><label>{{ tr('Test package') }}<input required name="package" autocomplete="off"></label>
 <button type="submit" id="registry-test">{{ tr('Test connection') }}</button></div>
 <small>{{ tr('Choose a package available on this mirror. Save becomes available after a successful test installation.') }}</small>
+<ol id="registry-stages" aria-live="polite"></ol>
 <p id="registry-result" role="status"></p>
 <footer><button type="button" id="registry-cancel">{{ tr('Cancel') }}</button>
 <button type="button" id="registry-save" disabled>{{ tr('Save') }}</button></footer>

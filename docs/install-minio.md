@@ -145,7 +145,11 @@ Runs and diagnostic jobs resolve the saved aliases when a Job is created. To ret
 
 ### Add a registry from System settings
 
-An administrator can also create a registry by providing a unique alias and either the registry URL alone or the contents of a `pip.conf` or `.npmrc` file. Test the configuration with a known package and save it after the installation succeeds. Candidate tests use the default worker and bypass the shared cache. The pip test requires a binary wheel and skips dependencies. The npm test disables lifecycle scripts. Run a profile diagnostic to check the complete installation with the selected worker image.
+An administrator can also create a registry by providing a unique alias and either the registry URL alone or the contents of a `pip.conf` or `.npmrc` file. Test the configuration with a known package and save it after the installation succeeds.
+
+The registration test uses the same generated configuration file as a runtime job, without the default package ConfigMaps or shared cache. The default worker fetches package metadata with an HTTP GET, then installs the package. The pip test requires a binary wheel and skips dependencies. The npm test disables lifecycle scripts. Run a profile diagnostic to check the complete installation with the selected worker image.
+
+If the metadata request fails, check the registry URL, package name and network access. If the PyPI lookup succeeds but installation fails, check that the mirror has a wheel compatible with the worker’s Python version and platform. For either registry, verify that the runtime NetworkPolicy allows the registry and download hosts on their actual TCP ports.
 
 ```ini
 [global]
@@ -163,7 +167,9 @@ fund=false
 
 The editor accepts up to 8192 ASCII characters. Use one setting per line with no comments or indentation. pip requires `[global]` and `index-url`. Optional keys include `timeout` (1–600 seconds), `retries` (0–10) and `disable-pip-version-check` (true or false). npm requires `registry` and also accepts `strict-ssl=true`, `audit` and `fund` (true or false), `fetch-timeout` (1–600000 ms) and `fetch-retries` (0–10). Omit credentials, queries and fragments from the URL. Keep authentication at the package gateway. File contents are stored in PostgreSQL and exposed to the worker. Use separate aliases for deployment and administrator entries to prevent conflicts.
 
-Prefer HTTPS. For a trusted internal mirror that only serves HTTP, paste a URL such as `http://packages.internal:8081/pypi/simple/` or `http://packages.internal:8081/npm/`. HTTP downloads are unencrypted and can be altered in transit. For an HTTP PyPI index, the worker automatically trusts only the configured host and port for pip. Allow the actual destination IP and TCP port (8081 in these examples) in the runtime NetworkPolicy, including any separate package download endpoints.
+Prefer HTTPS. For a trusted internal mirror that only serves HTTP, paste a URL such as `http://packages.internal:8081/pypi/simple/` or `http://packages.internal:8081/npm/`. HTTP downloads are unencrypted and can be altered in transit.
+
+For an HTTP PyPI index such as `http://packages.internal:8081/pypi/simple/`, `pip.conf` may include `trusted-host = packages.internal` or `trusted-host = packages.internal:8081`. The host and any specified port must match `index-url`. Even if you omit the port or the entire setting, pip trusts only the index host on port 8081 in this example. Omit `trusted-host` for HTTPS. Allow the actual destination IP and TCP port (8081 in these examples) in the runtime NetworkPolicy, including any separate package download endpoints.
 
 Each new submission captures administrator-managed file contents. The worker creates private files in its temporary directory. Selecting **Disabled** suppresses the inherited mirror and automatic cache usage for that package manager. It sets `PIP_NO_INDEX=1` or `NPM_CONFIG_OFFLINE=true`. Runtime code can override package manager defaults. Restrict network access separately.
 
@@ -192,6 +198,21 @@ To grant read-only access across workspaces, optionally set `VIEWER_USERS_JSON` 
 If the default model supports image input, set `MODEL_IMAGE_INPUT=true`. For a shared catalog, follow the `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON` and `A2A_AGENTS_JSON` formats in the [catalog loader](../service/catalog.py). Install additional pi packages at worker image build time using the Dockerfile's `PI_NPM_PACKAGES` argument.
 
 ## Development verification environment
+
+### Verify package registry setup
+
+Use a separate, empty PostgreSQL database for each script. Install `requirements-dev.txt` in your active virtual environment. Make Chromium available to Playwright (or set `CHROMIUM_PATH`), and install OpenSSL, Node.js and npm. Run these commands from the repository root with `DATABASE_URL` set to the disposable database.
+
+```sh
+python -m service.migrate
+PYTHONPATH=. python tests/registry_integration.py
+```
+
+The test reads the four examples from the help dialog and replaces their endpoints with local HTTP and HTTPS mirrors. It verifies failed lookups, wheel compatibility, registration, profile selection and installation in a fresh worker environment. It runs Job commands locally. To verify the deployed cluster, open **Package registry diagnostics**, select the saved profile and test packages from the internal mirror. Confirm downloads in the mirror logs if a shared cache is enabled.
+
+For the localized desktop and mobile help checks, repeat the migration on another fresh database and run `PYTHONPATH=. python tests/registry_help.py`.
+
+### Other checks
 
 Install web dependencies in a Python 3.11+ virtual environment with `python -m pip install -r requirements.txt`. Prepare a separate test PostgreSQL database, point `DATABASE_URL` at it, and run the [schema and SQL checks](../db/README.md). Run permission and recovery checks against dedicated test databases with `PYTHONPATH=. python tests/workspace_access.py` and `PYTHONPATH=. python tests/recovery.py`, respectively. The full analysis flow in `tests/smoke.py` also needs the pi CLI and analysis packages from the [worker image](../Dockerfile). See the [development instructions](../AGENTS.md) for browser and external integration test prerequisites.
 

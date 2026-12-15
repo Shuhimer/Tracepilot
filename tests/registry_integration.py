@@ -10,12 +10,16 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 from flask import Flask, Response, request
 from playwright.sync_api import expect, sync_playwright
 from werkzeug.serving import make_server
 
-from smoke import app, controller, serve
+from smoke import app, controller, db, serve
+from service.runtime_registries import validate_content
 
 
 @contextmanager
@@ -43,6 +47,15 @@ def mirror(root, scheme):
     packages = Flask('mirror')
     downloads = set()
 
+    @packages.get('/fallback/<path:name>')
+    def fallback(name):
+        downloads.add('fallback')
+        return '', 404
+
+    @packages.get('/simple/nowheel/')
+    def no_wheel():
+        return '<a href="/nowheel-1.0.tar.gz">source only</a>'
+
     @packages.get('/simple/regtest/')
     def index():
         return '<a href="/regtest-1.0-py3-none-any.whl">regtest</a>'
@@ -63,6 +76,10 @@ def mirror(root, scheme):
     tls = (str(cert), str(key)) if scheme == 'https' else None
     server = make_server('127.0.0.1', 0, packages, ssl_context=tls)
     url = f'{scheme}://localhost:{server.server_port}'
+    # Simulate a default pip configuration baked into an operator image.
+    (root / 'pip').mkdir(exist_ok=True)
+    (root / 'pip/pip.conf').write_text(
+        f'[global]\nextra-index-url={url}/fallback/global/\n[install]\nextra-index-url={url}/fallback/install/')
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield url, cert, downloads
@@ -89,14 +106,17 @@ class LocalBatch:
         self.job = SimpleNamespace(metadata=SimpleNamespace(name=name, uid=name), status=None)
         return self.job
 
-    def execute(self):
-        container = self.container
-        assert container['command'] == ['python', '-m', 'service.runtime_diagnostics']
-        mount, = [m for m in container['volumeMounts'] if m['name'] == 'runtime-ca']
+    def environment(self):
+        mount, = [m for m in self.container['volumeMounts'] if m['name'] == 'runtime-ca']
         env = {v['name']: str(self.cert) if v['value'] == mount['mountPath'] else v['value']
-               for v in container['env']}
-        result = subprocess.run(container['command'], timeout=40, env={
-            'PATH': os.environ['PATH'], 'NO_PROXY': 'localhost,127.0.0.1', **env})
+               for v in self.container['env'] if 'value' in v}
+        return {'PATH': os.environ['PATH'], 'XDG_CONFIG_DIRS':str(self.cert.parent),
+                'NO_PROXY':'localhost,127.0.0.1', **env}
+
+    def execute(self):
+        command = self.container['command']
+        assert command == ['python', '-m', 'service.runtime_diagnostics']
+        result = subprocess.run(command, timeout=40, env=self.environment())
         condition = SimpleNamespace(type='Failed' if result.returncode else 'Complete', status='True')
         self.job.status = SimpleNamespace(conditions=[condition])
 
@@ -104,23 +124,38 @@ class LocalBatch:
 def register(page, kind, url, cert, downloads):
     scheme = url.split(':', 1)[0]
     alias = f'{kind}-{scheme}-mirror'
-    if kind == 'pip':
-        endpoint = url + '/simple/'
-        config = f'[global]\nindex-url = {endpoint}'
-        retries = 'retries=0'
-    else:
-        endpoint = url + '/npm/'
-        config = f'registry={endpoint}'
-        retries = 'fetch-retries=0'
-    if scheme == 'https':
-        config += '\n' + retries
     page.locator('#registry-add').click()
     form = page.locator('#registry-form')
     form.locator('[name=kind]').select_option(kind)
     form.locator('[name=alias]').fill(alias)
-    form.locator('textarea').fill(endpoint if scheme == 'http' else config)
+    # Use the administrator's actual rendered example, changing only the mirror.
+    page.locator('[aria-controls="registry-help"]').click()
+    guide = page.locator('#registry-help')
+    expect(guide).to_be_visible()
+    endpoint = url + ('/simple/' if kind == 'pip' else '/npm/')
+    examples = []
+    for text in guide.locator('pre code.language-ini').all_inner_texts():
+        if text.startswith('[global]') != (kind == 'pip'):
+            continue
+        example = validate_content(kind, text)
+        if urlsplit(example).scheme == scheme:
+            examples.append(text.strip().replace(example, endpoint).replace(
+                urlsplit(example).netloc, urlsplit(url).netloc))
+    config, = examples
+    assert validate_content(kind, config) == endpoint
+    page.keyboard.press('Escape')
+    expect(guide).to_be_hidden()
+    if scheme == 'http':
+        form.locator('#registry-file').set_input_files({
+            'name':'pip.conf' if kind == 'pip' else '.npmrc', 'mimeType':'text/plain', 'buffer':config.encode()})
+    else:
+        form.locator('textarea').fill(config)
+    expect(form.locator('textarea')).to_have_value(config)
     save = form.locator('#registry-save')
-    for package in ('missingpackage', 'regtest'):
+    packages = ['missingpackage', 'regtest']
+    if kind == 'pip' and scheme == 'http':
+        packages.insert(1, 'nowheel')
+    for package in packages:
         form.locator('[name=package]').fill(package)
         expect(save).to_be_disabled()
         with page.expect_response('**/admin/runtime/diagnostics') as started:
@@ -133,12 +168,17 @@ def register(page, kind, url, cert, downloads):
         controller.check_probes(None, batch)
         probe = page.request.get(os.environ['PUBLIC_ORIGIN'] + '/admin/runtime/diagnostics/' + pid).json()
         stage = 'python' if kind == 'pip' else 'npm'
-        if package == 'missingpackage':
-            assert probe == {'status': 'failed', 'stages': {'environment': 'passed', stage: 'missing'}}, probe
+        assert 'fallback' not in downloads
+        if package == 'nowheel':
+            assert probe == {'status':'failed', 'stages':{'environment':'passed', 'registry':'passed', 'python':'missing'}}, probe
+            expect(form.locator('#registry-result')).to_contain_text('wheel')
+            expect(save).to_be_disabled()
+        elif package == 'missingpackage':
+            assert probe == {'status': 'failed', 'stages': {'environment': 'passed', 'registry': 'missing'}}, probe
             expect(form.locator('#registry-result')).to_contain_text('package name')
             expect(save).to_be_disabled()
         else:
-            assert probe == {'status': 'passed', 'stages': {'environment': 'passed', stage: 'passed'}}, probe
+            assert probe == {'status': 'passed', 'stages': {'environment': 'passed', 'registry': 'passed', stage: 'passed'}}, probe
     assert kind in downloads
     expect(save).to_be_enabled(timeout=12000)
     save.click()
@@ -148,6 +188,72 @@ def register(page, kind, url, cert, downloads):
     card.locator('button').first.click()
     expect(form.locator('textarea')).to_have_value(config)
     form.locator('#registry-cancel').click()
+
+
+def verify_saved_profile(page, scheme, cert, downloads):
+    """Exercise a regular analysis Job's environment after registration, without a live cluster."""
+    page.locator('.system-nav a[href="#profiles"]').click()
+    page.locator('#profile-add').click()
+    profile = page.locator('#profile-form')
+    profile.locator('[name=name]').fill(f'Mirror {scheme}')
+    profile.locator('[name=is_default]').check()
+    for kind in ('pip', 'npm'):
+        profile.locator(f'[name={kind}_registry]').select_option(f'{kind}-{scheme}-mirror')
+    profile.locator('[type=submit]').click()
+    expect(page.locator('#profile-dialog')).to_be_hidden()
+
+    with db() as c:
+        storage = c.execute("INSERT INTO personal_storage(owner_id,name) VALUES ('alice',%s) RETURNING id",
+                            (f'Files {scheme}',)).fetchone()['id']
+        session = c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES ('alice',%s) RETURNING id",
+                            (storage,)).fetchone()['id']
+        run = c.execute("""INSERT INTO analysis_run(session_id,storage_id,request_key,prompt)
+                         VALUES (%s,%s,%s,'test') RETURNING id,storage_id,runtime_profile_snapshot""",
+                        (session, storage, uuid4())).fetchone()
+    snapshot = run['runtime_profile_snapshot']
+    assert snapshot['name'] == f'Mirror {scheme}'
+    batch = LocalBatch(cert)
+    with patch.dict(os.environ, {'S3_BUCKET': 'fixture'}):
+        controller.schedule(None, batch, run, profile=snapshot)
+    assert batch.container['command'] == ['python', '-m', 'service.worker']
+    env = batch.environment()
+    for kind in ('pip', 'npm'):
+        assert env[f'TRACEPILOT_{kind.upper()}_CONFIG'] == snapshot[f'{kind}_registry_content']
+    downloads.clear()
+    # Run the production environment builder in a clean process, with no probe flags.
+    subprocess.run(['python', '-c', """
+import subprocess, tempfile
+from pathlib import Path
+from service.worker import agent_environment
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    env = agent_environment(root, shared_cache=root / 'empty')
+    for key in ('PIP_CONFIG_FILE', 'NPM_CONFIG_USERCONFIG'):
+        assert Path(env[key]).is_file()
+    def run(*args):
+        subprocess.run(args, env=env, cwd=tmp, check=True, timeout=15)
+    run('python', '-m', 'pip', 'install', '--disable-pip-version-check', 'regtest')
+    run('python', '-c', 'import regtest; assert regtest.value == 1')
+    run('npm', 'install', '--prefix', str(root / 'npm-project'), '--ignore-scripts', '--no-audit', '--no-fund', 'regtest')
+    run('node', '-e', "if (require('regtest/package.json').version !== '1.0.0') process.exit(1)")
+"""], env=env, check=True, timeout=40)
+    assert downloads == {'pip', 'npm'}, downloads
+    page.locator('.system-nav a[href="#registries"]').click()
+    diagnostics = page.locator('#runtime-diagnostics')
+    diagnostics.locator('[name=profile_id]').select_option(label=snapshot['name'])
+    for kind in ('pip', 'npm'):
+        diagnostics.locator(f'[name={kind}_package]').fill('regtest')
+    downloads.clear()
+    with page.expect_response('**/admin/runtime/diagnostics') as started:
+        diagnostics.locator('[type=submit]').click()
+    assert started.value.ok, started.value.text()
+    batch = LocalBatch(cert)
+    controller.check_probes(None, batch)
+    batch.execute()
+    controller.check_probes(None, batch)
+    expect(diagnostics.locator('#runtime-diagnostics-status')).to_have_text(
+        'Package registry test passed.', timeout=12000)
+    assert downloads == {'pip', 'npm'}, downloads
 
 
 def main():
@@ -162,6 +268,7 @@ def main():
             with mirror(Path(tmp), scheme) as (url, cert, downloads):
                 for kind in ('pip', 'npm'):
                     register(page, kind, url, cert, downloads)
+                verify_saved_profile(page, scheme, cert, downloads)
         browser.close()
     print('Tested and saved both registries using real pip and npm over HTTP and HTTPS.')
 

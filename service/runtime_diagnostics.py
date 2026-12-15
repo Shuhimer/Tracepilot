@@ -3,9 +3,13 @@ import json
 import hmac
 import os
 import re
+import socket
+import ssl
 import subprocess
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -96,7 +100,7 @@ def init_app(app, db):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             abort(400)
-        if set(data) != {'stage', 'status'} or data['stage'] not in ('environment', 'python', 'npm') or data['status'] not in ('running', 'passed', 'failed', 'timeout', *INSTALL_ERRORS):
+        if set(data) != {'stage', 'status'} or data['stage'] not in ('environment', 'registry', 'python', 'npm') or data['status'] not in ('running', 'passed', 'failed', 'timeout', *INSTALL_ERRORS):
             abort(400)
         with db() as c:
             row = c.execute("""UPDATE connection_probe SET config = jsonb_set(config, '{stages}',
@@ -130,6 +134,42 @@ def report(stage, status):
         pass
 
 
+class RegistryCheckError(Exception):
+    """Expose only a fixed failure category, never the URL or response body."""
+
+
+def check_metadata(kind, package, env, timeout):
+    if kind == 'pip':
+        base = env['PIP_INDEX_URL']
+        path = re.sub(r'[-_.]+', '-', package).lower() + '/'
+        accept = 'application/vnd.pypi.simple.v1+json, text/html'
+    else:
+        base = env['NPM_CONFIG_REGISTRY']
+        path = urllib.parse.quote(package, safe='@').replace('%2F', '%2f')
+        accept = 'application/vnd.npm.install-v1+json, application/json'
+    request = urllib.request.Request(base.rstrip('/') + '/' + path, headers={'Accept': accept})
+    try:
+        # Some mirrors reject HEAD. Open the same metadata resource as the
+        # installer, without buffering its body or executing package code.
+        with urllib.request.urlopen(request, timeout=timeout):
+            return
+    except urllib.error.HTTPError as error:
+        error.close()
+        category = {401:'access', 403:'access', 407:'access', 404:'missing',
+                    408:'timeout', 504:'timeout'}.get(error.code, 'failed')
+    except OSError as error:
+        reason = getattr(error, 'reason', error)
+        if isinstance(reason, ssl.SSLError):
+            category = 'tls'
+        elif isinstance(reason, socket.gaierror):
+            category = 'dns'
+        elif isinstance(reason, TimeoutError):
+            category = 'timeout'
+        else:
+            category = 'network'
+    raise RegistryCheckError(category)
+
+
 def run(config, emit=lambda _stage, _status: None, timeout=60):
     deadline = time.monotonic() + max(1, timeout - 5)
     def remaining():
@@ -138,6 +178,9 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
         emit(name, 'running')
         try:
             action()
+        except RegistryCheckError as error:
+            emit(name, str(error))
+            raise
         except subprocess.TimeoutExpired:
             emit(name, 'timeout')
             raise
@@ -162,11 +205,10 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
         pip_options = ['--only-binary=:all:', '--no-input']
         npm_options = []
         if candidate:
-            # Ignore all site-level pip indexes, including extra-index-url.
-            # Forward only the candidate's approved settings for this isolated test.
-            if candidate['kind'] == 'pip':
-                env = values['env']
-                env['PIP_CONFIG_FILE'] = os.devnull
+            kind = candidate['kind']
+            stage('registry', lambda: check_metadata(
+                kind, config[kind + '_package'], values['env'], remaining()))
+            if kind == 'pip':
                 pip_options += ['--no-cache-dir', '--no-deps']
             else:
                 npm_options = ['--prefer-online', '--cache', directory + '/fresh-cache']

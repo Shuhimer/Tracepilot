@@ -1,4 +1,5 @@
 """Entry point inside a single sandbox; all remote credentials are run-scoped."""
+import configparser
 import base64
 import json
 import hashlib
@@ -100,10 +101,6 @@ def package_configuration(env, directory, candidate=None):
                 env.update(NPM_CONFIG_USERCONFIG=os.devnull, NPM_CONFIG_OFFLINE="true")
             continue
         url = validate_content(manager, content)
-        path = directory / ("pip.conf" if manager == "pip" else ".npmrc")
-        with path.open("x", encoding="utf-8") as handle:
-            os.fchmod(handle.fileno(), 0o600)
-            handle.write(content)
         if manager == "pip":
             index = urllib.parse.urlsplit(url)
             if index.scheme == "http":
@@ -111,12 +108,25 @@ def package_configuration(env, directory, candidate=None):
                 authority = f"{index.hostname}:{index.port or 80}"
                 env["PIP_TRUSTED_HOST"] = authority
                 url = index._replace(netloc=authority).geturl()
+            # pip merges system files even with PIP_CONFIG_FILE set. Mask inherited
+            # fallback sources in both global and command-specific sections.
+            settings = configparser.RawConfigParser()
+            settings.read_string(content.strip())
+            settings["global"]["index-url"] = url
+            for section in ("global", "install", "download"):
+                if section != "global":
+                    settings.add_section(section)
+                settings[section].update({"extra-index-url": "", "find-links": "", "no-index": "false",
+                                          "trusted-host": env.get("PIP_TRUSTED_HOST", "")})
+        path = directory / ("pip.conf" if manager == "pip" else ".npmrc")
+        with path.open("x", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            if manager == "pip":
+                settings.write(handle)
+            else:
+                handle.write(content)
+        if manager == "pip":
             env.update(PIP_CONFIG_FILE=str(path), PIP_INDEX_URL=url)
-            if candidate:
-                for line in content.splitlines():
-                    key, sep, value = line.partition("=")
-                    if sep and key.strip() != "index-url":
-                        env["PIP_" + key.strip().upper().replace("-", "_")] = value.strip()
         else:
             env.update(NPM_CONFIG_USERCONFIG=str(path), NPM_CONFIG_REGISTRY=url,
                        NPM_CONFIG_GLOBALCONFIG=str(directory / "empty-global-npmrc"))

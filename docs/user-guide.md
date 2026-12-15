@@ -148,6 +148,12 @@ In **System settings → Runtime profiles**, choose **Resource ranges** to set m
 
 In **System settings → Package registries → Add registry**, enter an alias and paste the registry URL alone or load a `pip.conf` or `.npmrc` file. Use only supported settings, up to 8 KiB of ASCII text, without credentials or comments. Prefer HTTPS. Reserve HTTP for trusted internal mirrors because unencrypted downloads can be altered in transit.
 
+For an HTTP PyPI index such as `http://packages.internal:8081/pypi/simple/`, `pip.conf` may include `trusted-host = packages.internal` or `trusted-host = packages.internal:8081`. The host and any specified port must match `index-url`. Even if you omit the port or the entire setting, pip trusts only the index host on port 8081 in this example. Omit `trusted-host` for HTTPS.
+
+The registration test uses the same generated configuration file as a runtime job, without the default package ConfigMaps or shared cache. The default worker fetches package metadata with an HTTP GET, then installs the package.
+
+If the metadata request fails, check the registry URL, package name and network access. If the PyPI lookup succeeds but installation fails, check that the mirror has a wheel compatible with the worker’s Python version and platform. For either registry, verify that the runtime NetworkPolicy allows the registry and download hosts on their actual TCP ports.
+
 Enter a package available on the mirror, choose **Test connection**, then **Save**. Changes require another successful test. You can also add a registry while editing a profile. Unlink all profiles before deleting a registry. Operator-managed entries are read-only.
 
 Choose **Add profile**, enter a name and select the approved PyPI and npm registries independently. **System default** inherits the deployment setting for that package manager. **Disabled** sets pip to no-index mode or npm to offline mode. Installed packages remain available. Use cluster network policies to enforce isolation. Save and choose **Test** on the card to select this profile in diagnostics. The service assigns a UUID on creation. Open **Edit** to find the ID for an image mapping. Existing IDs stay valid.

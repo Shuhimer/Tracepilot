@@ -157,7 +157,9 @@
 #registry-form [hidden] {display:none}
 #registry-form .profile-toolbar label {display:block;font-family:var(--font-code);flex:1}
 #registry-result {overflow-wrap:anywhere}
-#registry-result[data-error=true] {color:light-dark(#ad2727,#ff9999)}
+#registry-stages {margin:0;padding-inline-start:1.5rem;overflow-wrap:anywhere}
+#registry-stages:empty {display:none}
+#registry-stages [data-error=true],#registry-result[data-error=true] {color:light-dark(#ad2727,#ff9999)}
 .registry-check {display:flex;gap:10px;align-items:end;flex-wrap:wrap}
 .registry-check label {display:grid;flex:1;gap:4px;min-width:9rem}
 .registry-check input {width:100%;min-width:0}

@@ -43,6 +43,7 @@ def validate_content(kind, content):
         "fetch-timeout": (1, 600000), "fetch-retries": (0, 10)}
     seen = set()
     url = None
+    trusted = None
     for line in lines:
         key, sep, value = line.partition("=")
         key, value = key.rstrip(), value.strip()
@@ -51,6 +52,8 @@ def validate_content(kind, content):
         seen.add(key)
         if key == primary:
             url = validate_url(value)
+        elif kind == "pip" and key == "trusted-host":
+            trusted = value.lower()
         elif key in flags and value in ("true", "false"):
             continue
         elif kind == "npm" and key == "strict-ssl" and value == "true":
@@ -63,6 +66,10 @@ def validate_content(kind, content):
             raise RegistryError("Unsupported package manager option or value.")
     if not url:
         raise RegistryError(f"Missing {primary}.")
+    if trusted is not None:
+        index = urlsplit(url)
+        if index.scheme != "http" or trusted not in (index.hostname, f"{index.hostname}:{index.port or 80}"):
+            raise RegistryError("trusted-host must match the HTTP index host and port.")
     return url
 
 

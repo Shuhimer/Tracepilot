@@ -251,6 +251,7 @@
   const editor = document.querySelector('#registry-form');
   const fields = editor.elements;
   const output = editor.querySelector('#registry-result');
+  const registryStages = editor.querySelector('#registry-stages');
   const registrySave = editor.querySelector('#registry-save');
   const test = editor.querySelector('#registry-test');
   const file = editor.querySelector('#registry-file');
@@ -267,6 +268,7 @@
   function invalidate() {
     generation++;
     probeId = null;
+    registryStages.replaceChildren();
     registrySave.disabled = true;
     test.disabled = false;
     result('');
@@ -282,7 +284,7 @@
     fields.kind.value = kind;
     editor.querySelector('#registry-filename').textContent = kind === 'pip' ? 'pip.conf' : '.npmrc';
     editor.querySelector('#registry-options').textContent = kind === 'pip'
-      ? '[global] · index-url · timeout · retries · disable-pip-version-check'
+      ? '[global] · index-url · trusted-host (HTTP) · timeout · retries · disable-pip-version-check'
       : 'registry · strict-ssl=true · audit · fund · fetch-timeout · fetch-retries';
     fields.content.placeholder = templates[kind];
     fields.content.value = content ?? '';
@@ -369,7 +371,32 @@
     missing: t('Check the registry path and package name. PyPI tests require a compatible wheel.'),
     timeout: t('Test timed out. Check runtime egress and the sandbox test deadline.')
   };
+  function renderRegistryStages(probe, kind) {
+    const labels = {environment:t('Runtime environment'), registry:t('Package metadata (HTTP)')};
+    if (kind === 'pip') labels.python = t('pip installation');
+    else labels.npm = t('npm installation');
+    const states = {running:t('Running'), passed:t('Passed'), timeout:t('Timed out')};
+    const active = ['queued','running'].includes(probe.status);
+    const items = Object.entries(labels).map(([key,label]) => {
+      const status = probe.stages?.[key];
+      const item = document.createElement('li');
+      const state = status ? states[status] || t('Failed') : active ? t('Pending') : '—';
+      item.textContent = label + ' · ' + state;
+      if (status && !['running','passed'].includes(status)) item.dataset.error = 'true';
+      return item;
+    });
+    registryStages.replaceChildren(...items);
+  }
   function failureMessage(stages = {}) {
+    if (stages.registry === 'missing') return t('Package metadata not found (HTTP 404). Check the registry path and package name.');
+    if (stages.registry === 'failed') return t('Could not retrieve package metadata. Check the registry URL and server response.');
+    if (failures[stages.registry]) return failures[stages.registry];
+    if (stages.registry === 'passed' && stages.python === 'missing') {
+      return t('Package metadata found. Check for a wheel compatible with the runtime Python version and platform.');
+    }
+    if (stages.registry === 'passed' && stages.npm === 'missing') {
+      return t('Package metadata found. Check that the package archive and dependencies are available.');
+    }
     const code = stages.npm || stages.python || stages.environment;
     if (failures[code]) return failures[code];
     if (!stages.npm && !stages.python) return t('Check the runtime Job, worker image and sandbox test deadline.');
@@ -403,6 +430,7 @@
       let probe = await response.json();
       const id = probe.id;
       while (generation === seq && ['queued','running'].includes(probe.status)) {
+        renderRegistryStages(probe, registry.kind);
         result(probe.status === 'queued' ? t('Waiting for a worker. Check runtime capacity and the controller.')
           : probe.stages?.environment === 'passed' ? t('Testing package registries…') : t('Starting runtime…'));
         await new Promise(resolve => setTimeout(resolve,1500));
@@ -414,6 +442,7 @@
         probe = await poll.json();
       }
       if (generation !== seq) return;
+      renderRegistryStages(probe, registry.kind);
       if (!id || probe.status !== 'passed') return result(failureMessage(probe.stages),true);
       probeId = id;
       registrySave.disabled = false;

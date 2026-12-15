@@ -1,4 +1,5 @@
 """Exercise real registry and profile APIs with a simulated successful Kubernetes Job."""
+import json
 import os
 from playwright.sync_api import expect, sync_playwright
 from smoke import app, db, serve
@@ -31,16 +32,29 @@ def main():
         expect(save).to_be_disabled()
         form.locator('textarea').fill('https://mirror.local/simple/')
         expect(warning).to_be_hidden()
-        with page.expect_response('**/admin/runtime/diagnostics') as started:
-            form.locator('#registry-test').click()
-        assert started.value.ok
-        expect(form.locator('textarea')).to_have_value('[global]\nindex-url = https://mirror.local/simple/')
-        with db() as c:
-            c.execute("""UPDATE connection_probe SET status='failed',
-                config=config || '{"stages":{"python":"tls"}}'::jsonb WHERE id=%s""", (started.value.json()['id'],))
-        expect(form.locator('#registry-result')).to_contain_text('TLS')
-        expect(save).to_be_disabled()
+        stages = form.locator('#registry-stages li')
+        for failure, message in [
+            (dict(registry='tls'), 'TLS'),
+            (dict(registry='missing'), 'HTTP 404'),
+            (dict(registry='passed', python='missing'), 'wheel'),
+        ]:
+            with page.expect_response('**/admin/runtime/diagnostics') as started:
+                form.locator('#registry-test').click()
+            assert started.value.ok
+            expect(form.locator('textarea')).to_have_value('[global]\nindex-url = https://mirror.local/simple/')
+            expect(stages).to_have_count(3)
+            expect(save).to_be_disabled()
+            with db() as c:
+                c.execute("""UPDATE connection_probe SET status='failed',
+                    config=config || %s::jsonb WHERE id=%s""",
+                    (json.dumps({'stages':dict(environment='passed', **failure)}), started.value.json()['id']))
+            expect(form.locator('#registry-result')).to_contain_text(message)
+            expect(stages.nth(1)).to_contain_text('HTTP')
+            expect(stages.nth(2)).to_contain_text('pip')
+            expect(stages.nth(2 if 'python' in failure else 1)).to_have_attribute('data-error','true')
+            expect(save).to_be_disabled()
         form.locator('[name=kind]').select_option('npm')
+        expect(stages).to_have_count(0)
         expect(form.locator('[name=package]')).to_have_value('lodash')
         form.locator('[name=alias]').fill('frontend')
         config = 'registry=https://packages.example.org/npm/\nstrict-ssl=true\n'
@@ -55,8 +69,13 @@ def main():
             form.locator('#registry-test').click()
         assert response.value.ok, response.value.text()
         with db() as c:
-            c.execute("UPDATE connection_probe SET status='passed' WHERE id=%s",(response.value.json()['id'],))
+            c.execute("""UPDATE connection_probe SET status='passed',
+                config=config || '{"stages":{"environment":"passed","registry":"passed","npm":"passed"}}'::jsonb
+                WHERE id=%s""",(response.value.json()['id'],))
         expect(save).to_be_enabled(timeout=12000)
+        expect(stages.nth(2)).to_contain_text('npm')
+        for stage in stages.all():
+            expect(stage).to_contain_text('성공')
         save.click()
         expect(profile.locator('[name=npm_registry]')).to_have_value('frontend')
         expect(profile.locator('[name=pip_registry]')).to_have_value('!disabled')

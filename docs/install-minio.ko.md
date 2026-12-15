@@ -141,7 +141,11 @@ MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소�
 
 ### 시스템 설정에서 저장소 추가
 
-관리자가 고유한 별칭을 지정한 뒤 저장소 주소만 붙여 넣거나 `pip.conf` 또는 `.npmrc` 내용을 입력하고 승인된 패키지 설치 테스트에 성공하면 설정을 저장할 수 있다. 새 저장소 테스트는 기본 워커를 사용하며 공용 캐시를 건너뛴다. pip는 의존성을 제외한 wheel을 설치하고 npm은 설치 스크립트를 실행하지 않는다. 프로필 진단으로 선택한 워커 이미지에서 전체 설치를 확인한다.
+관리자가 고유한 별칭을 지정한 뒤 저장소 주소만 붙여 넣거나 `pip.conf` 또는 `.npmrc` 내용을 입력하고 승인된 패키지 설치 테스트에 성공하면 설정을 저장할 수 있다.
+
+저장소 등록 테스트는 런타임 작업과 같은 방식으로 생성한 설정 파일을 사용하며 기본 패키지 ConfigMap과 공용 캐시는 사용하지 않는다. 기본 워커가 HTTP GET으로 패키지 메타데이터를 조회한 뒤 패키지를 설치한다. pip는 의존성을 제외한 wheel을 설치하고 npm은 설치 스크립트를 실행하지 않는다. 프로필 진단으로 선택한 워커 이미지에서 전체 설치를 확인한다.
+
+메타데이터 조회에 실패하면 저장소 주소, 패키지 이름과 네트워크 접근 권한을 확인한다. 조회에 성공해도 PyPI 패키지 설치에 실패하면 워커의 Python 버전과 플랫폼에 맞는 wheel이 있는지 확인한다. 두 저장소 유형 모두 런타임 NetworkPolicy가 저장소와 다운로드 서버의 실제 TCP 포트를 허용해야 한다.
 
 ```ini
 [global]
@@ -159,7 +163,9 @@ fund=false
 
 최대 8192자까지 ASCII 문자로 작성한다. 주석과 들여쓰기 없이 한 줄에 한 항목만 입력한다. pip는 `[global]`과 `index-url`이 필수이며 `timeout`(1~600초), `retries`(0~10), `disable-pip-version-check`(true 또는 false)를 추가할 수 있다. npm은 `registry`가 필수이며 `strict-ssl=true`, `audit`와 `fund`(true 또는 false), `fetch-timeout`(1~600000밀리초), `fetch-retries`(0~10)를 지원한다. 주소에서 인증 정보와 쿼리, 프래그먼트를 제외한다. 파일 내용은 PostgreSQL에 저장되고 워커에 노출되므로 인증은 패키지 게이트웨이에서 처리한다. 배포 설정과 관리자 등록 항목에는 서로 다른 별칭을 사용한다.
 
-HTTPS를 권장한다. 신뢰할 수 있는 내부 저장소에서 HTTP만 지원한다면 `http://packages.internal:8081/pypi/simple/` 또는 `http://packages.internal:8081/npm/` 같은 주소를 입력한다. HTTP 다운로드는 암호화되지 않아 전송 중 변조될 수 있다. HTTP PyPI 저장소의 경우 워커가 pip에서 해당 호스트와 포트만 자동으로 신뢰하도록 설정한다. 런타임 NetworkPolicy에 실제 목적지 IP와 TCP 포트(예시에서는 8081)를 허용한다. 패키지를 별도 서버에서 내려받는다면 해당 서버의 IP와 포트도 허용한다.
+HTTPS를 권장한다. 신뢰할 수 있는 내부 저장소에서 HTTP만 지원한다면 `http://packages.internal:8081/pypi/simple/` 또는 `http://packages.internal:8081/npm/` 같은 주소를 입력한다. HTTP 다운로드는 암호화되지 않아 전송 중 변조될 수 있다.
+
+HTTP PyPI 주소가 `http://packages.internal:8081/pypi/simple/`이면 `pip.conf`에 `trusted-host = packages.internal` 또는 `trusted-host = packages.internal:8081`을 추가할 수 있다. 호스트와 명시한 포트는 `index-url`과 일치해야 한다. 포트나 항목 전체를 생략해도 이 예시에서는 해당 호스트의 8081 포트만 신뢰한다. HTTPS에서는 `trusted-host`를 제외한다. 런타임 NetworkPolicy에 실제 목적지 IP와 TCP 포트(예시에서는 8081)를 허용한다. 패키지를 별도 서버에서 내려받는다면 해당 서버의 IP와 포트도 허용한다.
 
 관리자가 등록한 파일 내용은 요청 제출 시점에 저장하고 워커의 임시 디렉터리에 전용 파일로 만든다. 저장소를 사용하지 않도록 선택하면 해당 패키지 관리자의 기본 저장소와 자동 캐시 사용을 해제하고 `PIP_NO_INDEX=1` 또는 `NPM_CONFIG_OFFLINE=true`를 설정한다. 사용자 코드가 설정을 바꿀 수 있으므로 네트워크 접근은 별도로 제한한다.
 
@@ -188,6 +194,21 @@ python -c 'from getpass import getpass; from werkzeug.security import generate_p
 기본 모델이 이미지 입력을 지원하면 `MODEL_IMAGE_INPUT=true`를 지정한다. 배포에서 공용 카탈로그를 제공할 때는 [카탈로그 로더](../service/catalog.py)의 `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON`, `A2A_AGENTS_JSON` 형식을 따른다. 추가 pi 패키지는 워커 이미지 빌드 시 Dockerfile의 `PI_NPM_PACKAGES` 인수로 설치한다.
 
 ## 개발용 검증 환경
+
+### 패키지 저장소 검증
+
+스크립트마다 별도의 빈 PostgreSQL 테스트 DB를 준비하세요. 활성 가상환경에 `requirements-dev.txt`를 설치하고 Playwright에서 Chromium을 실행할 수 있도록 준비하세요. 기존 Chromium을 사용하려면 `CHROMIUM_PATH`를 지정하세요. OpenSSL, Node.js, npm도 필요합니다. `DATABASE_URL`을 테스트 DB로 설정한 뒤 저장소 루트에서 실행하세요.
+
+```sh
+python -m service.migrate
+PYTHONPATH=. python tests/registry_integration.py
+```
+
+이 검사는 도움말에서 네 가지 예시를 읽고 주소를 로컬 HTTP·HTTPS 미러로 바꿉니다. 패키지 조회 실패, wheel 호환성, 등록, 프로필 선택과 새 워커 환경에서의 설치를 검증합니다. Job 명령은 로컬에서 실행합니다. 배포 환경에서는 **패키지 저장소 진단**에서 저장한 프로필을 선택하고 내부 미러의 패키지를 테스트하세요. 공용 캐시를 사용하는 경우 미러 로그에서 실제 다운로드 여부도 확인하세요.
+
+다국어 도움말의 데스크톱 및 모바일 검사는 별도의 빈 DB에 마이그레이션을 적용한 뒤 `PYTHONPATH=. python tests/registry_help.py`로 실행하세요.
+
+### 기타 검사
 
 Python 3.11 이상 가상환경에서 `python -m pip install -r requirements.txt`로 웹 의존성을 설치한다. 별도 테스트 PostgreSQL을 준비하고 `DATABASE_URL`을 그 DB로 지정한 뒤 [스키마 및 SQL 검사](../db/README.ko.md)를 실행한다. 권한과 복구 검사는 각각 전용 테스트 DB에서 `PYTHONPATH=. python tests/workspace_access.py`와 `PYTHONPATH=. python tests/recovery.py`로 실행한다. 전체 분석 흐름을 확인하는 `tests/smoke.py`에는 [워커 이미지](../Dockerfile)의 pi CLI와 분석 패키지도 필요하다. 브라우저와 외부 연동 검사의 실행 조건은 [개발 지침](../AGENTS.md)을 참고한다.
 

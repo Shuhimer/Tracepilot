@@ -1,5 +1,8 @@
 """Runtime registry diagnostics use isolated job configuration and safe arguments."""
 import os
+import socket
+import ssl
+import urllib.error
 import unittest
 import tempfile
 import subprocess
@@ -35,6 +38,38 @@ class DiagnosticTest(unittest.TestCase):
             with self.subTest(kind=kind, value=value), self.assertRaises(runtime_registries.RegistryError):
                 runtime_registries.validate_registry({'kind':kind, 'alias':'main', 'content':value})
 
+    def test_http_trusted_host_matches_and_uses_identical_files(self):
+        from service.worker import package_configuration
+        content = '[global]\nindex-url=http://mirror.local:8081/simple/\ntimeout=9\ntrusted-host='
+        for invalid in ('mirror.local:80', 'mirror.local other', '*', ''):
+            with self.assertRaises(runtime_registries.RegistryError):
+                runtime_registries.validate_content('pip', content + invalid)
+        files = set()
+        for host in ('mirror.local', 'MIRROR.LOCAL:8081'):
+            for probe in (False, True):
+                env = {'TRACEPILOT_PIP_CONFIG': content + host}
+                candidate = {'kind':'pip', 'content':content + host} if probe else None
+                with tempfile.TemporaryDirectory() as directory:
+                    package_configuration(env, Path(directory), candidate)
+                    files.add(Path(env['PIP_CONFIG_FILE']).read_text())
+                    self.assertEqual(env['PIP_TRUSTED_HOST'], 'mirror.local:8081')
+        self.assertEqual(len(files), 1)
+        self.assertIn('timeout = 9', files.pop())
+
+    def test_metadata_failure_stops_before_install(self):
+        for reason, code in [(socket.gaierror(), 'dns'), (ssl.SSLError(), 'tls'),
+                             (TimeoutError(), 'timeout'), (ConnectionRefusedError(), 'network')]:
+            events = []
+            with patch('service.worker.agent_environment', return_value={'PIP_INDEX_URL':'https://mirror.local/simple'}), \
+                    patch('urllib.request.urlopen', side_effect=urllib.error.URLError(reason)) as get, \
+                    patch('subprocess.run') as install:
+                with self.assertRaises(runtime_diagnostics.RegistryCheckError):
+                    runtime_diagnostics.run({'registry':{'kind':'pip'}, 'pip_package':'Test_Pkg'},
+                                            emit=lambda *item: events.append(item))
+                self.assertEqual(events[-1], ('registry', code))
+                self.assertEqual(get.call_args.args[0].full_url, 'https://mirror.local/simple/test-pkg/')
+                install.assert_not_called()
+
     def test_http_trust_scoped_to_configured_pip_index(self):
         from service.worker import package_configuration
         for url, authority in [('http://mirror.local/simple/', 'mirror.local:80'),
@@ -63,7 +98,7 @@ class DiagnosticTest(unittest.TestCase):
                    'NPM_CONFIG_REGISTRY': 'https://wrong.local/', 'HOME':directory}
             self.assertEqual(package_configuration(env, root), set())
             for key, expected in [('PIP_CONFIG_FILE', pip), ('NPM_CONFIG_USERCONFIG', npm)]:
-                self.assertEqual(Path(env[key]).read_text(), expected)
+                self.assertTrue(Path(env[key]).read_text().startswith(expected))
                 self.assertEqual(Path(env[key]).stat().st_mode & 0o777, 0o600)
             self.assertNotIn('PIP_EXTRA_INDEX_URL', env)
             self.assertEqual(env['PIP_INDEX_URL'], 'https://mirror.local/simple/')
@@ -86,7 +121,7 @@ class DiagnosticTest(unittest.TestCase):
                               ('npm', 'registry=https://mirror.local/')]:
             candidate = {'kind':kind, 'alias':'team', 'content':content}
             with patch('service.worker.agent_environment', side_effect=prepare), \
-                 patch('service.runtime_diagnostics.subprocess.run') as run:
+                 patch('service.runtime_diagnostics.check_metadata'), patch('service.runtime_diagnostics.subprocess.run') as run:
                 runtime_diagnostics.run({'registry':candidate, kind + '_package':'example'})
                 command = run.call_args.args[0]
                 env = run.call_args.kwargs['env']
@@ -94,7 +129,7 @@ class DiagnosticTest(unittest.TestCase):
                 self.assertNotIn('PIP_FIND_LINKS', env)
                 self.assertEqual(env['PIP_CERT'], '/internal-ca')
                 if kind == 'pip':
-                    self.assertEqual(env['PIP_CONFIG_FILE'], os.devnull)
+                    self.assertEqual(Path(env['PIP_CONFIG_FILE']).name, 'pip.conf')
                     self.assertEqual(env['PIP_INDEX_URL'], 'https://mirror.local/')
                     self.assertIn('--no-cache-dir', command)
                     self.assertIn('--only-binary=:all:', command)
