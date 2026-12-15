@@ -146,6 +146,16 @@ def main():
     second_run_job.status.conditions = [NS(type="Failed", status="True", reason="DeadlineExceeded")]
     controller.tick(None, cluster)
     assert status("connection_probe", third_probe) == {"status": "running"}
+    with db() as c:
+        c.execute("""UPDATE connection_probe SET kind='runtime', scope='admin',
+            config='{"stages":{"environment":"passed","python":"running"}}' WHERE id=%s""", (third_probe,))
+    job = cluster.jobs["probe-" + str(third_probe)]
+    job.status.conditions = [NS(type="Failed", status="True", reason="DeadlineExceeded")]
+    controller.reconcile_probe(None, cluster, third_probe)
+    with db() as c:
+        row = c.execute("SELECT status,config->'stages' AS stages FROM connection_probe WHERE id=%s",
+                        (third_probe,)).fetchone()
+    assert row == {"status":"failed", "stages":{"environment":"passed","python":"deadline","job":"deadline"}}
     print("Concurrent admission, runtime pause and resume, Job deadlines and probe expiry passed.")
 
 

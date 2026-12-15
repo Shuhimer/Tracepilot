@@ -3,6 +3,7 @@ import json
 import os
 import time
 from kubernetes import client, config
+from psycopg.types.json import Jsonb
 from kubernetes.client.exceptions import ApiException
 from urllib3.exceptions import HTTPError
 from .db import db, token
@@ -333,10 +334,21 @@ def reconcile_probe(core, batch, pid):
         if job is not None:
             uid = str(job.metadata.uid)
             if probe["job_uid"] in (None, uid):
-                conditions = {v.type for v in (job.status.conditions if job.status else []) or [] if v.status == "True"}
-                if not conditions.intersection({"Failed", "Complete"}):
+                conditions = {v.type: getattr(v, "reason", None)
+                              for v in (job.status.conditions if job.status else []) or [] if v.status == "True"}
+                if not (conditions.keys() & {"Failed", "Complete"}):
                     if not probe["job_uid"]:
                         c.execute("UPDATE connection_probe SET job_uid=%s WHERE id=%s", (uid, pid))
+                    return
+                if probe["kind"] == "runtime" and conditions.get("Failed") == "DeadlineExceeded":
+                    # Kubernetes can kill the worker before it reports a terminal stage.
+                    stages = probe["config"].get("stages", {})
+                    for name, value in stages.items():
+                        if value == "running":
+                            stages[name] = "deadline"
+                    stages["job"] = "deadline"
+                    c.execute("""UPDATE connection_probe SET status='failed',
+                        config=jsonb_set(config, '{stages}', %s::jsonb) WHERE id=%s""", (Jsonb(stages), pid))
                     return
                 if "Complete" in conditions:
                     status = "passed"

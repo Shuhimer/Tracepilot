@@ -34,9 +34,12 @@ def main():
         expect(warning).to_be_hidden()
         stages = form.locator('#registry-stages li')
         for failure, message in [
+            (dict(registry='passed', python='deadline', job='deadline'), 'Kubernetes Job'),
             (dict(registry='tls'), 'TLS'),
             (dict(registry='missing'), 'HTTP 404'),
             (dict(registry='passed', python='missing'), 'wheel'),
+            (dict(registry='timeout', python='access'), '접근이 거부'),
+            (dict(registry='http408', python='timeout'), '패키지 관리자'),
         ]:
             with page.expect_response('**/admin/runtime/diagnostics') as started:
                 form.locator('#registry-test').click()
@@ -51,6 +54,10 @@ def main():
             expect(form.locator('#registry-result')).to_contain_text(message)
             expect(stages.nth(1)).to_contain_text('HTTP')
             expect(stages.nth(2)).to_contain_text('pip')
+            if failure['registry'] in ('timeout', 'http408'):
+                expect(stages.nth(1)).to_contain_text('소켓' if failure['registry'] == 'timeout' else 'HTTP 408')
+                expect(stages.nth(1)).to_contain_text('설치 성공 여부')
+                expect(stages.nth(1)).not_to_have_attribute('data-error', 'true')
             expect(stages.nth(2 if 'python' in failure else 1)).to_have_attribute('data-error','true')
             expect(save).to_be_disabled()
         form.locator('[name=kind]').select_option('npm')
@@ -69,12 +76,21 @@ def main():
             form.locator('#registry-test').click()
         assert response.value.ok, response.value.text()
         with db() as c:
+            c.execute("""UPDATE connection_probe SET status='running',
+                config=config || '{"stages":{"environment":"passed","registry":"http504","npm":"running"}}'::jsonb
+                WHERE id=%s""",(response.value.json()['id'],))
+        expect(stages.nth(1)).to_contain_text('HTTP 504')
+        expect(stages.nth(1)).to_contain_text('설치 성공 여부')
+        expect(save).to_be_disabled()
+        with db() as c:
             c.execute("""UPDATE connection_probe SET status='passed',
-                config=config || '{"stages":{"environment":"passed","registry":"passed","npm":"passed"}}'::jsonb
+                config=config || '{"stages":{"environment":"passed","registry":"http504","npm":"passed"}}'::jsonb
                 WHERE id=%s""",(response.value.json()['id'],))
         expect(save).to_be_enabled(timeout=12000)
         expect(stages.nth(2)).to_contain_text('npm')
-        for stage in stages.all():
+        expect(stages.nth(1)).to_contain_text('HTTP 504')
+        expect(form.locator('[data-error=true]')).to_have_count(0)
+        for stage in (stages.nth(0), stages.nth(2)):
             expect(stage).to_contain_text('성공')
         save.click()
         expect(profile.locator('[name=npm_registry]')).to_have_value('frontend')

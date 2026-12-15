@@ -44,12 +44,13 @@ For HTTP PyPI, `trusted-host` is optional. Use the index host alone or include i
 #### Test, save and verify
 
 1. Enter a package on the mirror, such as `requests` or `lodash`, without a version or URL. Test the connection. The default worker uses the same configuration as a runtime job, without the default package ConfigMaps or shared cache.
-2. Save becomes available after all stages pass. Save within 10 minutes of starting the test. Retest if you edit any field or the result expires.
+2. You can save only after pip or npm successfully installs the package. Save within 10 minutes of starting the test. Retest if you edit any field or the result expires.
 3. In the runtime profile, select the alias under PyPI or npm. Adding it from the profile selects it automatically. Save the profile, then select it in **Package registry diagnostics** and test the same package. Leave the other package field empty.
 
 #### Troubleshoot by stage
 
 - **Waiting or runtime environment** — Check worker capacity, the controller, Job, worker image and test deadline.
 - **Package metadata (HTTP GET)** — For 404 check the base path and package name. For 401, 403 or 407 check gateway permissions.
+- **Metadata timeout** — A socket timeout or HTTP 408 or 504 is a warning. Wait for the installation result. pip or npm uses your timeout and retry settings within the remaining test time.
 - **Installation** — pip needs a wheel for the worker’s Python version and platform. This registration test skips dependencies. For npm check the archive and dependencies.
 - **Network or TLS errors at either step** — Check worker DNS and runtime NetworkPolicy egress to registry and download hosts on their actual TCP ports. Check the certificate hostname and chain. For a private CA, ask the operator to include it in the runtime CA bundle (`RUNTIME_CA_CONFIG_MAP`).

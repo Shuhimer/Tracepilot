@@ -1,12 +1,15 @@
 """Verify configured package indexes inside an ordinary isolated runtime pod."""
-import json
 import hmac
+import json
+import logging
 import os
+import queue
 import re
 import socket
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -17,11 +20,14 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 NPM_NAME = re.compile(r"(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]{0,127}\Z")
 
 
+METADATA_TIMEOUTS = ('timeout', 'http408', 'http504')
+
 # Only fixed categories may leave the sandbox. Package tools may print credentials.
 INSTALL_ERRORS = {
     'tls': (b'check_hostname requires server_hostname', b'certificate verify failed', b'certificate_verify_failed', b'self_signed_cert', b'unable_to_verify', b'cert_has_expired', b'unable_to_get_issuer'),
     'dns': (b'enotfound', b'eai_again', b'name resolution', b'name or service not known', b'failed to resolve'),
-    'network': (b'etimedout', b'econnrefused', b'econnreset', b'connection refused', b'network is unreachable', b'timed out'),
+    'timeout': (b'etimedout', b'timed out', b'readtimeout', b'connecttimeout'),
+    'network': (b'econnrefused', b'econnreset', b'connection refused', b'network is unreachable'),
     'access': (b'e401', b'e403', b'401 client error', b'403 client error', b'401 error', b'credentials not correct'),
     'missing': (b'e404', b'etarget', b'no matching distribution', b'no matching version'),
 }
@@ -100,7 +106,12 @@ def init_app(app, db):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             abort(400)
-        if set(data) != {'stage', 'status'} or data['stage'] not in ('environment', 'registry', 'python', 'npm') or data['status'] not in ('running', 'passed', 'failed', 'timeout', *INSTALL_ERRORS):
+        if set(data) != {'stage', 'status'} or data['stage'] not in ('environment', 'registry', 'python', 'npm'):
+            abort(400)
+        statuses = ('running', 'passed', 'failed', *INSTALL_ERRORS)
+        if data['stage'] == 'registry':
+            statuses += ('http408', 'http504')
+        if data['status'] not in statuses:
             abort(400)
         with db() as c:
             row = c.execute("""UPDATE connection_probe SET config = jsonb_set(config, '{stages}',
@@ -156,7 +167,7 @@ def check_metadata(kind, package, env, timeout):
     except urllib.error.HTTPError as error:
         error.close()
         category = {401:'access', 403:'access', 407:'access', 404:'missing',
-                    408:'timeout', 504:'timeout'}.get(error.code, 'failed')
+                    408:'http408', 504:'http504'}.get(error.code, 'failed')
     except OSError as error:
         reason = getattr(error, 'reason', error)
         if isinstance(reason, ssl.SSLError):
@@ -168,6 +179,29 @@ def check_metadata(kind, package, env, timeout):
         else:
             category = 'network'
     raise RegistryCheckError(category)
+
+
+def bounded_metadata(kind, package, env, budget):
+    # A socket timeout alone cannot bound DNS lookup or a chain of redirects.
+    # The one-shot worker can exit even if the resolver is still blocked.
+    limit = min(5.0, budget * 0.2)
+    outcome = queue.Queue(maxsize=1)
+
+    def fetch():
+        try:
+            check_metadata(kind, package, env, limit)
+        except Exception as error:
+            outcome.put(error)
+        else:
+            outcome.put(None)
+
+    threading.Thread(target=fetch, daemon=True).start()
+    try:
+        error = outcome.get(timeout=limit)
+    except queue.Empty:
+        raise RegistryCheckError('timeout') from None
+    if error is not None:
+        raise error
 
 
 def run(config, emit=lambda _stage, _status: None, timeout=60):
@@ -206,8 +240,16 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
         npm_options = []
         if candidate:
             kind = candidate['kind']
-            stage('registry', lambda: check_metadata(
-                kind, config[kind + '_package'], values['env'], remaining()))
+            try:
+                stage('registry', lambda: bounded_metadata(
+                    kind, config[kind + '_package'], values['env'], remaining()))
+            except RegistryCheckError as error:
+                if str(error) not in METADATA_TIMEOUTS:
+                    raise
+                # A slow preflight must not prevent the package manager from
+                # using its own connection settings. Installation is mandatory.
+                logging.warning('%s registry metadata check: %s. Trying installation with %.1fs left.',
+                                kind, error, remaining())
             if kind == 'pip':
                 pip_options += ['--no-cache-dir', '--no-deps']
             else:

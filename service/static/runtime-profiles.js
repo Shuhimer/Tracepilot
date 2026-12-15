@@ -371,26 +371,34 @@
     missing: t('Check the registry path and package name. PyPI tests require a compatible wheel.'),
     timeout: t('Test timed out. Check runtime egress and the sandbox test deadline.')
   };
+  const metadataTimeouts = {
+    timeout: t('Socket timed out'),
+    http408: t('HTTP 408 Request Timeout'),
+    http504: t('HTTP 504 Gateway Timeout')
+  };
   function renderRegistryStages(probe, kind) {
     const labels = {environment:t('Runtime environment'), registry:t('Package metadata (HTTP)')};
     if (kind === 'pip') labels.python = t('pip installation');
     else labels.npm = t('npm installation');
-    const states = {running:t('Running'), passed:t('Passed'), timeout:t('Timed out')};
+    const states = {running:t('Running'), passed:t('Passed'), timeout:t('Timed out'), deadline:t('Timed out')};
     const active = ['queued','running'].includes(probe.status);
     const items = Object.entries(labels).map(([key,label]) => {
       const status = probe.stages?.[key];
       const item = document.createElement('li');
-      const state = status ? states[status] || t('Failed') : active ? t('Pending') : '—';
+      const advisory = key === 'registry' && metadataTimeouts[status];
+      const state = advisory ? advisory + ' · ' + t('The installation determines the test result.')
+        : status ? states[status] || t('Failed') : active ? t('Pending') : '—';
       item.textContent = label + ' · ' + state;
-      if (status && !['running','passed'].includes(status)) item.dataset.error = 'true';
+      if (!advisory && status && !['running','passed'].includes(status)) item.dataset.error = 'true';
       return item;
     });
     registryStages.replaceChildren(...items);
   }
   function failureMessage(stages = {}) {
+    if (stages.job === 'deadline') return t('Kubernetes stopped the test at the Job deadline. Check Pod startup, registry access and the sandbox test deadline.');
     if (stages.registry === 'missing') return t('Package metadata not found (HTTP 404). Check the registry path and package name.');
     if (stages.registry === 'failed') return t('Could not retrieve package metadata. Check the registry URL and server response.');
-    if (failures[stages.registry]) return failures[stages.registry];
+    if (!metadataTimeouts[stages.registry] && failures[stages.registry]) return failures[stages.registry];
     if (stages.registry === 'passed' && stages.python === 'missing') {
       return t('Package metadata found. Check for a wheel compatible with the runtime Python version and platform.');
     }
@@ -398,6 +406,9 @@
       return t('Package metadata found. Check that the package archive and dependencies are available.');
     }
     const code = stages.npm || stages.python || stages.environment;
+    if (code === 'timeout' && (stages.npm || stages.python)) {
+      return t('Installation timed out. Check outbound access from the runtime to the registry and the package manager timeout. The sandbox deadline limits the whole test.');
+    }
     if (failures[code]) return failures[code];
     if (!stages.npm && !stages.python) return t('Check the runtime Job, worker image and sandbox test deadline.');
     return t('Installation failed. Check package availability and runtime network access.');
@@ -516,7 +527,7 @@
   function renderStages(stages = {}) {
     diagnosticStages.replaceChildren();
     const labels = {environment:t('Runtime environment'), python:t('Python registry'), npm:t('npm registry')};
-    const states = {running:t('Running'), passed:t('Passed'), failed:t('Failed'), timeout:t('Timed out')};
+    const states = {running:t('Running'), passed:t('Passed'), failed:t('Failed'), timeout:t('Timed out'), deadline:t('Timed out')};
     for (const [key,label] of Object.entries(labels)) {
       if (!stages[key]) continue;
       const item = document.createElement('li'); item.textContent = label + ' · ' + (states[stages[key]] || failures[stages[key]] || t('Failed'));

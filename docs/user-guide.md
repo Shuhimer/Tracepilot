@@ -152,7 +152,9 @@ For an HTTP PyPI index such as `http://packages.internal:8081/pypi/simple/`, `pi
 
 The registration test uses the same generated configuration file as a runtime job, without the default package ConfigMaps or shared cache. The default worker fetches package metadata with an HTTP GET, then installs the package.
 
-If the metadata request fails, check the registry URL, package name and network access. If the PyPI lookup succeeds but installation fails, check that the mirror has a wheel compatible with the worker’s Python version and platform. For either registry, verify that the runtime NetworkPolicy allows the registry and download hosts on their actual TCP ports.
+If the metadata request times out (socket timeout, HTTP 408 or HTTP 504), the worker still attempts installation. You can save only after pip or npm successfully installs the package. The configured timeout and retries apply within the remaining test time.
+
+For other metadata errors, check the registry URL, package name and network access. If PyPI installation fails, check that the mirror has a wheel compatible with the worker’s Python version and platform. For either registry, verify that the runtime NetworkPolicy allows the registry and download hosts on their actual TCP ports.
 
 Enter a package available on the mirror, choose **Test connection**, then **Save**. Changes require another successful test. You can also add a registry while editing a profile. Unlink all profiles before deleting a registry. Operator-managed entries are read-only.
 

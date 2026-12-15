@@ -6,6 +6,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -58,10 +59,15 @@ def mirror(root, scheme):
 
     @packages.get('/simple/regtest/')
     def index():
+        # A slow preflight must not consume the real pip installation budget.
+        if scheme == 'http' and request.user_agent.string.startswith('Python-urllib/'):
+            time.sleep(6)
         return '<a href="/regtest-1.0-py3-none-any.whl">regtest</a>'
 
     @packages.get('/npm/regtest')
     def metadata():
+        if scheme == 'https' and request.user_agent.string.startswith('Python-urllib/'):
+            return '', 504
         dist = {'tarball': url + '/pkg.tgz', 'shasum': hashlib.sha1(tar.getvalue()).hexdigest()}
         return {'name': 'regtest', 'dist-tags': {'latest': '1.0.0'},
                 'versions': {'1.0.0': {'name': 'regtest', 'version': '1.0.0', 'dist': dist}}}
@@ -74,7 +80,7 @@ def mirror(root, scheme):
         return Response((wheel if kind == 'pip' else tar).getvalue(), mimetype='application/octet-stream')
 
     tls = (str(cert), str(key)) if scheme == 'https' else None
-    server = make_server('127.0.0.1', 0, packages, ssl_context=tls)
+    server = make_server('127.0.0.1', 0, packages, ssl_context=tls, threaded=True)
     url = f'{scheme}://localhost:{server.server_port}'
     # Simulate a default pip configuration baked into an operator image.
     (root / 'pip').mkdir(exist_ok=True)
@@ -116,7 +122,7 @@ class LocalBatch:
     def execute(self):
         command = self.container['command']
         assert command == ['python', '-m', 'service.runtime_diagnostics']
-        result = subprocess.run(command, timeout=40, env=self.environment())
+        result = subprocess.run(command, timeout=70, env=self.environment())
         condition = SimpleNamespace(type='Failed' if result.returncode else 'Complete', status='True')
         self.job.status = SimpleNamespace(conditions=[condition])
 
@@ -178,7 +184,8 @@ def register(page, kind, url, cert, downloads):
             expect(form.locator('#registry-result')).to_contain_text('package name')
             expect(save).to_be_disabled()
         else:
-            assert probe == {'status': 'passed', 'stages': {'environment': 'passed', 'registry': 'passed', stage: 'passed'}}, probe
+            metadata = {('pip','http'): 'timeout', ('npm','https'): 'http504'}.get((kind, scheme), 'passed')
+            assert probe == {'status': 'passed', 'stages': {'environment': 'passed', 'registry': metadata, stage: 'passed'}}, probe
     assert kind in downloads
     expect(save).to_be_enabled(timeout=12000)
     save.click()

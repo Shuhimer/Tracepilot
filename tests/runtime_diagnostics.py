@@ -58,7 +58,7 @@ class DiagnosticTest(unittest.TestCase):
 
     def test_metadata_failure_stops_before_install(self):
         for reason, code in [(socket.gaierror(), 'dns'), (ssl.SSLError(), 'tls'),
-                             (TimeoutError(), 'timeout'), (ConnectionRefusedError(), 'network')]:
+                             (ConnectionRefusedError(), 'network')]:
             events = []
             with patch('service.worker.agent_environment', return_value={'PIP_INDEX_URL':'https://mirror.local/simple'}), \
                     patch('urllib.request.urlopen', side_effect=urllib.error.URLError(reason)) as get, \
@@ -69,6 +69,42 @@ class DiagnosticTest(unittest.TestCase):
                 self.assertEqual(events[-1], ('registry', code))
                 self.assertEqual(get.call_args.args[0].full_url, 'https://mirror.local/simple/test-pkg/')
                 install.assert_not_called()
+
+    def test_metadata_timeout_leaves_time_for_real_installer(self):
+        for error, status in [(urllib.error.URLError(TimeoutError()), 'timeout'),
+                              (urllib.error.HTTPError('url', 408, '', {}, None), 'http408'),
+                              (urllib.error.HTTPError('url', 504, '', {}, None), 'http504')]:
+            for failed in (False, True):
+                events = []
+                config = {'registry':{'kind':'pip'}, 'pip_package':'Test_Pkg'}
+                env = {'PIP_INDEX_URL':'https://mirror.local/simple', 'PIP_CONFIG_FILE':'/tmp/pip.conf'}
+                with patch('service.worker.agent_environment', return_value=env), \
+                        patch('urllib.request.urlopen', side_effect=error) as get, \
+                        patch('subprocess.run') as install:
+                    def probe():
+                        runtime_diagnostics.run(config, emit=lambda *item: events.append(item), timeout=15)
+                    if failed:
+                        install.side_effect = subprocess.TimeoutExpired('pip', 1)
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            probe()
+                    else:
+                        probe()
+                    self.assertLessEqual(get.call_args.kwargs['timeout'], 2)
+                    self.assertEqual(events[-3:], [('registry', status), ('python','running'),
+                                                   ('python','timeout' if failed else 'passed')])
+                    install.assert_called_once()
+                    self.assertEqual(install.call_args.kwargs['env']['PIP_CONFIG_FILE'], '/tmp/pip.conf')
+                    self.assertGreater(install.call_args.kwargs['timeout'], get.call_args.kwargs['timeout'])
+
+    def test_wall_clock_limit_covers_stalled_resolver(self):
+        import threading
+        release = threading.Event()
+        try:
+            with patch.object(runtime_diagnostics, 'check_metadata', side_effect=lambda *args: release.wait(2)):
+                with self.assertRaisesRegex(runtime_diagnostics.RegistryCheckError, 'timeout'):
+                    runtime_diagnostics.bounded_metadata('pip', 'pkg', {}, 0.25)
+        finally:
+            release.set()
 
     def test_http_trust_scoped_to_configured_pip_index(self):
         from service.worker import package_configuration
@@ -143,6 +179,8 @@ class DiagnosticTest(unittest.TestCase):
         for message, category in (
             (b'ValueError: check_hostname requires server_hostname', 'tls'),
             (b'certificate verify failed: no matching distribution', 'tls'),
+            (b'Read timed out. No matching distribution found', 'timeout'),
+            (b'npm ERR! code ETIMEDOUT', 'timeout'),
             (b'getaddrinfo ENOTFOUND', 'dns'), (b'ECONNREFUSED', 'network'),
             (b'npm ERR! code E403', 'access'), (b'No matching distribution', 'missing'),
             (b'other', 'failed')

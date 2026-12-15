@@ -149,7 +149,11 @@ An administrator can also create a registry by providing a unique alias and eith
 
 The registration test uses the same generated configuration file as a runtime job, without the default package ConfigMaps or shared cache. The default worker fetches package metadata with an HTTP GET, then installs the package. The pip test requires a binary wheel and skips dependencies. The npm test disables lifecycle scripts. Run a profile diagnostic to check the complete installation with the selected worker image.
 
-If the metadata request fails, check the registry URL, package name and network access. If the PyPI lookup succeeds but installation fails, check that the mirror has a wheel compatible with the worker’s Python version and platform. For either registry, verify that the runtime NetworkPolicy allows the registry and download hosts on their actual TCP ports.
+The worker limits the metadata request to the lesser of 5 seconds and 20% of its remaining time. A socket timeout or HTTP 408 or 504 is a warning. The worker proceeds with installation, and saving requires a successful pip or npm install.
+
+The Kubernetes Job deadline defaults to 60 seconds. The worker reserves 5 seconds. Package manager timeouts and retries apply only within the remaining execution time. If installation also times out, inspect the deadline and events with `kubectl -n analysis-runs describe job <job-name>`. Check Pod startup delays and mirror response times.
+
+For other metadata errors, check the registry URL, package name and network access. If PyPI installation fails, check that the mirror has a wheel compatible with the worker’s Python version and platform. For either registry, verify that the runtime NetworkPolicy allows the registry and download hosts on their actual TCP ports.
 
 ```ini
 [global]
@@ -211,6 +215,16 @@ PYTHONPATH=. python tests/registry_integration.py
 The test reads the four examples from the help dialog and replaces their endpoints with local HTTP and HTTPS mirrors. It verifies failed lookups, wheel compatibility, registration, profile selection and installation in a fresh worker environment. It runs Job commands locally. To verify the deployed cluster, open **Package registry diagnostics**, select the saved profile and test packages from the internal mirror. Confirm downloads in the mirror logs if a shared cache is enabled.
 
 For the localized desktop and mobile help checks, repeat the migration on another fresh database and run `PYTHONPATH=. python tests/registry_help.py`.
+
+### Test a live registry
+
+Use another disposable, migrated database. This opt-in test opens the admin UI in Chromium, executes the real package manager in a fresh temporary environment and verifies that the registry can be saved and reopened. It uses the test host's network, proxy and trust settings. A successful result does not confirm cluster egress. Run from an authorized network and choose trusted packages. Never put credentials in a URL.
+
+```sh
+PYTHONPATH=. python tests/live_registries.py --pip-url http://packages.internal:8081/pypi/simple/ --pip-package requests
+```
+
+Use `--npm-url` and `--npm-package` for npm. Only supplied endpoints are tested. To contact both public registries explicitly, run `PYTHONPATH=. python tests/live_registries.py --public` on a fresh database.
 
 ### Other checks
 
