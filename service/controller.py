@@ -161,6 +161,8 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
                 pod["volumes"].append({"name": volume_name, "configMap": {"name": config_map, "items": [{"key": key, "path": key}]}})
                 container["volumeMounts"].append({"name": volume_name, "mountPath": path, "subPath": key, "readOnly": True})
                 container["env"].extend({"name": variable, "value": path} for variable in variables)
+                if setting == "RUNTIME_PIP_CONFIG_MAP":
+                    container["env"].append({"name":"TRACEPILOT_PIP_CONFIG_MOUNTED", "value":"1"})
     if timeout_seconds is None:
         timeout_seconds = 60 if probe else 900
     if probe and run.get("kind") == "runtime":

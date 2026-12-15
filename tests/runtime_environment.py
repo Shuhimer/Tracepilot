@@ -17,10 +17,49 @@ from unittest.mock import patch
 
 os.environ.setdefault("RUN_URL", "http://localhost")
 os.environ.setdefault("RUN_TOKEN", "test")
-from service.worker import agent_environment
+from service.worker import agent_environment, package_configuration, runtime_summary
 
 
 class RuntimeEnvironmentTest(unittest.TestCase):
+    def test_environment_summary_redacts_secrets_and_detects_overrides(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "pip.conf"
+            path.write_text("[global]\nindex-url=https://user:PRIVATE@mirror.invalid/simple/\ntimeout=17\n")
+            env = agent_environment(temp)
+            env.update(PIP_CONFIG_FILE=str(path), PIP_INDEX_URL="https://override.invalid/",
+                       HTTPS_PROXY="http://PRIVATE@proxy.invalid/", RUN_TOKEN="PRIVATE")
+            body = runtime_summary(env)
+            self.assertIn("Index mismatch", body)
+            self.assertIn("HTTPS_PROXY", body)
+            self.assertNotIn("PRIVATE", body)
+            self.assertNotIn(".invalid", body)
+            env.update(PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX="1")
+            self.assertIn("Disabled", runtime_summary(env))
+
+    def test_mounted_pip_precedence_and_disabled_mode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / 'pip.conf'
+            env = {'PIP_CONFIG_FILE':str(config), 'PIP_INDEX_URL':'https://image.invalid/',
+                   'PIP_CERT':'/ca.crt', 'PIP_TIMEOUT':'3', 'PIP_DEFAULT_TIMEOUT':'4'}
+            config.write_text('[global]\ntimeout=17\n')
+            package_configuration(env, root)
+            self.assertEqual(env['PIP_TIMEOUT'], '3')  # No controller-selected mount.
+            env['TRACEPILOT_PIP_CONFIG_MOUNTED'] = '1'
+            package_configuration(env, root)
+            self.assertEqual(env['PIP_INDEX_URL'], 'https://image.invalid/')
+            self.assertEqual(env['PIP_CERT'], '/ca.crt')
+            self.assertNotIn('PIP_TIMEOUT', env)
+            self.assertNotIn('PIP_DEFAULT_TIMEOUT', env)
+            config.unlink()
+            env['TRACEPILOT_PIP_CONFIG_MOUNTED'] = '1'
+            with self.assertRaisesRegex(ValueError, 'mounted pip.conf'):
+                package_configuration(env, root)
+            env.update(TRACEPILOT_PIP_CONFIG_MOUNTED='1', TRACEPILOT_PIP_CONFIG='!disabled')
+            self.assertEqual(package_configuration(env, root), {'pip'})
+            self.assertEqual(env['PIP_NO_INDEX'], '1')
+            self.assertEqual(env['PIP_CONFIG_FILE'], os.devnull)
+
     def test_cache_skipped_when_temporary_disk_has_insufficient_headroom(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

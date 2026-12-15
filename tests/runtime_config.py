@@ -116,6 +116,7 @@ class RuntimeConfigTests(unittest.TestCase):
             self.assertEqual({v['name'] for v in pod['volumes']}, {'workspace', 'tmp', 'pip-config', 'npm-config', 'runtime-ca'})
             env = {item['name']: item.get('value') for item in container['env']}
             self.assertEqual(env['PIP_CONFIG_FILE'], '/etc/tracepilot/pip.conf')
+            self.assertEqual(env['TRACEPILOT_PIP_CONFIG_MOUNTED'], '1')
             self.assertEqual(env['NPM_CONFIG_USERCONFIG'], '/etc/tracepilot/npmrc')
             self.assertEqual(env['NODE_EXTRA_CA_CERTS'], '/etc/tracepilot/ca-bundle.crt')
             self.assertTrue(all(m.get('readOnly') for m in container['volumeMounts'][2:]))

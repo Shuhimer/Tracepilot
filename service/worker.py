@@ -79,13 +79,37 @@ def package_path(source, target):
     return target/"node_modules"/name
 
 
+def apply_mounted_pip_config(env):
+    """Keep a selected ConfigMap authoritative over image and envFrom defaults."""
+    settings = configparser.RawConfigParser()
+    # Don't silently fall back to another index if the mount is unavailable.
+    try:
+        with open(env["PIP_CONFIG_FILE"], encoding="utf-8") as source:
+            settings.read_file(source)
+    except (OSError, UnicodeError, configparser.Error):
+        raise ValueError("Cannot read mounted pip.conf") from None
+    keys = {key.replace("_", "-") for section in settings.sections()
+            if section in ("global", "install", "download", "index", "wheel")
+            for key in settings[section]}
+    if "index-url" in keys:
+        keys.update(("extra-index-url", "find-links", "trusted-host", "no-index"))
+    if "timeout" in keys:
+        keys.add("default-timeout")
+    for key in keys - {"config-file", "cache-dir"}:
+        env.pop("PIP_" + key.upper().replace("-", "_"), None)
+
+
 def package_configuration(env, directory, candidate=None):
     """Write approved files into the execution's private HOME and reset site overrides."""
     disabled = set()
+    mounted = env.pop("TRACEPILOT_PIP_CONFIG_MOUNTED", "") == "1"
     for manager in ("pip", "npm"):
         content = env.pop("TRACEPILOT_" + manager.upper() + "_CONFIG", None)
         if candidate:
             content = candidate["content"] if candidate["kind"] == manager else "!disabled"
+        if manager == "pip" and mounted and content is None:
+            apply_mounted_pip_config(env)
+            continue
         if content is None:
             continue
         prefix = "PIP_" if manager == "pip" else "NPM_CONFIG_"
@@ -131,6 +155,85 @@ def package_configuration(env, directory, candidate=None):
             env.update(NPM_CONFIG_USERCONFIG=str(path), NPM_CONFIG_REGISTRY=url,
                        NPM_CONFIG_GLOBALCONFIG=str(directory / "empty-global-npmrc"))
     return disabled
+
+
+def runtime_summary(env, profile=None):
+    """Render only safe fields from the prepared agent environment, never raw config or URLs."""
+    unknown = tr("Unavailable")
+
+    def inspect(*args):
+        try:
+            return subprocess.check_output(args, env=env, cwd=env["HOME"], timeout=2,
+                                           stderr=subprocess.DEVNULL, text=True)
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            return ""
+
+    def version(output):
+        match = re.match(r"^(?:pip |v)?([0-9]+(?:\.[0-9]+){1,3})\b", output)
+        return match.group(1) if match else unknown
+
+    python = str(Path(env["VIRTUAL_ENV"]) / "bin/python")
+    pip_version = version(inspect(python, "-I", "-m", "pip", "--version"))
+    node_version = version(inspect("node", "--version"))
+    source = env.get("PIP_CONFIG_FILE")
+    private = str(Path(env["HOME"]) / "pip.conf")
+    mounted = source == "/etc/tracepilot/pip.conf"
+    location = "$HOME/pip.conf" if source == private else source if mounted else tr("External file")
+    profile = profile or {}
+    details = []
+    if profile.get("cpu"):
+        details.append(f"CPU {profile['cpu']}m · {tr('Memory')} {profile['memory']} MiB · "
+                       f"{tr('Temporary storage')} {profile['temporary']} MiB · {profile['timeout']} s")
+    details.extend([f"Python {sys.version.split()[0]} · pip {pip_version} · Node.js {node_version}",
+                    "VIRTUAL_ENV · $HOME/venv"])
+    if source == os.devnull and env.get("PIP_NO_INDEX") == "1":
+        state = tr("Disabled")
+    elif not source or source == os.devnull:
+        state = tr("System default")
+    else:
+        details.append(f"PIP_CONFIG_FILE · {location}")
+        state = unknown
+        try:
+            config = configparser.RawConfigParser()
+            if not Path(source).is_file():
+                raise OSError("No regular pip configuration file")
+            with open(source, encoding="utf-8") as stream:
+                config.read_file(stream)
+            # pip config get can omit PIP_CONFIG_FILE. Inspect pip's merged list
+            # without writing any raw settings to chat, logs or the model prompt.
+            output = inspect(python, "-I", "-m", "pip", "config", "list")
+            options = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+
+            def effective(key):
+                return next((options[s + "." + key] for s in (":env:", "install", "global")
+                             if options.get(s + "." + key) not in (None, "''")), None)
+
+            expected = config.get("install", "index-url", fallback=None) or config.get("global", "index-url", fallback=None)
+            if output and expected:
+                state = tr("Index matches") if effective("index-url") == repr(expected) else tr("Index mismatch")
+            elif output:
+                state = tr("No index in file")
+            for key in ("timeout", "retries"):
+                value = effective(key)
+                if value and re.fullmatch(r"'[0-9]{1,6}'", value):
+                    details.append(f"pip {key} · {value[1:-1]}")
+        except (OSError, UnicodeError, configparser.Error):
+            state = tr("File unreadable")
+    npm = env.get("NPM_CONFIG_USERCONFIG")
+    npm_state = (tr("Disabled") if env.get("NPM_CONFIG_OFFLINE") == "true" else
+                 tr("System default") if not npm else
+                 tr("File present") if Path(npm).is_file() else tr("File unreadable"))
+    pip_keys = [name for name in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_NO_INDEX",
+                                  "PIP_FIND_LINKS", "PIP_TRUSTED_HOST") if env.get(name)]
+    if pip_keys:
+        details.append("pip · " + ", ".join(pip_keys))
+    details.append(f"npm · {npm_state}")
+    for label, keys in (("Proxy", ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")),
+                        ("CA", ("PIP_CERT", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"))):
+        names = [key for key in keys if env.get(key) or env.get(key.lower())]
+        details.append(f"{label} · " + (", ".join(names) if names else tr("System default")))
+    heading = f"{tr('Runtime environment')} · Python {sys.version.split()[0]} · pip.conf · {state}"
+    return "\n".join([heading, *details])
 
 
 def agent_environment(directory, shared_cache=Path("/opt/tracepilot/package-cache"), *, timeout=120, candidate=None):
@@ -388,6 +491,20 @@ def main():
     os.environ["TRACEPILOT_LANGUAGE"] = get_language()
     mount=Path(os.environ.get("WORKSPACE_ROOT","/workspace"))
     with work_directory(mount) as root, tempfile.TemporaryDirectory() as tmp:
+        try:
+            agent_env = agent_environment(tmp)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            call("/event", {"kind":"environment", "body":tr("Runtime environment") + " · " +
+                            tr("Setup failed") + "\n" + tr("Check the Python environment, package files and temporary storage.")})
+            raise
+        profile = task.get("profile_info") or {}
+        summary = runtime_summary(agent_env, profile)
+        # Keep the administrator-supplied profile name out of container logs.
+        print(summary, flush=True)
+        header, _, details = summary.partition("\n")
+        name = profile.get("name") or tr("Default runtime")
+        call("/event", {"kind":"environment",
+                        "body":f"{header}\n{tr('Runtime profile')} · {name}\n{details}"})
         original={}
         for folder in task.get("folders", []):
             (root/folder).mkdir(parents=True,exist_ok=True)
@@ -493,7 +610,6 @@ def main():
 
         pi = PiRun(call, emit, update_previews, prepare_prompt)
         call("/phase", {"phase":"executing"})
-        agent_env = agent_environment(tmp)
         agent_env.update({"TRACEPILOT_AGENTS": json.dumps(runtime.get("agents", {})),
                           "WORKSPACE_RESPONSE": str(response_path), "PI_CODING_AGENT_DIR": str(agent)})
         history = pi.run(

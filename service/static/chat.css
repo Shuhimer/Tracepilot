@@ -5,6 +5,10 @@
 .run-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.stop-run{margin:0}.stop-run button{padding:3px 10px}
 .command,.output{background:var(--soft);color:var(--ink);margin:4px 0;padding:6px 12px}
 .terminal details{margin:8px 0}.terminal summary{cursor:pointer}
+.runtime-environment{background:var(--soft);border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.runtime-environment summary{padding:10px 12px;font-weight:600}
+.runtime-environment summary::marker{color:var(--accent)}
+.runtime-environment pre{margin:0;padding:10px 12px;border-top:1px solid var(--line);font-size:.875rem}
 #compose{position:sticky;bottom:0;background:var(--bg);padding:12px 0;border-top:1px solid var(--line)}
 #compose label{display:flex;gap:10px}#compose textarea{
   background:var(--panel);

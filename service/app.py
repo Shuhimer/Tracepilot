@@ -1327,7 +1327,7 @@ def conversation(sid):
             run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))
             run["events"]=[]
             for kind,group in groupby(events_by_run.get(run["id"],[]),key=lambda event:event["kind"]):
-                if kind=="status":
+                if kind in ("status","environment"):
                     run["events"].extend(group)
                 else:
                     separator="" if kind=="text" else "\n"
@@ -1529,7 +1529,12 @@ def active_run(c, rid, *, lock=False, rpc=False, event=False):
     elif event:
         fields = "r.first_text_at,r.tool_settings->>'language' AS language"
     else:
-        fields = "r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid"
+        fields = """r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid,
+            jsonb_build_object('name',r.runtime_profile_snapshot->'name',
+                'cpu',r.runtime_profile_snapshot->'cpu_millis',
+                'memory',r.runtime_profile_snapshot->'memory_mib',
+                'temporary',r.runtime_profile_snapshot->'temporary_mib',
+                'timeout',r.runtime_profile_snapshot->'timeout_seconds') AS profile_info"""
     row = c.execute(f"""SELECT {fields}
         FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
         WHERE r.id=%s AND status='running' AND NOT r.access_revoked AND NOT r.cancel_requested
@@ -1656,7 +1661,7 @@ def worker_event(rid):
     with db() as c:
         run = active_run(c,rid,lock=True,event=True)
         event=run_rpc.json_object()
-        if event.get("kind") not in ("text","tool","output","tool_error","failure","status","text_reset") or not isinstance(event.get("body"),str): abort(400)
+        if event.get("kind") not in ("environment","text","tool","output","tool_error","failure","status","text_reset") or not isinstance(event.get("body"),str): abort(400)
         if event["kind"]=="text_reset":
             if not re.fullmatch(r"[0-9]{1,9}",event["body"]): abort(400)
             c.execute("""DELETE FROM chat_event WHERE id IN (

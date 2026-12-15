@@ -143,6 +143,24 @@ Redeploy both web and controller. In **System settings → Runtime profiles**, s
 
 Runs and diagnostic jobs resolve the saved aliases when a Job is created. To retire a mirror, update profiles and drain queued jobs before removing the alias. A missing alias fails the job without falling back to another mirror. The CA bundle, shared package cache and network policy still apply across profiles. Use aliases to configure package tools and cluster policies to enforce destination access.
 
+### Verify pip in the running agent
+
+Deploy the updated controller and worker together and start a new run. A selected ConfigMap mounts `/etc/tracepilot/pip.conf` read-only. A registry saved through the admin UI creates a private `pip.conf` under the run's temporary directory. **Disabled** sets `PIP_CONFIG_FILE=/dev/null` and `PIP_NO_INDEX=1`.
+
+For a mounted file, matching pip options take precedence over inherited image and runtime environment settings. Setting `index-url` also clears inherited `PIP_EXTRA_INDEX_URL`, `PIP_NO_INDEX`, `PIP_TRUSTED_HOST` and `PIP_FIND_LINKS`. Configure necessary trust settings in the file. A configured shared wheel cache can still supply packages. Enforce network restrictions separately.
+
+Expand **Runtime environment** at the start of a run to see the profile and configured limits, Python, pip and Node.js versions, package configuration and presence of proxy and CA settings. The worker logs the same summary without the profile name. **Index matches** compares the effective pip index with the file. Use package registry diagnostics to test connectivity and installation.
+
+Run these commands inside the agent's Bash tool. A separate shell opened with `kubectl exec` may not inherit the environment created for Pi.
+
+```sh
+printf '%s\n' "$PIP_CONFIG_FILE"
+python -m pip --version
+python -m pip config list | grep -E '^(global|install|:env:)\.(retries|timeout)='
+```
+
+Check the virtual environment and compare the reported options with the file. Avoid sharing unfiltered configuration output. To exercise both paths on a fresh migrated test database with the Pi CLI and development dependencies installed, run `PYTHONPATH=. python tests/runtime_pip.py`. This uses a local model fixture and a local wheel mirror, including a second installation with the index environment variable removed.
+
 ### Add a registry from System settings
 
 An administrator can also create a registry by providing a unique alias and either the registry URL alone or the contents of a `pip.conf` or `.npmrc` file. Test the configuration with a known package and save it after the installation succeeds.
