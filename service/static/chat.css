@@ -157,10 +157,10 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 .return-target .return-preview{position:absolute;display:block;z-index:6;inset:0 0 0 auto;width:68px;padding:6px;border:1px dashed var(--accent);background:var(--panel);color:var(--ink)}
 #pane-desk.compact:not(.mobile-preview)>#artifact-panel{display:none}
 
-/* Keep the reading column bounded while the workbench continues to fill its panel. */
+/* Size conversation content against the available pane, including split views. */
 .terminal{container:conversation / inline-size}
-#turns .delta.prose{max-inline-size:78ch;font-size:1rem;line-height:1.72;word-break:keep-all;overflow-wrap:anywhere}
-#turns .user{max-inline-size:min(86%,72ch);font-family:var(--font-ui);line-height:1.6}
+#turns .delta.prose{font-size:1rem;line-height:1.72;word-break:keep-all;overflow-wrap:anywhere}
+#turns .user{font-family:var(--font-ui);line-height:1.6}
 #turns :is(code,.command,.output,pre:not(.user)){font-family:var(--font-code)}
 #turns .prose :is(h2,h3){margin:1.15em 0 .4em;line-height:1.35}
 .tab-strip a{font-size:var(--text-control)}
@@ -231,10 +231,6 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 .expiry-notice p { margin: 0; }
 .memory-saved { color: var(--muted, inherit); }
 
-#turns, #work-status {
-  max-inline-size: 48rem;
-  margin-inline: auto;
-}
 #turns .turn {
   margin-block: 0;
   padding-block: clamp(1rem, 3cqi, 2rem);

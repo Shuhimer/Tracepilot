@@ -20,6 +20,30 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None, args=['--no-sandbox'])
         page = browser.new_page(http_credentials={'username': 'alice', 'password': 'pw'}, viewport={'width': 1560, 'height': 900})
+        def check_chat_width():
+            widths = page.evaluate("""() => {
+                const width = selector => document.querySelector(selector).clientWidth;
+                return {pane:width('.terminal'), messages:width('#turns'), answer:width('.delta.prose'),
+                        composer:width('.composer-dock'), overflow:document.documentElement.scrollWidth-innerWidth};
+            }""")
+            assert widths['overflow'] <= 1, widths
+            assert widths['pane'] == widths['composer'], widths
+            assert widths['pane'] - 32 <= widths['messages'] == widths['answer'], widths
+
+        page.goto(host + '/')
+        assert page.locator('.new-chat .composer-dock').evaluate(
+            'dock => dock.clientWidth <= 44 * parseFloat(getComputedStyle(document.documentElement).fontSize)')
+        page.goto(host + urls[0])
+        expect(page.locator('#artifact-panel')).to_be_visible()
+        check_chat_width()
+        page.locator('#close-preview').click()
+        expect(page.locator('#artifact-panel')).to_be_hidden()
+        check_chat_width()
+        page.locator('#sidebar-toggle').click()
+        for width in (1920, 1280, 390, 1560):
+            page.set_viewport_size({'width': width, 'height': 900})
+            check_chat_width()
+        page.locator('#sidebar-toggle').click()
         for url in reversed(urls):
             page.goto(host + url)
         target = page.locator('#chat-workbench')

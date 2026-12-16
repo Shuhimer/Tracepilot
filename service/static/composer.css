@@ -1,6 +1,6 @@
 .composer-dock {
   container: composer / inline-size;
-  width: min(100%, 50rem);
+  width: 100%;
   margin-inline: auto;
 }
 
