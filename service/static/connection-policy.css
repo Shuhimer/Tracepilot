@@ -1,0 +1,16 @@
+#policy-source,#connection-policy small {color:var(--muted);font-size:var(--text-label)}
+#connection-policy fieldset {min-inline-size:0;border:0;padding:0;margin:0;display:grid;gap:10px}
+#connection-policy label {display:flex;align-items:baseline;gap:8px}
+#connection-policy .profile-toolbar,.policy-actions {margin-top:10px;padding-top:16px;border-top:1px solid var(--line)}
+#connection-policy p,#policy-status:empty {margin:0}
+#policy-status {margin:14px 0 6px;overflow-wrap:anywhere;color:var(--ink)}
+.policy-origin,.policy-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.policy-origin+.policy-origin {margin-top:10px}
+.policy-origin input {flex:1 1 18rem;min-width:0;max-width:100%;box-sizing:border-box}
+.policy-origin small {flex-basis:100%;overflow-wrap:anywhere}
+#connection-policy .settings-error {color:var(--danger)}
+.policy-origin small:empty,#policy-origins:empty {display:none}
+@container (width < 36rem) {
+  .policy-origin input {flex-basis:100%}
+  .policy-origin+.policy-origin {border-top:1px solid var(--line);padding-top:10px}
+}

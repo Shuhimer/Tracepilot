@@ -28,7 +28,7 @@ def resolving_to(*addresses):
     return patch("socket.getaddrinfo", lookup)
 
 
-@patch.dict(os.environ, {"PERSONAL_CONNECTION_ORIGINS": ""})
+@patch.dict(os.environ, {"PERSONAL_CONNECTION_ORIGINS": "", "DATABASE_URL": ""})
 def main():
     for address in PUBLIC:
         assert public_address(ipaddress.ip_address(address)), address

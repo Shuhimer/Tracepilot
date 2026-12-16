@@ -67,7 +67,7 @@ def model(settings):
     return os.environ["MODEL_ID"],os.environ["MODEL_URL"],os.environ["MODEL_KEY"]
 
 
-def worker_settings(settings):
+def worker_settings(settings, c=None):
     mcp={}
     for key in settings.get("servers",[]):
         item=entry(settings,servers,key)
@@ -80,6 +80,10 @@ def worker_settings(settings):
     key=settings.get("model")
     vision=(entry(settings,models,key).get("image_input") is True if key
             else os.getenv("MODEL_IMAGE_INPUT","").lower()=="true")
+    if not key and c is not None:
+        override = c.execute("SELECT model_image_input FROM system_settings WHERE singleton").fetchone()["model_image_input"]
+        if override is not None:
+            vision = override
     skills=settings.get("skill_snapshot",[{
         "name":"workspace-reports",
         "description":"Create downloadable HTML or Markdown reports and interactive report previews in the web workspace.",

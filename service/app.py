@@ -39,7 +39,8 @@ viewers = load_viewers(os.environ, administrators)
 
 branches.init_app(app, db)
 system_settings.init_app(app, db)
-from . import runtime_diagnostics
+from . import runtime_diagnostics, connection_policy
+connection_policy.init_app(app)
 runtime_diagnostics.init_app(app, db)
 runtime_profiles.init_app(app, db)
 
@@ -831,7 +832,7 @@ def test_connection(scope):
         kind=old["kind"] if old else request.form.get("kind")
         if kind not in ("models","servers","agents"): abort(400)
         try:
-            config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
+            config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {},connection=c)
         except BadRequest as error:
             return jsonify(message=error.description),400
     queued=kind=="servers" and not config["config"].get("url")
@@ -899,7 +900,7 @@ def manage_connections(scope):
                 kind=old["kind"] if old else request.form.get("kind")
                 label=request.form.get("label","").strip()
                 if kind not in ("models","agents","servers") or not 0<len(label)<=100: abort(400)
-                config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
+                config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {},connection=c)
                 if not old or not connections.same_config(config,old["config"]):
                     try: proof_id=UUID(request.form.get("proof",""))
                     except ValueError: abort(400,description=tr('First complete a connection test with the current settings.'))
@@ -1565,7 +1566,7 @@ def job_input(rid):
         c.execute("""UPDATE analysis_run SET worker_started_at=clock_timestamp(),startup_reason=NULL
             WHERE id=%s AND worker_started_at IS NULL""",(rid,))
         settings=row.pop("tool_settings")
-        row["runtime"]=catalog.worker_settings(settings)
+        row["runtime"]=catalog.worker_settings(settings, c)
         row["files"]=run_files.capture_inputs(c,rid,row["storage_id"],row["dataset_id"],row["runtime"]["model"],settings.get("reasoning_effort"))
         row["workspace_changes"]=run_files.changes_since_previous_turn(c,rid,row["sid"])
         row["memory"]=memory.for_run(c,row["sid"])

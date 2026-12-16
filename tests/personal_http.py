@@ -22,7 +22,14 @@ def main():
     def post(path, fields):
         return client.post(base + path, headers=headers, data=fields, auth=("alice", "pw"))
 
+    def policy(path, data):
+        response = client.post("/admin/connection-policy" + path, headers=headers, json=data, auth=("operator", "pw"))
+        assert response.status_code == 200, response.data
+        return response.json
+
     try:
+        policy("/test", {"origin": origin})
+        revision = 0
         for kind, method, path, key in (
             ("servers", "http", "/mcp", "mcp-fixture-secret"),
             ("servers", "sse", "/legacy", "legacy-fixture-key"),
@@ -38,7 +45,12 @@ def main():
             assert blocked.status_code == 422 and "blocked" in blocked.json["message"], blocked.data
             denied = post("/test", form)
             assert denied.status_code == 400 and "HTTPS" in denied.json["message"]
-            os.environ["PERSONAL_CONNECTION_ORIGINS"] = origin
+            if method == "http":
+                os.environ["PERSONAL_CONNECTION_ORIGINS"] = origin
+            else:
+                saved = policy("", dict(revision=revision, origins=[origin], allow_http=True,
+                                        allow_private=True, allow_http_credentials=True))
+                revision = saved["revision"]
             probe = post("/test", form)
             assert probe.status_code == 200 and probe.json["status"] == "passed", probe.data
             assert post("", {**form, "proof": probe.json["id"]}).status_code == 302
@@ -46,6 +58,9 @@ def main():
                 row = c.execute("SELECT config FROM runtime_connection WHERE owner_id='alice' AND label=%s",
                                 (method,)).fetchone()
                 assert row and key not in json.dumps(row["config"])
+            if method != "http":
+                revision = policy("", {"revision": revision, "reset": True})["revision"]
+                assert post("/test", form).status_code == 400
             print(method, "approved personal HTTP test and save passed")
     finally:
         server.shutdown()

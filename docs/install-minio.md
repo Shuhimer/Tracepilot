@@ -222,11 +222,17 @@ Store both JSON values as strings in configuration. For MinIO, update configurat
 
 To grant read-only access across workspaces, optionally set `VIEWER_USERS_JSON` to a JSON array of user IDs encoded as a string, for example `["auditor"]`. Users must still be able to authenticate. Site administrators and site-wide viewers are configured through deployment settings. Workspace owners and project administrators manage workspace membership in the web interface. With an external identity provider, use the stable IDs returned by that provider. [Identity and directory integration](site-integration.md)
 
-If the default model supports image input, set `MODEL_IMAGE_INPUT=true`. For a shared catalog, follow the `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON` and `A2A_AGENTS_JSON` formats in the [catalog loader](../service/catalog.py). Install additional pi packages at worker image build time using the Dockerfile's `PI_NPM_PACKAGES` argument.
+Set `MODEL_IMAGE_INPUT=true` only if the deployment’s default model supports images. In **System settings → Runtime limits → Default model image input**, choose **Deployment defaults** to follow this variable or **On** or **Off** to override it. Changes apply to the next worker request. Registered models retain their own image input settings.
+
+For a shared catalog, follow the `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON` and `A2A_AGENTS_JSON` formats in the [catalog loader](../service/catalog.py). Install additional pi packages at worker image build time using the Dockerfile's `PI_NPM_PACKAGES` argument.
 
 ### Personal MCP and A2A connections
 
-By default, users can connect to public HTTP endpoints without a token. To allow private IP addresses or send a token over HTTP, list each trusted origin in the web process’s optional `PERSONAL_CONNECTION_ORIGINS` setting. Prefer HTTPS because HTTP exposes tokens and request data in transit. Loopback and link-local addresses remain blocked. This setting does not affect personal models.
+In **Admin console → System settings → Connection policy** (`/admin/system#connections`), administrators control personal MCP and A2A endpoints. Shared connections and models are outside this policy.
+
+The deployment defaults enable all three options (HTTP, private networks and credentials over HTTP) and use the web process’s optional `PERSONAL_CONNECTION_ORIGINS` list. Public HTTP without credentials works by default. Private addresses and credentials over HTTP each require an exact origin match even when their options are enabled. Disabling an option blocks that use even for listed origins. Loopback and link-local addresses remain blocked. Prefer HTTPS because HTTP exposes credentials and request data in transit.
+
+Saving in the console stores the entire policy and its revision in PostgreSQL. Even an empty saved list overrides the environment list. Reset to deployment defaults to use the environment again. Saves and resets take effect on the next request without a restart. Active streams continue.
 
 Use a comma-separated string of exact `scheme://host[:port]` origins without wildcards, paths or trailing slashes. Approval covers every path on the origin for all users. For example, add this entry under `env` in the MinIO installer configuration and redeploy.
 
@@ -298,7 +304,11 @@ reporting. Check Job events and the approved registry configuration in that case
 The system probe timeout applies to the whole Job; individual commands share its
 remaining budget rather than each receiving a separate timeout.
 
-To enable in-service current CPU and memory measurements, install Metrics Server, apply `kubectl apply -f deploy/runtime-metrics-rbac.example.yaml`, set `env.RUNTIME_METRICS_ENABLED` to `true` in the operator launch configuration, and deploy again. The optional namespace Role grants only pod metric listing. The controller polls at most every 30 seconds. Measurements cover running analysis containers with available metrics and a verified matching Job UID. The UI shows the number of samples against the number of running jobs and the oldest sample time. Missing samples mean partial coverage, and samples older than 90 seconds are excluded. The displayed CPU and memory are recent observations, not historical peaks. If the API or RBAC is unavailable, monitoring reports unavailable while analysis continues.
+To measure current CPU and memory usage, install Metrics Server and run `kubectl apply -f deploy/runtime-metrics-rbac.example.yaml`. The namespace Role grants only permission to list pod metrics. To enable collection by default, set `env.RUNTIME_METRICS_ENABLED` to `true` in the operator launch configuration and redeploy.
+
+In **System settings → Runtime limits → Runtime metrics collection**, **Deployment defaults** follows `RUNTIME_METRICS_ENABLED`. Selecting **On** or **Off** overrides the deployment value without a redeploy. Changes take effect on the next controller polling cycle (roughly every 30 seconds).
+
+Measurements cover running analysis containers with available metrics and a verified matching Job UID. The UI shows the number of samples against the number of running jobs and the oldest sample time. Missing samples mean partial coverage, and samples older than 90 seconds are excluded. The displayed CPU and memory are recent observations, not historical peaks. If the API or RBAC is unavailable, monitoring reports unavailable while analysis continues.
 
 ## Runtime rollout
 

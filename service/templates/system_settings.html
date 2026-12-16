@@ -8,6 +8,7 @@
 <a href="#limits">{{ tr('Runtime limits') }}</a>
 <a href="#profiles">{{ tr('Runtime profiles') }}</a>
 <a href="#registries">{{ tr('Package registries') }}</a>
+<a href="#connections">{{ tr('Connection policy') }}</a>
 </nav>
 <div id="overview" class="system-panel">
 <section aria-labelledby="capacity-heading">
@@ -45,7 +46,26 @@
 <div class="profile-fields">{% for key, label, help in [('max_runtimes', 'Maximum concurrent runtimes', 'Set to 0 to pause new jobs while running jobs finish. Increase the limit to resume.'), ('analysis_timeout_seconds', 'Analysis deadline (seconds)', 'Time allowed for a new analysis job.'), ('probe_timeout_seconds', 'Sandbox test deadline (seconds)', 'Applies to MCP stdio and package registry tests.')] %}
 <div class="system-field"><label for="{{ key }}">{{ tr(label) }}</label><input id="{{ key }}" name="{{ key }}" type="number" required step="1" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" value="{{ values[key] }}" aria-describedby="{{ key }}-help"><small id="{{ key }}-help">{{ tr(help) }} {{ tr('Allowed range:') }} {{ limits[key][0] }}–{{ limits[key][1] }}</small></div>
 {% endfor %}</div>
-<button type="submit">{{ tr('Save settings') }}</button></section></form>
+</section>
+<section aria-labelledby="operational-heading">
+<h2 id="operational-heading">{{ tr('Operational options') }}</h2>
+<div class="profile-fields">
+{% for key, mode, label, help in [
+  ('metrics_mode', metrics_mode, tr('Runtime metrics collection'), tr('Requires Kubernetes Metrics Server and read permissions. Changes apply on the next collection cycle.')),
+  ('image_input_mode', image_input_mode, tr('Default model image input'), tr('Applies only to the deployment model. Registered models use their own settings.'))] %}
+<div class="system-field">
+<label for="{{ key }}">{{ label }}</label>
+<select name="{{ key }}" id="{{ key }}" aria-describedby="{{ key }}-help">
+{% for value, text in [('default', tr('Deployment defaults')), ('on', tr('On')), ('off', tr('Off'))] %}
+<option value="{{ value }}"{% if mode == value %} selected{% endif %}>{{ text }}</option>
+{% endfor %}
+</select>
+<small id="{{ key }}-help">{{ help }}</small>
+</div>
+{% endfor %}
+</div>
+</section>
+<button type="submit">{{ tr('Save settings') }}</button></form>
 </div>
 <div id="profiles" class="system-panel">
 {% set resources=[('cpu_millis','CPU (millicores)'),('memory_mib','Memory (MiB)'),('temporary_mib','Temporary storage (MiB)'),('timeout_seconds','Deadline (seconds)')] %}
@@ -141,5 +161,41 @@
 <button type="button" id="registry-save" disabled>{{ tr('Save') }}</button></footer>
 </form></dialog>
 </div>
+<link rel="stylesheet" href="/static/connection-policy.css">
+<div id="connections" class="system-panel">
+<section aria-labelledby="policy-heading">
+<div class="profile-toolbar"><h2 id="policy-heading">{{ tr('Personal connection policy') }}</h2>
+<strong id="policy-source"></strong></div>
+<p>{{ tr('These rules apply to personal MCP and A2A connections for all users. Public HTTPS connections are unaffected.') }}</p>
+<form id="connection-policy">
+<fieldset disabled>
+<label><input type="checkbox" name="allow_http"> {{ tr('Allow unencrypted HTTP') }}</label>
+<label><input type="checkbox" name="allow_private"> {{ tr('Allow private network access for listed origins only') }}</label>
+<label><input type="checkbox" name="allow_http_credentials"> {{ tr('Allow credentials over HTTP for listed origins only') }}</label>
+<small>{{ tr('HTTP exposes credentials to anyone who can read network traffic.') }}</small>
+<div class="profile-toolbar"><h3>{{ tr('Exact origins') }}</h3>
+<button type="button" id="policy-add">{{ tr('Add origin') }}</button></div>
+<p id="origin-help">{{ tr('Enter the scheme, host and optional port only. Tests check DNS and TCP/TLS reachability without sending credentials.') }}</p>
+<div id="policy-origins"></div>
+<small id="policy-empty">{{ tr('No origins listed. Private access and HTTP credentials remain blocked.') }}</small>
+<div class="policy-actions">
+<button type="submit">{{ tr('Save policy') }}</button>
+<button type="button" id="policy-reset">{{ tr('Restore deployment defaults') }}</button>
+</div>
+</fieldset>
+</form>
+<p id="policy-status" role="status"></p>
+<button type="button" id="policy-reload" hidden>{{ tr('Reload policy') }}</button>
+<template id="origin-template">
+<div class="policy-origin">
+<input type="url" required placeholder="https://example.org:8443" aria-label="{{ tr('Origin') }}" aria-describedby="origin-help" autocomplete="off" spellcheck="false">
+<button type="button" class="origin-test">{{ tr('Test connection') }}</button>
+<button type="button" class="origin-remove">{{ tr('Remove') }}</button>
+<small role="status"></small>
+</div>
+</template>
+</section>
+</div>
+<script defer src="/static/connection-policy.js"></script>
 <script defer src="/static/runtime-profiles.js"></script>
 </div>{% endblock %}

@@ -16,11 +16,15 @@ LIMITS = {
 }
 
 
-def current_settings(c):
-    row = c.execute("""SELECT revision, max_runtimes, analysis_timeout_seconds, probe_timeout_seconds
+def current_settings(c, *, with_modes=False):
+    row = c.execute("""SELECT revision, max_runtimes, analysis_timeout_seconds, probe_timeout_seconds,
+                       metrics_enabled AS metrics_mode, model_image_input AS image_input_mode
                        FROM system_settings WHERE singleton""").fetchone()
     if row["max_runtimes"] is None:
         row["max_runtimes"] = int(os.environ.get("MAX_JOBS", "8"))
+    if not with_modes:
+        row.pop("metrics_mode")
+        row.pop("image_input_mode")
     return row
 
 
@@ -33,6 +37,9 @@ def bounded_integer(key, minimum, maximum):
     raise ValueError(key)
 
 
+MODES = {"default": None, "on": True, "off": False}
+
+
 def init_app(app, db):
     @app.route("/admin/system", methods=["GET", "POST"])
     def system_settings_page():
@@ -41,10 +48,16 @@ def init_app(app, db):
         error = None
         status = 200
         with db() as c:
+            values = current_settings(c, with_modes=True)
             if request.method == "POST":
                 try:
                     revision = bounded_integer("revision", 0, 2**63 - 1)
                     submitted = {key: bounded_integer(key, *bounds) for key, bounds in LIMITS.items()}
+                    for key in ("metrics_mode", "image_input_mode"):
+                        choices = request.form.getlist(key)
+                        if choices and (len(choices) != 1 or choices[0] not in MODES):
+                            raise ValueError(key)
+                        submitted[key] = MODES[choices[0]] if choices else values[key]
                 except ValueError:
                     error = tr("Enter a whole number within the displayed range for each setting.")
                     status = 400
@@ -53,13 +66,14 @@ def init_app(app, db):
                     c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
                     updated = c.execute("""UPDATE system_settings SET max_runtimes=%(max_runtimes)s,
                         analysis_timeout_seconds=%(analysis_timeout_seconds)s, probe_timeout_seconds=%(probe_timeout_seconds)s,
+                        metrics_enabled=%(metrics_mode)s, model_image_input=%(image_input_mode)s,
                         revision=revision+1 WHERE singleton AND revision=%(revision)s""",
                         {**submitted, "revision": revision})
                     if updated.rowcount:
                         return redirect(url_for("system_settings_page", saved="1"), code=303)
                     error = tr("Another administrator updated these settings. Review the current values and try again.")
                     status = 409
-            values = current_settings(c)
+                    values = current_settings(c, with_modes=True)
             counts = c.execute("""SELECT
                 (SELECT count(*) FROM analysis_run WHERE status='running') AS analyses,
                 (SELECT count(*) FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running') AS probes,
@@ -85,6 +99,8 @@ def init_app(app, db):
                 AND status='succeeded' AND NOT inherited AND started_at IS NOT NULL
                 AND worker_started_at IS NOT NULL AND execution_started_at IS NOT NULL
                 AND finalizing_at IS NOT NULL""").fetchone()
+        names = {value: name for name, value in MODES.items()}
         return render_template("system_settings.html", timing=timing, startups=startups, values=values, limits=LIMITS,
+                               metrics_mode=names[values["metrics_mode"]], image_input_mode=names[values["image_input_mode"]],
                                revision=values["revision"], counts=counts, error=error,
                                saved=request.method == "GET" and request.args.get("saved") == "1"), status

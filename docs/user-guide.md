@@ -109,7 +109,7 @@ A space owner can inspect and select unused file versions for deletion under **C
 
 Manage personal models and tools in **My connections**. Administrators manage connections available to all users in **Admin console → Manage shared connections**. Choose a type, enter the required address, credentials or command, pass **Test connection**, and register it. MCP supports worker stdio commands, remote Streamable HTTP, and legacy HTTP + SSE. The stdio commands must be installed in the worker image. Test again if the test expires or the configuration changes. Testing an A2A connection with a fixed capability actually invokes that capability.
 
-Personal MCP and A2A connections accept HTTP and HTTPS. Prefer HTTPS because HTTP is unencrypted. Private addresses and HTTP with credentials require [administrator approval](install-minio.md#personal-mcp-and-a2a-connections). Personal models require public HTTPS.
+Use HTTPS for personal MCP and A2A connections whenever possible. Administrators can disable HTTP, private network access or credentials over HTTP. Private addresses and credentials over HTTP also require [approval of the exact origin](install-minio.md#personal-mcp-and-a2a-connections). For `http://tools.internal:8080/mcp`, ask your administrator to approve `http://tools.internal:8080`. Personal models require public HTTPS.
 
 In chat, ask “Register `http://tools.internal:8080/mcp` as a personal Streamable HTTP MCP server” or “Add `https://agent.example.org/rpc` as an A2A agent.” Open **Review personal connection**, verify the endpoint and transport, and enter any key in the editor. Keep keys out of chat. Run **Test connection** and register after it passes. Refresh the chat and check **Tool settings** before using the connection.
 
@@ -120,7 +120,16 @@ In the MCP or A2A dialog, select **?** next to the title to open **Setup guide a
 
 ## Administrator system settings
 
+In **Admin console → System settings → Connection policy** (`/admin/system#connections`), set the options for personal MCP and A2A connections. Shared connections and models are unaffected. Add, edit or remove trusted origins. Match the scheme, host and port exactly. Approval covers all paths on that origin for every user.
+
+The panel checks only DNS resolution, TCP connectivity and, for HTTPS, the TLS handshake. Users still need to run **Test connection** in **My connections**. Save to replace the deployment defaults, even if the list is empty. Choose **Restore deployment defaults** to use the environment again. Changes apply to the next request and leave active streams open.
+
 Choose **Admin console → System settings → Overview** to see the current number of running analyses, running MCP stdio connection tests, and queued jobs. Under **Runtime limits**, **Maximum concurrent runtimes** sets their combined limit across all users. For example, with a limit of four, three analyses and one running connection test fill all four slots. Additional jobs wait for a slot. Lowering the limit lets existing jobs finish. Set it to zero to pause new starts during maintenance, then raise it to resume.
+
+Under **Runtime limits**, choose **Deployment defaults**, **On** or **Off** independently for each setting. The default follows the indicated environment variable.
+
+- **Default model image input** (`MODEL_IMAGE_INPUT`) applies to the deployment’s default model starting with the next worker request. Registered models keep their own settings.
+- **Runtime metrics collection** (`RUNTIME_METRICS_ENABLED`) changes on the next collection cycle, roughly every 30 seconds. Measuring CPU and memory still requires Kubernetes Metrics Server and permission to list pod metrics.
 
 Set the analysis and probe deadlines independently, in seconds. Longer analysis deadlines allow more time for large files and for users to answer extension dialogs. Shorter probe deadlines release capacity sooner when a test command stalls. Saved deadlines apply when new Kubernetes Jobs are created. If another administrator saves first, review the current values before saving again.
 

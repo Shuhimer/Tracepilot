@@ -218,11 +218,17 @@ python -c 'from getpass import getpass; from werkzeug.security import generate_p
 
 모든 워크스페이스에 읽기 권한을 부여하려면 선택적으로 `VIEWER_USERS_JSON`에 사용자 ID의 JSON 배열을 문자열로 지정한다. 예를 들어 `["auditor"]`를 사용할 수 있다. 해당 사용자는 별도로 인증할 수 있어야 한다. 통합 관리자와 통합 뷰어는 배포 설정으로 지정하며, 워크스페이스 구성원 권한은 소유자와 프로젝트 관리자가 웹에서 관리한다. 외부 인증을 사용하면 인증 제공자가 반환하는 고정 ID를 지정한다. [인증·조직도 연동](site-integration.ko.md)
 
-기본 모델이 이미지 입력을 지원하면 `MODEL_IMAGE_INPUT=true`를 지정한다. 배포에서 공용 카탈로그를 제공할 때는 [카탈로그 로더](../service/catalog.py)의 `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON`, `A2A_AGENTS_JSON` 형식을 따른다. 추가 pi 패키지는 워커 이미지 빌드 시 Dockerfile의 `PI_NPM_PACKAGES` 인수로 설치한다.
+배포 기본 모델이 이미지 입력을 지원하는 경우에만 `MODEL_IMAGE_INPUT=true`를 지정한다. **시스템 설정 → 런타임 제한 → 기본 모델 이미지 입력**에서 **배포 기본값**을 선택하면 이 환경 변수를 따르고 **켜기** 또는 **끄기**를 선택하면 해당 설정을 우선한다. 변경 사항은 다음 워커 요청부터 적용된다. 별도로 등록한 모델은 각 모델의 이미지 입력 설정을 유지한다.
+
+배포에서 공용 카탈로그를 제공할 때는 [카탈로그 로더](../service/catalog.py)의 `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON`, `A2A_AGENTS_JSON` 형식을 따른다. 추가 pi 패키지는 워커 이미지 빌드 시 Dockerfile의 `PI_NPM_PACKAGES` 인수로 설치한다.
 
 ### 개인 MCP 및 A2A 연결
 
-기본적으로 공개 HTTP 엔드포인트에는 토큰 없이 연결할 수 있다. 사설 IP 주소로 연결하거나 HTTP로 토큰을 보내려면 웹 프로세스의 선택 설정인 `PERSONAL_CONNECTION_ORIGINS`에 신뢰할 수 있는 출처를 등록한다. HTTP에서는 전송 중에 토큰과 요청 데이터가 노출되므로 HTTPS를 권장한다. 루프백 및 링크 로컬 주소는 계속 차단된다. 이 설정은 개인 모델에 영향을 주지 않는다.
+**관리자 콘솔 → 시스템 설정 → 연결 정책**(`/admin/system#connections`)에서 개인 MCP 및 A2A 엔드포인트 정책을 관리한다. 공용 연결과 모델에는 이 정책이 적용되지 않는다.
+
+배포 기본값에서는 HTTP, 사설망, HTTP 인증 정보 전송을 허용하는 세 옵션이 모두 켜져 있고 웹 프로세스의 선택적 환경 변수 `PERSONAL_CONNECTION_ORIGINS`를 허용 목록으로 사용한다. 기본적으로 공개 HTTP 주소에는 인증 정보 없이 연결할 수 있다. 사설 IP 주소로 연결하거나 HTTP로 인증 정보를 보내려면 해당 옵션이 켜져 있어도 출처가 목록과 정확히 일치해야 한다. 옵션을 끄면 등록된 출처에도 해당 동작이 차단된다. 루프백 및 링크 로컬 주소는 계속 차단된다. HTTP에서는 전송 중에 인증 정보와 요청 데이터가 노출되므로 HTTPS를 권장한다.
+
+콘솔에서 저장하면 정책 전체와 버전 번호가 PostgreSQL에 기록된다. 빈 목록을 저장해도 환경 변수보다 우선한다. 배포 기본값으로 초기화하면 다시 환경 변수를 사용한다. 저장과 초기화는 재시작 없이 다음 요청부터 적용되며 진행 중인 스트림은 유지된다.
 
 출처는 `scheme://host[:port]` 형식으로 정확히 지정하고 쉼표로 구분한다. 와일드카드, 경로, 끝의 슬래시는 넣지 않는다. 등록한 출처의 모든 경로가 모든 사용자에게 허용된다. MinIO 설치 도구를 사용한다면 다음 예시처럼 설정 파일의 `env`에 항목을 추가하고 다시 배포한다.
 
@@ -273,7 +279,11 @@ Python 3.11 이상 가상환경에서 `python -m pip install -r requirements.txt
 
 Metrics Server가 설치되어 있다면 운영자는 `kubectl top pods -n analysis-runs -l app=analysis-run --containers`로 현재 사용량을 확인할 수 있습니다. 이력은 클러스터의 Prometheus에서 kubelet/cAdvisor를 수집하고 `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`를 `analysis-runs` 네임스페이스와 `analysis` 컨테이너로 필터링합니다. Pod와 Job의 연결 및 보존 기간은 클러스터 모니터링 구성에 따릅니다. TracePilot 자체 집계에는 Kubernetes 메트릭 조회 권한이 필요하지 않습니다.
 
-서비스에서 현재 CPU와 메모리 사용량을 확인하려면 Metrics Server를 설치하고 `kubectl apply -f deploy/runtime-metrics-rbac.example.yaml`을 적용한 뒤 운영자 배포 설정의 `env.RUNTIME_METRICS_ENABLED`를 `true`로 지정하고 다시 배포합니다. 선택적 네임스페이스 Role은 Pod 메트릭 목록 조회만 허용합니다. 컨트롤러는 최대 30초마다 수집하며 Job UID가 일치하고 메트릭이 제공되는 실행 중인 분석 컨테이너만 집계합니다. 화면에 수집 건수와 실행 건수, 가장 오래된 샘플 시각이 표시됩니다. 샘플이 누락되면 일부 작업만 반영되며 90초가 지난 샘플은 제외합니다. 실제 수치는 최근 관측값이며 이력상 최대값이 아닙니다. API 또는 RBAC가 없어도 분석은 계속되며 모니터링은 사용 불가로 표시됩니다.
+서비스에서 현재 CPU와 메모리 사용량을 확인하려면 Metrics Server를 설치하고 `kubectl apply -f deploy/runtime-metrics-rbac.example.yaml`을 실행합니다. 네임스페이스 Role은 Pod 메트릭 목록 조회만 허용합니다. 기본적으로 수집을 활성화하려면 운영자 배포 설정의 `env.RUNTIME_METRICS_ENABLED`를 `true`로 지정하고 다시 배포합니다.
+
+**시스템 설정 → 런타임 제한 → 런타임 메트릭 수집**에서 **배포 기본값**을 선택하면 `RUNTIME_METRICS_ENABLED`를 따릅니다. **켜기** 또는 **끄기**를 선택하면 재배포 없이 해당 설정을 우선합니다. 변경 사항은 약 30초 간격으로 돌아오는 다음 컨트롤러 수집 주기부터 적용됩니다.
+
+컨트롤러는 Job UID가 일치하고 메트릭이 제공되는 실행 중인 분석 컨테이너만 집계합니다. 화면에 수집 건수와 실행 건수, 가장 오래된 샘플 시각이 표시됩니다. 샘플이 누락되면 일부 작업만 반영되며 90초가 지난 샘플은 제외합니다. 실제 수치는 최근 관측값이며 이력상 최대값이 아닙니다. API 또는 RBAC가 없어도 분석은 계속되며 모니터링은 사용 불가로 표시됩니다.
 
 ## 런타임 업그레이드
 

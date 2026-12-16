@@ -1,5 +1,6 @@
 """Saved connections and transport for user-supplied HTTP(S) endpoints."""
 from .i18n import tr
+from .connection_policy import permissions
 import base64
 import hashlib
 import hmac
@@ -76,16 +77,7 @@ def origin(url, *, bare=False):
     return target.scheme,host,target.port or (443 if target.scheme=="https" else 80)
 
 
-def trusted_origin(destination):
-    for item in os.getenv("PERSONAL_CONNECTION_ORIGINS","").split(","):
-        try:
-            if origin(item.strip(),bare=True)==destination: return True
-        except ValueError:
-            continue
-    return False
-
-
-def form_config(form, kind, personal, previous):
+def form_config(form, kind, personal, previous, *, connection=None):
     if (kind=="servers" and "mcp_json" in form) or (kind=="agents" and "a2a_json" in form):
         form=connection_json_fields(form,kind)
     transport=form.get("transport","jsonrpc" if kind=="agents" else "stdio")
@@ -141,8 +133,12 @@ def form_config(form, kind, personal, previous):
         if any(old_target.get(k)!=new_target.get(k) for k in fields) or previous.get("auth_header")!=config.get("auth_header"):
             abort(400,description=tr('To change the destination or authentication header, re-enter the credential or choose to remove the saved token.'))
         config["token"]=previous["token"]
-    if personal and not stdio and config.get("token") and destination[0]=="http" and not trusted_origin(destination):
-        abort(400,description=tr('Use HTTPS for credentials unless an administrator has approved this HTTP origin.'))
+    if personal and not stdio and destination[0]=="http":
+        http, _, credentials = permissions(destination, connection)
+        if not http:
+            abort(400,description=tr('Personal HTTP connections are disabled. Use HTTPS.'))
+        if config.get("token") and not credentials:
+            abort(400,description=tr('Use HTTPS for credentials unless an administrator has approved this HTTP origin.'))
     return config
 
 
@@ -174,28 +170,38 @@ class EndpointBlocked(requests.ConnectionError):
         return tr('This address is blocked. For a private service, ask the administrator to check the allowed scheme, host and port.')
 
 
+def allowed_address(ip, private):
+    return public_address(ip) or (private and any(ip in network for network in PRIVATE_NETWORKS))
+
+
+def resolve_address(host, port, private):
+    try:
+        records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise requests.ConnectionError("Endpoint DNS lookup failed") from exc
+    ips = [ipaddress.ip_address(record[4][0]) for record in records]
+    if not ips or not all(allowed_address(ip, private) for ip in ips):
+        raise EndpointBlocked("Personal endpoint requires a public IP")
+    return str(ips[0])
+
+
 class PinnedEndpoint(requests.adapters.HTTPAdapter):
     """Use the validated IP for the connection while verifying TLS for the hostname."""
-    def __init__(self,destination,trusted):
+    def __init__(self,destination,private,credentials):
         super().__init__()
         self.destination=destination
-        self.trusted=trusted
+        self.private=private
+        self.credentials=credentials
 
     def get_connection_with_tls_context(self, request, verify, proxies=None, cert=None):
         if origin(request.url)!=self.destination: raise requests.ConnectionError("Endpoint origin changed")
         scheme,host,port=self.destination
-        if scheme=="http" and not self.trusted and any(name in request.headers for name in AUTH_HEADERS):
+        if scheme=="http" and not self.credentials and any(name in request.headers for name in AUTH_HEADERS):
             raise requests.ConnectionError("HTTPS required for credentials")
-        try: records=socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)
-        except OSError as exc: raise requests.ConnectionError("Endpoint DNS lookup failed") from exc
-        ips=[ipaddress.ip_address(record[4][0]) for record in records]
-        def allowed(ip):
-            return public_address(ip) or (self.trusted and any(ip in network for network in PRIVATE_NETWORKS))
-        if not ips or not all(allowed(ip) for ip in ips):
-            raise EndpointBlocked("Personal endpoint requires a public IP")
+        ip=resolve_address(host,port,self.private)
         request.headers["Host"]=urlsplit(request.url).netloc
-        if scheme=="http": return HTTPConnectionPool(str(ips[0]),port)
-        return HTTPSConnectionPool(str(ips[0]),port,assert_hostname=host,server_hostname=host)
+        if scheme=="http": return HTTPConnectionPool(ip,port)
+        return HTTPSConnectionPool(ip,port,assert_hostname=host,server_hostname=host)
 
 
 def post(entry, url, **kwargs):
@@ -207,12 +213,12 @@ def endpoint_request(entry,method,url,*,model=False,**kwargs):
         return requests.request(method,url,allow_redirects=False,**kwargs)
     try: destination=origin(url)
     except ValueError as exc: raise requests.ConnectionError("Invalid endpoint") from exc
-    trusted=not model and trusted_origin(destination)
-    if destination[0]=="http" and (model or (not trusted and (entry.get("token") or entry.get("key_env")))):
-        raise requests.ConnectionError("HTTPS required")
+    http, private, credentials = (False,False,False) if model else permissions(destination)
+    if destination[0]=="http" and (not http or (not credentials and (entry.get("token") or entry.get("key_env")))):
+        raise EndpointBlocked("HTTPS required")
     with requests.Session() as session:
         session.trust_env=False
-        adapter=PinnedEndpoint(destination,trusted)
+        adapter=PinnedEndpoint(destination,private,credentials)
         session.mount("https://",adapter)
         session.mount("http://",adapter)
         return session.request(method,url,allow_redirects=False,**kwargs)

@@ -38,6 +38,9 @@ def collect(core, namespace, *, force=False):
         locked = c.execute('SELECT pg_try_advisory_xact_lock(%s) AS acquired', (51983422,)).fetchone()
         if not locked['acquired']:
             return
+        override = c.execute('SELECT metrics_enabled FROM system_settings WHERE singleton').fetchone()['metrics_enabled']
+        if override is not None:
+            enabled = override
         status = 'disabled'
         samples = []
         if enabled:

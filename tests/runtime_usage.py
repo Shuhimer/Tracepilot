@@ -67,6 +67,11 @@ def main():
     assert usage['metrics']['status']=='unavailable'
     row=next(p for p in usage['profiles'] if p['id']==profile_id)
     assert row['actual_cpu_millis'] is None and row['metrics_samples']==0
+    with db() as c:
+        c.execute("UPDATE system_settings SET metrics_enabled=false WHERE singleton")
+    with patch.dict('os.environ', {'RUNTIME_METRICS_ENABLED':'true'}):
+        runtime_metrics.collect(None, 'analysis-runs', force=True)
+    assert client.get('/admin/runtime-usage',headers=auth('operator')).json['metrics']['status']=='disabled'
     print('Runtime monitoring passed')
 
 if __name__ == '__main__': main()

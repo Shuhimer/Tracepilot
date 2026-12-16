@@ -7,6 +7,7 @@ from uuid import uuid4
 from cancel_run import auth
 from smoke import app, db
 from service.system_settings import current_settings
+from service import catalog
 
 
 def main():
@@ -55,6 +56,20 @@ def main():
     assert f"run-{rid}".encode() in diagnostics.data and b"Image pull failed" in diagnostics.data
     assert b"Successful runs measured in the past 24 hours: 1." in diagnostics.data and b"10.0</dd>" in diagnostics.data
     assert b"private prompt" not in diagnostics.data
+    with patch.dict("os.environ", {"MODEL_ID":"deployment", "MODEL_URL":"https://example.org/model",
+                                   "MODEL_KEY":"fixture", "MODEL_IMAGE_INPUT":"true"}):
+        settings = {**form, "revision": "1", "image_input_mode": "off", "metrics_mode": "on"}
+        assert client.post(url, headers=admin, data={**settings, "metrics_mode":"invalid"}).status_code == 400
+        assert client.post(url, headers=admin, data=settings).status_code == 303
+        with db() as c:
+            assert not catalog.worker_settings({}, c)["image_input"]
+            registered = {"id":"registered", "url":"https://example.org", "image_input":True}
+            assert catalog.worker_settings({"model":"a","connections":{"a":registered}}, c)["image_input"]
+        reset = {**settings, "revision":"2", "image_input_mode":"default", "metrics_mode":"default"}
+        assert client.post(url, headers=admin, data=reset).status_code == 303
+        with db() as c:
+            assert catalog.worker_settings({}, c)["image_input"]
+            assert current_settings(c, with_modes=True)["metrics_mode"] is None
     print("Admin authorization, deployment defaults, range validation, concurrent updates and persistence passed.")
 
 
