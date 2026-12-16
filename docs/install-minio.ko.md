@@ -220,6 +220,18 @@ python -c 'from getpass import getpass; from werkzeug.security import generate_p
 
 기본 모델이 이미지 입력을 지원하면 `MODEL_IMAGE_INPUT=true`를 지정한다. 배포에서 공용 카탈로그를 제공할 때는 [카탈로그 로더](../service/catalog.py)의 `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON`, `A2A_AGENTS_JSON` 형식을 따른다. 추가 pi 패키지는 워커 이미지 빌드 시 Dockerfile의 `PI_NPM_PACKAGES` 인수로 설치한다.
 
+### 개인 MCP 및 A2A 연결
+
+기본적으로 공개 HTTP 엔드포인트에는 토큰 없이 연결할 수 있다. 사설 IP 주소로 연결하거나 HTTP로 토큰을 보내려면 웹 프로세스의 선택 설정인 `PERSONAL_CONNECTION_ORIGINS`에 신뢰할 수 있는 출처를 등록한다. HTTP에서는 전송 중에 토큰과 요청 데이터가 노출되므로 HTTPS를 권장한다. 루프백 및 링크 로컬 주소는 계속 차단된다. 이 설정은 개인 모델에 영향을 주지 않는다.
+
+출처는 `scheme://host[:port]` 형식으로 정확히 지정하고 쉼표로 구분한다. 와일드카드, 경로, 끝의 슬래시는 넣지 않는다. 등록한 출처의 모든 경로가 모든 사용자에게 허용된다. MinIO 설치 도구를 사용한다면 다음 예시처럼 설정 파일의 `env`에 항목을 추가하고 다시 배포한다.
+
+```json
+"PERSONAL_CONNECTION_ORIGINS": "https://tools.internal.example,http://10.20.30.40:8080"
+```
+
+Kubernetes에 수동으로 설치했다면 `analysis` 네임스페이스의 `analysis-config` Secret을 갱신한 뒤 `kubectl -n analysis rollout restart deployment/web`을 실행한다. Docker에서는 웹 컨테이너를 시작할 때 `--env`로 환경 변수를 전달한다.
+
 ## 개발용 검증 환경
 
 ### 패키지 저장소 검증

@@ -107,7 +107,11 @@ A space owner can inspect and select unused file versions for deletion under **C
 
 ## Connections
 
-Manage personal models and tools in **My connections**. Administrators manage connections available to all users in **Admin console → Manage shared connections**. Choose a type, enter the required address, credentials or command, pass **Test connection**, and register it. MCP supports worker stdio commands, remote Streamable HTTP, and legacy HTTP + SSE. Personal remote MCP requires a public HTTPS address, and stdio commands must be installed in the worker image. Test again if the test expires or the configuration changes. Testing an A2A connection with a fixed capability actually invokes that capability.
+Manage personal models and tools in **My connections**. Administrators manage connections available to all users in **Admin console → Manage shared connections**. Choose a type, enter the required address, credentials or command, pass **Test connection**, and register it. MCP supports worker stdio commands, remote Streamable HTTP, and legacy HTTP + SSE. The stdio commands must be installed in the worker image. Test again if the test expires or the configuration changes. Testing an A2A connection with a fixed capability actually invokes that capability.
+
+Personal MCP and A2A connections accept HTTP and HTTPS. Prefer HTTPS because HTTP is unencrypted. Private addresses and HTTP with credentials require [administrator approval](install-minio.md#personal-mcp-and-a2a-connections). Personal models require public HTTPS.
+
+In chat, ask “Register `http://tools.internal:8080/mcp` as a personal Streamable HTTP MCP server” or “Add `https://agent.example.org/rpc` as an A2A agent.” Open **Review personal connection**, verify the endpoint and transport, and enter any key in the editor. Keep keys out of chat. Run **Test connection** and register after it passes. Refresh the chat and check **Tool settings** before using the connection.
 
 In the MCP or A2A dialog, select **?** next to the title to open **Setup guide and examples**. The instructions follow the selected transport. Select **Copy JSON** to copy the example. Press Esc to close the guide without closing the editor. To try the public example, switch to **View or edit JSON**, replace the configuration with the example and enter a display name. Keep keys outside JSON. When using Authorization, enter the key without the Bearer prefix. Public examples require outbound access and may have rate limits. On a closed network, use an approved internal shared connection.
 

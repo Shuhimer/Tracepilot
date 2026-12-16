@@ -103,7 +103,7 @@ def copy_turns(c, sid, runs, checkpoint):
                 started_at,worker_started_at,execution_started_at,first_text_at,finalizing_at,finished_at,
                 input_manifest_captured,run_model_id,run_reasoning_effort)
             SELECT copies.new_id,%s,r.storage_id,coalesce(question.new_id,gen_random_uuid()),r.prompt,r.status,
-                r.created_at,r.answer,r.report,r.interaction - 'skill_draft' - 'memory_suggestions',
+                r.created_at,r.answer,r.report,r.interaction - 'connection_draft' - 'skill_draft' - 'memory_suggestions',
                 CASE WHEN r.id=%s THEN %s ELSE r.transcript_checkpoint END,true,
                 r.started_at,r.worker_started_at,r.execution_started_at,r.first_text_at,r.finalizing_at,r.finished_at,
                 r.input_manifest_captured,r.run_model_id,r.run_reasoning_effort

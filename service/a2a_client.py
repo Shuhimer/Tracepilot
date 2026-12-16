@@ -7,7 +7,7 @@ from uuid import uuid4
 import requests
 from urllib3.exceptions import HTTPError
 
-from .connections import auth_headers, post
+from .connections import EndpointBlocked, auth_headers, endpoint_request
 from .mcp_sse import events
 
 
@@ -34,7 +34,7 @@ def send(peer,message):
                        "configuration":{"blocking":not streaming}}}
     headers={**auth_headers(peer),"Accept":"text/event-stream" if streaming else "application/json"}
     try:
-        with post(peer,peer["url"],json=payload,headers=headers,stream=True,timeout=(5,50)) as response:
+        with endpoint_request(peer,"POST",peer["url"],json=payload,headers=headers,stream=True,timeout=(5,50)) as response:
             if response.status_code!=200: raise AgentError(tr("The A2A server returned HTTP {code}.").format(code=response.status_code))
             deadline=time.monotonic()+50
             if streaming:
@@ -79,6 +79,8 @@ def send(peer,message):
                     if status.get("message"): texts.append(parts(status["message"]))
                     return {"text":"\n".join(filter(None,texts))[:32000],"state":state}
             raise AgentError(tr('The connection closed before the A2A response completed.'))
+    except EndpointBlocked as exc:
+        raise AgentError(exc.explanation()) from exc
     except (requests.RequestException,OSError,HTTPError) as exc:
         raise AgentError(tr('Unable to connect to the A2A server. Check the address and network.')) from exc
     except (ValueError,TypeError,KeyError,AttributeError) as exc:

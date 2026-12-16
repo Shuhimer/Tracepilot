@@ -224,6 +224,18 @@ To grant read-only access across workspaces, optionally set `VIEWER_USERS_JSON` 
 
 If the default model supports image input, set `MODEL_IMAGE_INPUT=true`. For a shared catalog, follow the `MODELS_JSON`, `PI_PACKAGES_JSON`, `MCP_SERVERS_JSON` and `A2A_AGENTS_JSON` formats in the [catalog loader](../service/catalog.py). Install additional pi packages at worker image build time using the Dockerfile's `PI_NPM_PACKAGES` argument.
 
+### Personal MCP and A2A connections
+
+By default, users can connect to public HTTP endpoints without a token. To allow private IP addresses or send a token over HTTP, list each trusted origin in the web process’s optional `PERSONAL_CONNECTION_ORIGINS` setting. Prefer HTTPS because HTTP exposes tokens and request data in transit. Loopback and link-local addresses remain blocked. This setting does not affect personal models.
+
+Use a comma-separated string of exact `scheme://host[:port]` origins without wildcards, paths or trailing slashes. Approval covers every path on the origin for all users. For example, add this entry under `env` in the MinIO installer configuration and redeploy.
+
+```json
+"PERSONAL_CONNECTION_ORIGINS": "https://tools.internal.example,http://10.20.30.40:8080"
+```
+
+For manual Kubernetes installations, update the `analysis-config` Secret in the `analysis` namespace and run `kubectl -n analysis rollout restart deployment/web`. For Docker, pass the variable with `--env` when starting the web container.
+
 ## Development verification environment
 
 ### Verify package registry setup

@@ -9,7 +9,7 @@ import requests
 from flask import Response, abort, request
 from itsdangerous import BadSignature, URLSafeSerializer
 
-from .connections import auth_headers, endpoint_request
+from .connections import EndpointBlocked, auth_headers, endpoint_request
 
 
 def headers_for(peer):
@@ -96,6 +96,8 @@ def probe(config,personal):
         send("notifications/initialized",None)
         if not isinstance(send("tools/list",{},2)["tools"],list): raise ValueError("Invalid tools")
         return True,tr('Connection test succeeded')
+    except EndpointBlocked as exc:
+        return False,exc.explanation()
     except (requests.RequestException,TransportError,OSError,ValueError,TypeError,KeyError,AttributeError):
         return False,tr('MCP initialization or tool listing failed. Check the URL, credentials, and Streamable HTTP support.')
     finally:

@@ -10,7 +10,7 @@ from flask import Response, abort, request
 from itsdangerous import BadSignature, URLSafeSerializer
 from urllib3.exceptions import HTTPError
 
-from .connections import endpoint_request
+from .connections import EndpointBlocked, endpoint_request
 from .mcp_http import headers_for, stream_chunks
 
 
@@ -80,6 +80,8 @@ def probe(config,personal):
             send("notifications/initialized",{})
             if not isinstance(send("tools/list",{},2)["tools"],list): raise ValueError("Invalid tools")
         return True,tr('Connection test succeeded')
+    except EndpointBlocked as exc:
+        return False,exc.explanation()
     except (OSError,requests.RequestException,HTTPError,ValueError,TypeError,AttributeError,KeyError,StopIteration):
         return False,tr('SSE connection or tool listing failed. Check the SSE URL and credentials.')
 

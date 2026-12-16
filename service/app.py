@@ -28,7 +28,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, url_for
 from itsdangerous import BadSignature, URLSafeSerializer
-from werkzeug.exceptions import ServiceUnavailable
+from werkzeug.exceptions import BadRequest, ServiceUnavailable
 
 app = Flask(__name__)
 init_app(app)
@@ -830,7 +830,10 @@ def test_connection(scope):
         old=connection_row(c,request.form["id"],owner) if request.form.get("id") else None
         kind=old["kind"] if old else request.form.get("kind")
         if kind not in ("models","servers","agents"): abort(400)
-        config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
+        try:
+            config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {})
+        except BadRequest as error:
+            return jsonify(message=error.description),400
     queued=kind=="servers" and not config["config"].get("url")
     if not queued:
         if kind=="servers":
@@ -918,12 +921,22 @@ def manage_connections(scope):
         _, connection_defaults = catalog.available(c, g.owner)
         key=request.args.get("edit") or request.args.get("remove")
         row=connection_row(c,key,owner) if key else None
+        values={}
+        if "source_run" in request.args:
+            source=request.args.get("source_run",type=UUID)
+            if not source or scope!="personal" or row: abort(404)
+            run=c.execute("""SELECT r.interaction->'connection_draft' AS draft
+                FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
+                WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now()
+                AND r.status='succeeded' AND NOT r.inherited""",(source,owner)).fetchone()
+            values=connection_draft(run["draft"]) if run else None
+            if not values or values["kind"]!=request.args.get("new"): abort(404)
     mode="delete" if request.args.get("remove") else "edit" if row else "add" if request.args.get("new") else "list"
     kind=row["kind"] if row else request.args.get("new","models")
     if kind not in ("models","agents","servers"): abort(404)
     notice={"created":tr('Connection added.'),"saved":tr('Changes saved.'),"deleted":tr('Connection deleted.')}.get(request.args.get("notice"))
     return render_template("connections.html",scope=scope,entries=rows,group=group,mode=mode,kind=kind,row=row,
-                           shared_default_model=connection_defaults["model"], values={},arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
+                           shared_default_model=connection_defaults["model"], values=values,arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
 
 
 @app.route("/settings/skills",methods=["GET","POST"])
@@ -1678,9 +1691,30 @@ def worker_event(rid):
     return "",204
 
 
+def connection_draft(value):
+    """Only offer editable personal URL suggestions, never commands or credentials."""
+    if not isinstance(value,dict) or set(value)!={"kind","label","transport","url"}:
+        return None
+    if not all(isinstance(v,str) and v.isprintable() for v in value.values()):
+        return None
+    methods={"servers":("http","sse"),"agents":("jsonrpc","stream")}
+    url=value["url"]
+    if (value["transport"] not in methods.get(value["kind"],())
+            or not 1<=len(value["label"].strip())<=100 or len(url)>2048
+            or "?" in url or " " in url or chr(92) in url):
+        return None
+    try:
+        connections.origin(url)
+    except ValueError:
+        return None
+    return {**value,"label":value["label"].strip()}
+
+
 def interaction_metadata(c,rid,sid,value):
     meta={}
     if not isinstance(value,dict): return meta
+    draft=connection_draft(value.get("connection_draft"))
+    if draft: meta["connection_draft"]=draft
     question=value.get("question")
     options=value.get("options")
     if (isinstance(question,str) and 0<len(question.strip())<=1000 and isinstance(options,list)
