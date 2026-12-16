@@ -139,10 +139,15 @@ class DiagnosticTest(unittest.TestCase):
             self.assertNotIn('PIP_EXTRA_INDEX_URL', env)
             self.assertEqual(env['PIP_INDEX_URL'], 'https://mirror.local/simple/')
             self.assertEqual(env['NPM_CONFIG_REGISTRY'], 'https://mirror.local/npm/')
+            global_config = Path(env['NPM_CONFIG_GLOBALCONFIG'])
+            self.assertEqual(global_config.parent, root)
+            self.assertEqual(global_config.read_bytes(), b'')
+            self.assertEqual(global_config.stat().st_mode & 0o777, 0o600)
             env.update(TRACEPILOT_PIP_CONFIG='!disabled', TRACEPILOT_NPM_CONFIG='!disabled')
             self.assertEqual(package_configuration(env, root), {'pip', 'npm'})
             self.assertEqual(env['PIP_NO_INDEX'], '1')
             self.assertEqual(env['NPM_CONFIG_OFFLINE'], 'true')
+            self.assertNotIn('NPM_CONFIG_GLOBALCONFIG', env)
             self.assertNotIn('NPM_CONFIG_REGISTRY', env)
             self.assertNotIn('PIP_INDEX_URL', env)
 
@@ -152,6 +157,8 @@ class DiagnosticTest(unittest.TestCase):
             env = {'PIP_EXTRA_INDEX_URL':'https://wrong.local/', 'PIP_FIND_LINKS':'/cached',
                    'NPM_CONFIG_OFFLINE':'true', 'PIP_CERT':'/internal-ca'}
             package_configuration(env, Path(directory), candidate)
+            if candidate['kind'] == 'npm':
+                self.assertEqual(Path(env['NPM_CONFIG_GLOBALCONFIG']).read_bytes(), b'')
             return env
         for kind, content in [('pip', '[global]\nindex-url=https://mirror.local/'),
                               ('npm', 'registry=https://mirror.local/')]:
@@ -172,6 +179,7 @@ class DiagnosticTest(unittest.TestCase):
                 else:
                     self.assertEqual(env['NPM_CONFIG_REGISTRY'], 'https://mirror.local/')
                     self.assertNotIn('NPM_CONFIG_OFFLINE', env)
+                    self.assertIn('--no-update-notifier', command)
                     self.assertIn('--cache', command)
                     self.assertIn('--ignore-scripts', command)
 
@@ -181,6 +189,7 @@ class DiagnosticTest(unittest.TestCase):
             (b'certificate verify failed: no matching distribution', 'tls'),
             (b'Read timed out. No matching distribution found', 'timeout'),
             (b'npm ERR! code ETIMEDOUT', 'timeout'),
+            (b'npm error network timeout at: http://mirror.invalid/pkg.tgz', 'timeout'),
             (b'getaddrinfo ENOTFOUND', 'dns'), (b'ECONNREFUSED', 'network'),
             (b'npm ERR! code E403', 'access'), (b'No matching distribution', 'missing'),
             (b'other', 'failed')

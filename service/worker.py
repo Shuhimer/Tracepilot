@@ -184,8 +184,13 @@ def package_configuration(env, directory, candidate=None):
         if manager == "pip":
             env.update(PIP_CONFIG_FILE=str(path), PIP_INDEX_URL=url)
         else:
+            # Isolate the selected registry from image-wide npm defaults. Keep
+            # the global file distinct from the user file and readable by npm.
+            global_config = directory / "empty-global-npmrc"
+            with global_config.open("xb") as handle:
+                os.fchmod(handle.fileno(), 0o600)
             env.update(NPM_CONFIG_USERCONFIG=str(path), NPM_CONFIG_REGISTRY=url,
-                       NPM_CONFIG_GLOBALCONFIG=str(directory / "empty-global-npmrc"))
+                       NPM_CONFIG_GLOBALCONFIG=str(global_config))
     return disabled
 
 

@@ -26,7 +26,7 @@ METADATA_TIMEOUTS = ('timeout', 'http408', 'http504')
 INSTALL_ERRORS = {
     'tls': (b'check_hostname requires server_hostname', b'certificate verify failed', b'certificate_verify_failed', b'self_signed_cert', b'unable_to_verify', b'cert_has_expired', b'unable_to_get_issuer'),
     'dns': (b'enotfound', b'eai_again', b'name resolution', b'name or service not known', b'failed to resolve'),
-    'timeout': (b'etimedout', b'timed out', b'readtimeout', b'connecttimeout'),
+    'timeout': (b'etimedout', b'timed out', b'readtimeout', b'connecttimeout', b'network timeout at:'),
     'network': (b'econnrefused', b'econnreset', b'connection refused', b'network is unreachable'),
     'access': (b'e401', b'e403', b'401 client error', b'403 client error', b'401 error', b'credentials not correct'),
     'missing': (b'e404', b'etarget', b'no matching distribution', b'no matching version'),
@@ -257,7 +257,7 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
         if config.get('pip_package'):
             commands.append(('python', ['python', '-m', 'pip', 'install', '--ignore-installed', '--no-compile', *pip_options, '--', config['pip_package']]))
         if config.get('npm_package'):
-            commands.append(('npm', ['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', *npm_options, '--prefix', directory + '/npm-project', '--', config['npm_package']]))
+            commands.append(('npm', ['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-update-notifier', *npm_options, '--prefix', directory + '/npm-project', '--', config['npm_package']]))
         if not commands:
             raise ValueError('No package specified')
         for name, command in commands:

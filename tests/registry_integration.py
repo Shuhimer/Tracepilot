@@ -235,8 +235,11 @@ from service.worker import agent_environment
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     env = agent_environment(root, shared_cache=root / 'empty')
-    for key in ('PIP_CONFIG_FILE', 'NPM_CONFIG_USERCONFIG'):
+    for key in ('PIP_CONFIG_FILE', 'NPM_CONFIG_USERCONFIG', 'NPM_CONFIG_GLOBALCONFIG'):
         assert Path(env[key]).is_file()
+    actual = subprocess.check_output(['npm', 'config', 'get', 'globalconfig'], env=env, cwd=tmp, text=True, timeout=10)
+    assert actual.strip() == env['NPM_CONFIG_GLOBALCONFIG']
+    assert Path(actual.strip()).read_bytes() == b''
     def run(*args):
         subprocess.run(args, env=env, cwd=tmp, check=True, timeout=15)
     run('python', '-m', 'pip', 'install', '--disable-pip-version-check', 'regtest')
