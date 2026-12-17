@@ -189,7 +189,7 @@ def home():
             WHERE a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded' AND r.interaction->>'question' IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM analysis_run reply WHERE reply.session_id=a.id AND reply.request_key=r.id)
             ORDER BY r.created_at,r.id""",(g.owner,)).fetchall() if view in ("home","chats") else []
-        pubs = c.execute("SELECT id,report->>'title' AS title FROM publication WHERE owner_id=%s OR %s=ANY(readers)", (g.owner,g.owner)).fetchall()
+        pubs = c.execute("SELECT id,report->>'title' AS title FROM publication p WHERE (owner_id=%s OR %s=ANY(readers)) AND "+PUBLISHER_ACTIVE, (g.owner,g.owner)).fetchall()
         pending_cleanup=c.execute("SELECT id,name FROM workspace_deletion WHERE owner_id=%s ORDER BY name,id",
                                   (g.owner,)).fetchall() if view=="files" else []
         if view=="home":
@@ -1203,7 +1203,7 @@ def run_file_download(rid):
 def preview_content(rid):
     path=valid_path(request.args["path"])
     with db() as c:
-        run=c.execute("""SELECT r.session_id,r.status,r.report,a.owner_id=%s AND NOT r.inherited AND EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AS can_publish FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+        run=c.execute("""SELECT r.session_id,r.status,r.report,a.owner_id=%s AND NOT r.inherited AS can_publish FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
             WHERE r.id=%s AND """+READABLE_SESSION+""" AND a.expires_at>now() AND NOT r.cancel_requested AND r.status IN ('running','succeeded')""",(g.owner,rid,*readable_params())).fetchone()
         if not run: abort(404)
         if path=="report.json" and run["status"]=="succeeded" and run["report"]:
@@ -1596,6 +1596,12 @@ def chat_image(rid,index):
         return file_response(blobs.open_blob(row["storage_id"],images[index]["blob"]),image=True)
 
 
+# Owners, administrators and members publish results of their own chats. A report stays
+# visible only while its publisher can still analyze in the workspace it came from.
+PUBLISHER_ACTIVE="""(p.storage_id IS NULL OR EXISTS (SELECT FROM workspace_access w WHERE w.storage_id=p.storage_id
+    AND w.member_id=p.owner_id AND w.role IN ('owner','admin','editor')))"""
+
+
 @app.post("/publish/<uuid:rid>")
 def publish(rid):
     if request.form.get("reader_picker") == "1" or "reader" in request.form:
@@ -1608,7 +1614,7 @@ def publish(rid):
     with db() as c:
         pub = c.execute("""INSERT INTO publication(owner_id,source_session,report,readers,storage_id)
           SELECT a.owner_id,a.id,r.report,%s,s.id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-          JOIN personal_storage s ON s.id=a.storage_id AND s.owner_id=a.owner_id
+          JOIN personal_storage s ON s.id=a.storage_id
           WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded' AND r.report IS NOT NULL AND NOT r.inherited
           FOR KEY SHARE OF s
           ON CONFLICT(source_session) DO UPDATE SET report=excluded.report,readers=excluded.readers,storage_id=excluded.storage_id
@@ -1622,7 +1628,7 @@ def publish(rid):
 @app.get("/p/<uuid:pid>")
 def published(pid):
     with db() as c:
-        row = c.execute("SELECT owner_id,report FROM publication WHERE id=%s AND (owner_id=%s OR %s=ANY(readers))", (pid,g.owner,g.owner)).fetchone()
+        row = c.execute("SELECT owner_id,report FROM publication p WHERE id=%s AND (owner_id=%s OR %s=ANY(readers)) AND "+PUBLISHER_ACTIVE, (pid,g.owner,g.owner)).fetchone()
         if not row:
             abort(404)
         versions = c.execute("SELECT id,created_at FROM published_version WHERE publication_id=%s ORDER BY created_at DESC",(pid,)).fetchall() if row["owner_id"]==g.owner else []
@@ -1632,7 +1638,7 @@ def published(pid):
 @app.post("/p/<uuid:pid>/restore/<uuid:vid>")
 def restore(pid,vid):
     with db() as c:
-        if not c.execute("UPDATE publication p SET report=v.report FROM published_version v WHERE p.id=%s AND p.owner_id=%s AND v.id=%s AND v.publication_id=p.id RETURNING p.id",(pid,g.owner,vid)).fetchone():
+        if not c.execute("UPDATE publication p SET report=v.report FROM published_version v WHERE "+PUBLISHER_ACTIVE+" AND p.id=%s AND p.owner_id=%s AND v.id=%s AND v.publication_id=p.id RETURNING p.id",(pid,g.owner,vid)).fetchone():
             abort(404)
     return redirect(url_for("published",pid=pid))
 

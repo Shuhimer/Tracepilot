@@ -342,7 +342,11 @@ def main():
             result=c.execute("""INSERT INTO analysis_run(storage_id,session_id,request_key,prompt,status,report)
                              VALUES(%s,%s,%s,'summary','succeeded','{"title":"summary"}') RETURNING id""",
                              (sid,path.split("/")[-1],uuid4())).fetchone()["id"]
-        assert client.post(f"/publish/{result}",headers=member,data={"readers":"alice"}).status_code==404
+        # Members publish their own results; readers see them while the publisher keeps analysis access.
+        report=client.post(f"/publish/{result}",headers=member,data={"readers":"alice"})
+        assert report.status_code==302,report.status_code
+        report=report.location
+        assert client.get(report,headers=owner).status_code==200 and client.get(report,headers=admin).status_code==404
         assert message(path).status_code==302 and message(path).status_code==302
         with db() as c:
             rid=c.execute("SELECT id FROM claim_analysis()").fetchone()["id"]
@@ -351,9 +355,12 @@ def main():
         assert client.get(f"/internal/{rid}/input",headers=auth).status_code==200
         assert grant("viewer").status_code==302
         assert client.get(path,headers=member).status_code==404 and message(path).status_code==404
+        assert client.get(report,headers=owner).status_code==404 and client.get(report,headers=member).status_code==404
+        assert report.rsplit("/",1)[-1].encode() not in client.get("/?view=reports",headers=owner).data
         assert client.get(f"/internal/{rid}/input",headers=auth).status_code==404
         assert client.get(loc,headers=member).status_code==200
         assert grant("editor").status_code==302
+        assert client.get(report,headers=owner).status_code==200
         assert client.get(f"/internal/{rid}/input",headers=auth).status_code==404
         controller.tick(None,CompletedJobs())
         with db() as c:

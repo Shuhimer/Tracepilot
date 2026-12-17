@@ -49,6 +49,7 @@ def main():
     assert client.get(f"/runs/{first}/files", headers=bob).status_code == 200
     assert client.get(f"/sessions/{source}", headers=bob).status_code == 404
     assert client.post(f"/sessions/{source}/title", headers=bob, data={"title": "no"}).status_code == 404
+    # Only a chat's owner publishes from it.
     assert client.post(f"/publish/{first}", headers=bob, data={"readers": "bob"}).status_code == 404
     assert client.post(f"/runs/{first}/branch", headers=bob).status_code == 404
     # Site administrators and site-wide viewers read every workspace, shared chats included.
