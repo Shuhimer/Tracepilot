@@ -45,7 +45,7 @@ The worker restores the last completed conversation checkpoint and prepares work
 
 With S3-compatible storage, the web service stores file objects in the bucket and the worker uses an ephemeral workspace. The manual PVC deployment uses a web storage volume and a workspace-specific runtime PVC. The installation guide covers both paths and their network and resource requirements.
 
-Workspace owners and project administrators manage membership. Developers can edit files and run analyses, while project viewers can read files. Site-wide administrators and viewers have separate roles. Chats and run histories belong to their creators. A new request renews the chat's 30-day retention period. Workspace files and published reports have separate lifetimes. [Permissions and retention](docs/user-guide.md#files-and-permissions)
+Workspace owners and project administrators manage membership. Members can edit files and run analyses, while project viewers can read files. Site-wide administrators and viewers have separate roles. Chats and run histories belong to their creators. A new request renews the chat's 30-day retention period. Workspace files and published reports have separate lifetimes. [Permissions and retention](docs/user-guide.md#files-and-permissions)
 
 ## Deploy
 

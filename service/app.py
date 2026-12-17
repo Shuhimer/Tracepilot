@@ -163,7 +163,7 @@ def recent_sessions(c):
 @app.context_processor
 def role_labels():
     def role_name(role):
-        return {"owner":tr("Owner"),"admin":tr("Administrator"),"editor":tr("Developer"),"viewer":tr("Viewer")}.get(role,"")
+        return {"owner":tr("Owner"),"admin":tr("Administrator"),"editor":tr("Member"),"viewer":tr("Viewer")}.get(role,"")
     def site_role():
         return tr("Site administrator") if g.get("is_admin") else tr("Site-wide viewer") if g.get("is_viewer") else ""
     return {"role_name":role_name,"site_role":site_role}
@@ -226,7 +226,7 @@ def valid_path(value, empty=False):
     return value
 
 
-# Workspace roles. "owner" is implicit; "admin" (project administrator), "editor" (developer)
+# Workspace roles. "owner" is implicit; "admin" (project administrator), "editor" (member)
 # and "viewer" are granted through workspace_share. Site-wide viewers read every workspace.
 MANAGERS = ("owner", "admin")
 EDITORS = ("owner", "admin", "editor")

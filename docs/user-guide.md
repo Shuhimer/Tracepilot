@@ -22,7 +22,7 @@ Each turn shows its current phase and elapsed time. Reopen the conversation to c
 
 Open a result filename with a preview or download the matching version. **View file details** shows the model, reasoning setting, file versions supplied to the worker and recorded changes. If another run replaces a file, the older turn indicates the change and stops offering the original download. Older runs can have incomplete timing and file history.
 
-If a run changed files the wrong way, **Undo this run's file changes** in **View file details** puts them back the way the run found them: changed files return to their earlier version, files the run created are deleted and files it deleted come back. Files changed after the run by people or other runs are skipped and kept. Owners, administrators and developers can undo while no run is working on the workspace. Earlier versions are kept by **Clean up unreferenced files** while the chat exists; once the chat expires they can be cleaned up, and a version missing from storage is listed as unavailable.
+If a run changed files the wrong way, **Undo this run's file changes** in **View file details** puts them back the way the run found them: changed files return to their earlier version, files the run created are deleted and files it deleted come back. Files changed after the run by people or other runs are skipped and kept. Owners, administrators and members can undo while no run is working on the workspace. Earlier versions are kept by **Clean up unreferenced files** while the chat exists; once the chat expires they can be cleaned up, and a version missing from storage is listed as unavailable.
 
 ## Conversations and tabs
 
@@ -61,7 +61,7 @@ A saved conversation checkpoint has a 5 MB limit, including embedded image data.
 
 Type `/` to see additional commands discovered from the selected packages. The list becomes available after a worker loads those packages in the conversation. To try another approach from a completed turn, choose **Branch from here**. The new chat starts with the conversation through that turn and uses the current files in the same workspace. Changes to those files are visible to both conversations. To rephrase a question instead, choose **Edit in a new branch** under its answer: the chat is branched just before that turn (or a new linked chat starts, for the first question) and the question is placed back in the composer. A branch shows **Branched from …**, which opens the source chat at the branch point, and the source chat lists its branches. If a turn's saved history is incomplete, the chat explains that it cannot branch there.
 
-Chats are private by default. Choose **Share with workspace** above a chat to let members of its workspace (viewers included), site administrators and site-wide viewers read it. Shared chats appear under **Shared chats** on the workspace page, with their result files, previews and run details. Owners, administrators and developers can choose **Branch from here** on a turn to continue in a chat of their own; the branch starts with their own default model and connections, not the original owner's personal connections or skills. Only the owner turns sharing on or off. **Stop sharing**, or removing a member from the workspace, ends access at once; branches already made stay with the people who made them.
+Chats are private by default. Choose **Share with workspace** above a chat to let everyone in its workspace (viewers included), site administrators and site-wide viewers read it. Shared chats appear under **Shared chats** on the workspace page, with their result files, previews and run details. Owners, administrators and members can choose **Branch from here** on a turn to continue in a chat of their own; the branch starts with their own default model and connections, not the original owner's personal connections or skills. Only the owner turns sharing on or off. **Stop sharing**, or removing a member from the workspace, ends access at once; branches already made stay with the people who made them.
 
 At the start of each turn, the assistant is told which workspace files were added, changed or removed since the chat's previous completed turn, for example by an upload, another chat, another member, or a branch whose source kept working. Files the chat wrote itself are not reported.
 
@@ -93,8 +93,8 @@ In **Share workspace**, search for a person, select the matching account, choose
 | Role | Allowed actions |
 | --- | --- |
 | Owner | Manage files and analysis and manage sharing permissions per user |
-| Project administrator | Everything a developer can do, plus sharing, cleanup, renaming and deleting the workspace. The owner always stays the owner and cannot be changed |
-| Edit and analyze (developer) | Change files and run analyses |
+| Project administrator | Everything a member can do, plus sharing, cleanup, renaming and deleting the workspace. The owner always stays the owner and cannot be changed |
+| Member | Change files and run analyses |
 | View (project viewer) | View and download files in that workspace |
 | Site-wide viewer | Read and download files in every workspace. Cannot change, delete or share anything and has no administrator pages. Configured by `VIEWER_USERS_JSON` |
 | Site administrator | View and download files in any workspace, delete files or whole workspaces, and manage shared connections. Administrators cannot upload, rename, move or copy files in a workspace they are not a member of |

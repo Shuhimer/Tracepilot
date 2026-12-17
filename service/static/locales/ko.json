@@ -247,7 +247,6 @@
   "Deployment defaults restored.": "배포 기본값으로 복원했습니다.",
   "Description": "설명",
   "Destination": "저장 위치",
-  "Developer": "개발자",
   "Different version": "다른 버전",
   "Disable": "비활성화",
   "Disabled": "사용 안 함",
@@ -939,5 +938,6 @@
   "Skip: the earlier version is no longer stored": "건너뜀: 이전 버전이 더 이상 저장되어 있지 않음",
   "Undo this run's file changes": "이 실행의 파일 변경 되돌리기",
   "Files are put back the way this run found them. Files changed since this run are left as they are.": "이 실행이 시작될 때의 상태로 파일을 되돌립니다. 이 실행 뒤에 바뀐 파일은 그대로 둡니다.",
-  "Undo file changes": "파일 변경 되돌리기"
+  "Undo file changes": "파일 변경 되돌리기",
+  "Member": "멤버"
 }
