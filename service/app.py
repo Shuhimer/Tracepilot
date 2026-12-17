@@ -270,6 +270,12 @@ def record_workspace_access(c,store):
             store["last_active_at"]=row["last_active_at"]
 
 
+def audit(c,storage,action,target=None,**detail):
+    """Record an access change in the same transaction as the change itself."""
+    c.execute("""INSERT INTO workspace_audit(storage_id,workspace_name,actor,action,target,detail)
+        SELECT id,name,%s,%s,%s,%s FROM personal_storage WHERE id=%s""",(g.owner,action,target,Jsonb(detail),storage))
+
+
 @app.post("/storage/<uuid:sid>/sharing")
 def share_workspace(sid):
     member=request.form.get("member","").strip()
@@ -280,11 +286,16 @@ def share_workspace(sid):
             abort(400)
         if role!="remove" and lookup_user(directory_provider,g.owner,member) is None:
             abort(400)
+        previous=c.execute("SELECT role FROM workspace_share WHERE storage_id=%s AND member_id=%s",(sid,member)).fetchone()
+        previous=previous["role"] if previous else None
         if role=="remove":
             c.execute("DELETE FROM workspace_share WHERE storage_id=%s AND member_id=%s",(sid,member))
+            if previous: audit(c,sid,"member_removed",member,role=previous)
         else:
             c.execute("""INSERT INTO workspace_share VALUES (%s,%s,%s) ON CONFLICT(storage_id,member_id)
                          DO UPDATE SET role=excluded.role""",(sid,member,role))
+            if previous is None: audit(c,sid,"member_added",member,role=role)
+            elif previous!=role: audit(c,sid,"role_changed",member,before=previous,role=role)
         if role not in ("editor","admin"):
             c.execute("""UPDATE analysis_run r SET access_revoked=true,
                 status=CASE WHEN status='queued' THEN 'canceled' ELSE status END,
@@ -312,7 +323,20 @@ def transfer_workspace(sid):
             abort(400)
         c.execute("UPDATE personal_storage SET owner_id=%s WHERE id=%s",(member,sid))
         c.execute("INSERT INTO workspace_share VALUES (%s,%s,'admin')",(sid,store["owner_id"]))
+        audit(c,sid,"ownership_transferred",member,before=store["owner_id"])
     return redirect(url_for("explore",sid=sid,panel="sharing",_anchor="sharing"),code=303)
+
+
+@app.get("/admin/audit")
+def admin_audit():
+    if not g.is_admin: abort(403)
+    query=request.args.get("q","").strip()[:200]
+    if "\x00" in query: abort(400)
+    with db() as c:
+        events=c.execute("""SELECT w.*,EXISTS(SELECT FROM personal_storage s WHERE s.id=w.storage_id) AS live FROM workspace_audit w
+            WHERE %s='' OR strpos(lower(w.workspace_name||' '||w.actor||' '||coalesce(w.target,'')||' '||coalesce(w.detail->>'title','')),lower(%s))>0
+            ORDER BY w.created_at DESC,w.id DESC LIMIT 201""",(query,query)).fetchall()
+    return render_template("admin_audit.html",events=events[:200],more=len(events)>200,query=query)
 
 
 @app.get("/admin/storage")
@@ -396,6 +420,7 @@ def stage_workspace_deletion(c,store,selection=None,inactive_days=None):
             return "changed"
         if not activity["inactive"]:
             return "protected"
+    audit(c,sid,"deleted",store["owner_id"],**({"inactive_days":inactive_days} if inactive_days else {}))
     c.execute("INSERT INTO workspace_deletion VALUES (%s,%s,%s)",(sid,store["name"],store["owner_id"]))
     if not os.getenv("S3_BUCKET"):
         c.execute("INSERT INTO workspace_pvc_cleanup VALUES (%s)",(sid,))
@@ -492,8 +517,10 @@ def rename_workspace(sid, owner_only):
     name=request.form["name"].strip()
     if not 0 < len(name) <= 100 or "\x00" in name: abort(400)
     with db() as c:
-        accessible_storage(c,sid,lock=True,owner_only=owner_only)
-        c.execute("UPDATE personal_storage SET name=%s WHERE id=%s",(name,sid))
+        store=accessible_storage(c,sid,lock=True,owner_only=owner_only)
+        if store["name"]!=name:
+            audit(c,sid,"renamed",None,before=store["name"],name=name)
+            c.execute("UPDATE personal_storage SET name=%s WHERE id=%s",(name,sid))
     return redirect(url_for("explore",sid=sid))
 
 
@@ -504,6 +531,8 @@ def explore(sid):
     with db() as c:
         store=accessible_storage(c,sid,read_lock=True)
         grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"] in MANAGERS or g.is_admin else []
+        history=c.execute("""SELECT action,actor,target,detail,created_at FROM workspace_audit WHERE storage_id=%s
+            ORDER BY created_at DESC,id DESC LIMIT 20""",(sid,)).fetchall() if store["role"] in MANAGERS or g.is_admin else []
         shared_chats=c.execute("""SELECT id,title,owner_id,shared_at FROM authorized_session
             WHERE storage_id=%s AND shared_at IS NOT NULL AND expires_at>now() ORDER BY shared_at DESC,id LIMIT 50""",(sid,)).fetchall()
         query=request.args.get("find","").strip()[:1024]
@@ -522,7 +551,7 @@ def explore(sid):
         else: files.append(dict(row,name=name))
     for grant, profile in zip(grants, directory_profiles(grant["member_id"] for grant in grants)):
         grant.update(name=profile.name, department=profile.department)
-    return render_template("files.html",store=store,current=store,grants=grants,shared_chats=shared_chats,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
+    return render_template("files.html",store=store,current=store,grants=grants,shared_chats=shared_chats,history=history,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
 def open_manifest_file(sid,row):
@@ -1169,6 +1198,8 @@ def restore_run_files(rid):
         if run["status"]!="succeeded": abort(404)
         steps=run_revert.plan(c,rid,run["storage_id"])
         restored=run_revert.apply(c,run["storage_id"],steps)
+        if restored:
+            audit(c,run["storage_id"],"files_restored",str(rid),restored=restored,skipped=len(steps)-restored)
     return redirect(url_for("run_file_details",rid=rid,restored=restored,skipped=len(steps)-restored),code=303)
 
 
@@ -1416,9 +1447,12 @@ def share_conversation(sid):
     shared=request.form.get("shared")
     if shared not in ("0","1"): abort(400)
     with db() as c:
-        if not c.execute("""UPDATE authorized_session SET shared_at=CASE WHEN %s THEN coalesce(shared_at,now()) END
-            WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id""",(shared=="1",sid,g.owner)).fetchone():
-            abort(404)
+        before=c.execute("""SELECT storage_id,title,shared_at IS NOT NULL AS shared FROM authorized_session
+            WHERE id=%s AND owner_id=%s AND expires_at>now() FOR UPDATE""",(sid,g.owner)).fetchone()
+        if not before: abort(404)
+        c.execute("UPDATE analysis_session SET shared_at=CASE WHEN %s THEN coalesce(shared_at,now()) END WHERE id=%s",(shared=="1",sid))
+        if before["shared"]!=(shared=="1"):
+            audit(c,before["storage_id"],"chat_shared" if shared=="1" else "chat_unshared",str(sid),title=before["title"])
     return redirect(url_for("conversation",sid=sid),code=303)
 
 
@@ -1618,9 +1652,10 @@ def publish(rid):
           WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded' AND r.report IS NOT NULL AND NOT r.inherited
           FOR KEY SHARE OF s
           ON CONFLICT(source_session) DO UPDATE SET report=excluded.report,readers=excluded.readers,storage_id=excluded.storage_id
-          RETURNING id,report""", (readers,rid,g.owner)).fetchone()
+          RETURNING id,report,storage_id""", (readers,rid,g.owner)).fetchone()
         if not pub:
             abort(404)
+        audit(c,pub["storage_id"],"report_published",str(pub["id"]),title=(pub["report"] or {}).get("title"),readers=readers)
         c.execute("INSERT INTO published_version(publication_id,report) VALUES (%s,%s)",(pub["id"],Jsonb(pub["report"])))
     return redirect(url_for("published", pid=pub["id"]))
 
@@ -1646,8 +1681,11 @@ def restore(pid,vid):
 @app.post("/p/<uuid:pid>/remove")
 def unpublish(pid):
     with db() as c:
-        if not c.execute("DELETE FROM publication WHERE id=%s AND owner_id=%s RETURNING id",(pid,g.owner)).fetchone():
+        removed=c.execute("DELETE FROM publication WHERE id=%s AND owner_id=%s RETURNING id,storage_id,report->>'title' AS title",(pid,g.owner)).fetchone()
+        if not removed:
             abort(404)
+        if removed["storage_id"]:
+            audit(c,removed["storage_id"],"report_unpublished",str(pid),title=removed["title"])
     return redirect("/")
 
 

@@ -4,7 +4,7 @@
 {% if ui_lang != "en" %}<script src="/assets/locales/{{ ui_lang }}.js"></script>{% endif %}<script src="/static/locale.js"></script><script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/product-shell.css"><link rel="stylesheet" href="/static/file-workspace.css"><link rel="stylesheet" href="/static/management.css">
 <link rel="stylesheet" href="/static/user-picker.css"><script defer src="/static/setup-guide.js"></script><script defer src="/static/user-picker.js"></script></head>
 {% set shared_page = request.endpoint == 'manage_connections' and scope == 'shared' %}
-{% set console = g.is_admin and (shared_page or request.endpoint in ('admin_storage','delete_inactive_storage','system_settings_page','delete_storage') or (request.endpoint == 'explore' and not store.role)) %}
+{% set console = g.is_admin and (shared_page or request.endpoint in ('admin_storage','delete_inactive_storage','system_settings_page','delete_storage','admin_audit') or (request.endpoint == 'explore' and not store.role)) %}
 {% set personal = request.endpoint in ('manage_memory','manage_skills') or (request.endpoint == 'manage_connections' and scope == 'personal') %}
 {% macro icon(name) %}<svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{name}}"></use></svg>{% endmacro %}
 {% macro personal_links() %}
@@ -37,7 +37,8 @@
 {% for symbol,label,href,selected in [
  ('system',tr('System settings'),url_for('system_settings_page'),request.endpoint=='system_settings_page'),
  ('connections',tr('Manage shared connections'),url_for('manage_connections',scope='shared'),shared_page),
- ('storage',tr('Manage all storage'),url_for('admin_storage'),not shared_page and request.endpoint!='system_settings_page')] %}
+ ('storage',tr('Manage all storage'),url_for('admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_audit')),
+ ('history',tr('Access history'),url_for('admin_audit'),request.endpoint=='admin_audit')] %}
 <a href="{{href}}"{% if selected %} aria-current="page"{% endif %}>{{icon(symbol)}}{{label}}</a>
 {% endfor %}
 {% else %}

@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% from 'user_picker.html' import picker with context %}{% block title %}{{store.name}}{% endblock %}{% block body %}
+{% extends 'base.html' %}{% from 'user_picker.html' import picker with context %}{% from 'audit_line.html' import audit_line with context %}{% block title %}{{store.name}}{% endblock %}{% block body %}
 {% set editable=store.role in ("owner","admin","editor") %}{% set manager=store.role in ("owner","admin") %}{% set can_delete=editable or g.is_admin %}
 <div class="explorer-head"><h1>{{store.name}}</h1>{% if store.role %}<small class="role-badge">{{ role_name(store.role) }}</small>{% endif %}{% if site_role() %}<small class="role-badge">{{ site_role() }}</small>{% endif %}<div class="explorer-head-actions">
 {% if editable %}<a href="{{ url_for('workspace_memory', sid=store.id) }}">{{ tr('Workspace memory') }}</a><form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>{{ tr('New chat in this space') }}</button></form>{% endif %}</div></div>
@@ -30,7 +30,8 @@
 <select name="role"><option value="viewer" {% if grant.role=='viewer' %}selected{% endif %}>{{ role_name('viewer') }}</option><option value="editor" {% if grant.role=='editor' %}selected{% endif %}>{{ role_name('editor') }}</option><option value="admin" {% if grant.role=='admin' %}selected{% endif %}>{{ role_name('admin') }}</option></select></label>
 <button>{{ tr('Save role') }}</button></form>
 <form method="post" action="{{url_for('share_workspace',sid=store.id)}}"><input type="hidden" name="member" value="{{grant.member_id}}"><button name="role" value="remove" aria-label="{{ tr('Remove access for {member}').format(member=grant.member_id) }}">{{ tr('Remove access') }}</button></form>
-</li>{% else %}<li>{{ tr('No one else has access yet.') }}</li>{% endfor %}</ul></details>
+</li>{% else %}<li>{{ tr('No one else has access yet.') }}</li>{% endfor %}</ul>
+{% if history %}<h2>{{ tr('Recent changes') }}</h2><ul class="access-history">{% for e in history %}<li>{{ audit_line(e) }} <small><time data-local-time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></li>{% endfor %}</ul>{% endif %}</details>
 {% elif store.role %}<span>{{ tr('Owner') }} · {{store.owner_id}}</span>{% endif %}
 <form class="explorer-search" method="get"><input type="hidden" name="folder" value="{{folder}}"><input type="search" name="find" value="{{query}}" placeholder="{{ tr('Find files in all folders') }}" aria-label="{{ tr('Search workspace files') }}"><button>{{ tr('Search') }}</button></form></div>
 {% if manager %}{% include 'workspace_delete.html' %}{% endif %}

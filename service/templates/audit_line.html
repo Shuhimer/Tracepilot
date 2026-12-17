@@ -1,0 +1,16 @@
+{% macro audit_line(e) -%}
+{%- set d = e.detail -%}
+{%- set title = d.title or tr('Untitled') -%}
+{%- if e.action == 'member_added' -%}{{ tr('{actor} added {target} as {role}').format(actor=e.actor, target=e.target, role=role_name(d.role)) }}
+{%- elif e.action == 'role_changed' -%}{{ tr('{actor} changed {target} from {before} to {role}').format(actor=e.actor, target=e.target, before=role_name(d.before), role=role_name(d.role)) }}
+{%- elif e.action == 'member_removed' -%}{{ tr('{actor} removed {target}').format(actor=e.actor, target=e.target) }}
+{%- elif e.action == 'ownership_transferred' -%}{{ tr('{actor} transferred ownership from {before} to {target}').format(actor=e.actor, before=d.before, target=e.target) }}
+{%- elif e.action == 'renamed' -%}{{ tr('{actor} renamed the workspace from "{before}" to "{name}"').format(actor=e.actor, before=d.before, name=d.name) }}
+{%- elif e.action == 'deleted' -%}{{ tr('{actor} deleted the workspace').format(actor=e.actor) }}{% if d.inactive_days %} · {{ tr('Inactive for at least {days} days').format(days=d.inactive_days) }}{% endif %}
+{%- elif e.action == 'chat_shared' -%}{{ tr('{actor} shared the chat "{title}"').format(actor=e.actor, title=title) }}
+{%- elif e.action == 'chat_unshared' -%}{{ tr('{actor} stopped sharing the chat "{title}"').format(actor=e.actor, title=title) }}
+{%- elif e.action == 'report_published' -%}{{ tr('{actor} published "{title}" to {count} readers').format(actor=e.actor, title=title, count=(d.readers or [])|length) }}
+{%- elif e.action == 'report_unpublished' -%}{{ tr('{actor} unpublished "{title}"').format(actor=e.actor, title=title) }}
+{%- elif e.action == 'files_restored' -%}{{ tr("{actor} undid a run's file changes ({restored} files)").format(actor=e.actor, restored=d.restored) }}
+{%- else -%}{{ e.action }}{%- endif -%}
+{%- endmacro %}

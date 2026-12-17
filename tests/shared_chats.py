@@ -81,6 +81,9 @@ def main():
     with db() as c:
         c.execute("DELETE FROM workspace_share WHERE storage_id=%s AND member_id='bob'", (storage,))
     assert not readable(bob) and client.get(f"/runs/{first}/files", headers=bob).status_code == 404
+    with db() as c:
+        assert [r["action"] for r in c.execute("SELECT action FROM workspace_audit WHERE storage_id=%s ORDER BY id", (storage,))] \
+            == ["chat_shared", "chat_unshared", "chat_shared"]
     print("Shared chats: read-only views, run files, branching and revocation passed.")
 
 

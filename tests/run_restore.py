@@ -66,6 +66,9 @@ def main():
         response = client.post(restore, headers=bob)
         assert response.status_code == 303 and "restored=3" in response.location and "skipped=1" in response.location, response.location
         assert content("data.csv") == b"original" and content("gone.txt") == b"keep me"
+        with db() as c:
+            row = c.execute("SELECT actor,target,detail FROM workspace_audit WHERE action='files_restored'").fetchone()
+            assert row["actor"] == "bob" and row["target"] == str(first) and row["detail"]["restored"] == 3
         assert content("new.md") is None and content("edited.txt") == b"person edit"
         assert "3 files restored · 1 skipped" in unescape(client.get(response.location, headers=bob).get_data(as_text=True))
         # Everything is now different from what the run wrote, so a second undo changes nothing.

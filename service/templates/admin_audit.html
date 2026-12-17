@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% from 'audit_line.html' import audit_line with context %}
+{% block title %}{{ tr('Access history') }}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/admin-activity.css">
+<div class="management-page admin-storage"><h1>{{ tr('Access history') }}</h1>
+<p>{{ tr('Sharing, role, ownership, deletion and publication changes in every workspace, newest first.') }}</p>
+<form method="get" class="storage-search"><label>{{ tr('Workspace, person or item') }}<input type="search" name="q" value="{{query}}"></label><button>{{ tr('Search') }}</button></form>
+{% if events %}<section class="scroll"><table><thead><tr><th scope="col">{{ tr('Time') }}</th><th scope="col">{{ tr('Workspace') }}</th><th scope="col">{{ tr('Change') }}</th></tr></thead><tbody>
+{% for e in events %}<tr><td><time data-local-time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></td>
+<td>{% if e.live %}<a href="{{ url_for('explore', sid=e.storage_id) }}">{{ e.workspace_name }}</a>{% else %}{{ e.workspace_name }}{% endif %}</td><td>{{ audit_line(e) }}</td></tr>{% endfor %}
+</tbody></table></section>{% if more %}<p>{{ tr('Showing the latest 200 changes. Narrow the search to see older ones.') }}</p>{% endif %}
+{% else %}<p>{{ tr('No changes recorded.') }}</p>{% endif %}
+</div>
+{% endblock %}

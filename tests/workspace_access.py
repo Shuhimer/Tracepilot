@@ -347,6 +347,8 @@ def main():
         assert report.status_code==302,report.status_code
         report=report.location
         assert client.get(report,headers=owner).status_code==200 and client.get(report,headers=admin).status_code==404
+        with db() as c:
+            assert c.execute("SELECT actor FROM workspace_audit WHERE storage_id=%s AND action='report_published'",(sid,)).fetchone()["actor"]=="bob"
         assert message(path).status_code==302 and message(path).status_code==302
         with db() as c:
             rid=c.execute("SELECT id FROM claim_analysis()").fetchone()["id"]

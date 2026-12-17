@@ -48,6 +48,19 @@ def transfer(client, owner, developer, manager, viewer, global_viewer, admin):
     with db() as c:
         assert c.execute("SELECT owner_id FROM personal_storage WHERE id=%s", (sid,)).fetchone()["owner_id"] == "dave"
         assert c.execute("SELECT role FROM workspace_share WHERE storage_id=%s AND member_id='carol'", (sid,)).fetchone()["role"] == "admin"
+    # Every access change is recorded, visible to managers of the workspace and site administrators.
+    with db() as c:
+        actions = [(r["actor"], r["action"], r["target"]) for r in c.execute(
+            "SELECT actor,action,target FROM workspace_audit WHERE storage_id=%s ORDER BY id", (sid,))]
+    assert actions == [("alice", "member_added", "bob"), ("alice", "member_added", "carol"), ("alice", "member_added", "dave"),
+                       ("alice", "ownership_transferred", "carol"), ("carol", "member_removed", "alice"),
+                       ("operator", "ownership_transferred", "dave")], actions
+    assert b"Recent changes" in client.get(loc, headers=viewer).data  # dave owns it now
+    assert b"Recent changes" not in client.get(loc, headers=developer).data
+    assert client.get("/admin/audit", headers=developer).status_code == 403
+    assert client.get("/admin/audit", headers=global_viewer).status_code == 403
+    page = client.get("/admin/audit?q=Transfer", headers=admin).get_data(as_text=True)
+    assert "operator transferred ownership from carol to dave" in page, page[:2000]
     # A personal default workspace never changes hands.
     with db() as c:
         personal = c.execute("""INSERT INTO personal_storage(owner_id,name,is_personal_default) VALUES ('alice','Mine',true)
@@ -139,6 +152,9 @@ def main():
         assert client.post(f"/storage/{sid}/delete", headers=manager, data={"confirm_name": "Renamed project"}).status_code == 302
         with db() as c:
             assert not c.execute("SELECT 1 FROM personal_storage WHERE id=%s", (sid,)).fetchone()
+            # The record outlives the workspace.
+            assert [r["action"] for r in c.execute("""SELECT action FROM workspace_audit WHERE storage_id=%s
+                AND action IN ('renamed','deleted') ORDER BY id""", (sid,))] == ["renamed", "deleted"]
         transfer(client, owner, developer, manager, viewer, global_viewer, admin)
     print("Project roles passed.")
 
