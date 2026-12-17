@@ -59,7 +59,7 @@ python3 scripts/launch.py status
 
 ### Choosing a pi version
 
-Set the top-level `pi_version` to `"latest"` to fetch the current npm release on each installer build. Existing configurations use this default. To pin a release, set `"pi_version": "1.7.0"`. The worker build checks `pi --version` and logs the result. For manual Docker builds, pass `--build-arg PI_VERSION=1.7.0` for a pin or a new `--build-arg PI_CACHE_BUST=<release-id>` to refresh latest. Deploy each worker image with a distinct tag or digest. Air-gapped jobs use the pi bundled in the imported image. To roll back, redeploy the previous image.
+Installer builds and manual Docker builds default to pi `1.10.0`. Set the top-level `pi_version` to another exact release or explicitly choose `"latest"` to fetch the current npm release on each installer build. Existing configurations that explicitly set `"latest"` keep that behavior; omitting the setting uses the pin. The worker build checks `pi --version` and logs the result. For manual Docker builds, pass `--build-arg PI_VERSION=<version>` to override the pin; use `PI_VERSION=latest` and a new `PI_CACHE_BUST=<release-id>` build argument to refresh latest. In staging, run `verify --run-analysis` against the actual Kubernetes Job, storage and model. Promote the same tested image digest without rebuilding. Air-gapped jobs use the pi bundled in the imported image. To roll back, redeploy the previous image.
 
 ## Manual PVC installation
 

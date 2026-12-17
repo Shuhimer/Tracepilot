@@ -66,6 +66,8 @@ python3 scripts/launch.py verify --run-analysis
 
 ## 개발 환경에서 확인하기
 
+[TracePilot checks](.github/workflows/checks.yml)는 `main` 푸시와 `main` 대상 PR에서 JavaScript, 별도 PostgreSQL의 워크스페이스 흐름, Chromium 다운로드·대기열 알림을 검사합니다. 배포 인증 정보는 사용하지 않습니다. 실패 시 병합을 막으려면 GitHub 저장소 규칙에서 이 검사를 필수로 지정하세요. 운영 반영 전에는 위의 스테이징 검증으로 실제 Kubernetes·저장소·모델 동작을 확인하세요.
+
 저장소 루트에서 Python 3.11 이상으로 하네스 설정과 차트·보고서 계산을 확인할 수 있습니다.
 
 ```sh

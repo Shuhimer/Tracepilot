@@ -3,7 +3,7 @@
   "web_image": "",
   "ingress_class": "",
   "tls_secret": "",
-  "pi_version": "latest",
+  "pi_version": "1.10.0",
   "env": {
     "DATABASE_URL": "",
     "PUBLIC_ORIGIN": "",

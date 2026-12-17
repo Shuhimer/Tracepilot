@@ -72,6 +72,8 @@ The check uploads the fixture, downloads the generated report, and checks the mo
 
 ## Development checks
 
+[TracePilot checks](.github/workflows/checks.yml) runs on pushes to `main` and pull requests targeting it. It checks JavaScript, isolated PostgreSQL workspace flows, and Chromium downloads and queue notices without deployment credentials. Make the check required in repository rules if it should block merging. Use the staging walkthrough above to validate real Kubernetes, storage and model behavior before promotion.
+
 From the repository root, use Python 3.11 or later to check harness configuration and chart and report calculations:
 
 ```sh

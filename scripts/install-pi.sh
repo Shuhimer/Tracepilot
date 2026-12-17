@@ -2,7 +2,7 @@
 # Install pi while building the worker image.
 set -eu
 package=@earendil-works/pi-coding-agent
-requested=${PI_VERSION:-latest}
+requested=${PI_VERSION:-1.10.0}
 version=$(npm view "$package@$requested" version)
 if [ "$requested" != latest ] && [ "$version" != "$requested" ]; then
     echo "Expected an exact pi version or latest; got $requested" >&2

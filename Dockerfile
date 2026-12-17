@@ -19,7 +19,7 @@ RUN --mount=type=secret,id=pip_config,target=/etc/pip.conf /usr/bin/python3 -m v
     && python -m pip install --no-cache-dir xlrd==2.0.2 pyarrow==20.0.0 python-pptx==1.0.2 \
     && python -c 'from pandas.compat._optional import import_optional_dependency as check; check("xlrd"); check("openpyxl"); check("pyarrow")'
 RUN python -c 'import PIL, lxml, yaml, PyPDF2, docx, pptx, sqlite3'
-ARG PI_VERSION=latest
+ARG PI_VERSION=1.10.0
 ARG PI_CACHE_BUST=static
 COPY licenses/pi.txt /usr/share/licenses/pi/LICENSE
 COPY scripts/install-pi.sh /usr/local/share/tracepilot/install-pi.sh

@@ -24,6 +24,7 @@ from service.runtime_registries import catalog as registry_catalog
 
 DEPLOY = ROOT / "deploy"
 TEMPLATE = DEPLOY / "minio.example.json"
+DEFAULT_PI_VERSION = "1.10.0"
 SALES_FIXTURE = ROOT / "examples/sales"
 SALES_TOTALS = [["2026-01", 1200000], ["2026-02", 1450000], ["2026-03", 1650000]]
 
@@ -64,7 +65,7 @@ def validate(config):
             raise ValueError(f"{key} is required.")
     pi_version = config.get("pi_version", "")
     if not isinstance(pi_version, str) or (pi_version not in ("", "latest") and not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", pi_version)):
-        raise ValueError("pi_version must be latest or an exact npm version (for example, 1.7.0).")
+        raise ValueError("pi_version must be latest or an exact npm version (for example, 1.10.0).")
     identity_provider = env.get("TRACEPILOT_IDENTITY_PROVIDER", "")
     external_identity = isinstance(identity_provider, str) and bool(identity_provider.strip())
     database_secret = config.get("database_secret")
@@ -308,9 +309,9 @@ def launch(action, config, run_timeout=None):
         for target, image in (("web", config["web_image"]), ("worker", env["WORKER_IMAGE"])):
             command = ["docker", "build", "--target", target, "-t", image, *build_options(config)]
             if target == "worker":
-                version = config.get("pi_version", "")
-                command += ["--build-arg", "PI_VERSION=" + (version or "latest")]
-                if version in ("", "latest"):
+                version = config.get("pi_version") or DEFAULT_PI_VERSION
+                command += ["--build-arg", "PI_VERSION=" + version]
+                if version == "latest":
                     command += ["--build-arg", "PI_CACHE_BUST=" + uuid4().hex]
             subprocess.run([*command, str(ROOT)], check=True)
             subprocess.run(["docker", "push", image], check=True)

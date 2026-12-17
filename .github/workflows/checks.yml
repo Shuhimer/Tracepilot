@@ -1,0 +1,73 @@
+name: TracePilot Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: TracePilot checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: tracepilot
+          POSTGRES_PASSWORD: tracepilot_test
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tracepilot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PYTHONPATH: .
+      DATABASE_SERVER: postgresql://tracepilot:tracepilot_test@127.0.0.1:5432
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Check JavaScript and fast tests
+        run: |
+          git ls-files -z 'service/static/*.js' | xargs -0 -r -n1 node --check
+          for test in dev_harness charts review agent_mentions guide_markdown locales launch offline_build; do
+            python "tests/$test.py"
+          done
+      - name: Install Chromium for browser tests
+        run: python -m playwright install --with-deps chromium --only-shell
+      - name: Check workspace flows, downloads and queue notices
+        run: |
+          for test in workspace_archive workspace_access project_roles upload_locking download_browser run_notice_browser; do
+            python - "$test" <<'PY'
+          import os
+          import sys
+
+          import psycopg
+          from psycopg import sql
+
+          with psycopg.connect(os.environ["DATABASE_SERVER"] + "/postgres", autocommit=True) as db:
+              db.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(sys.argv[1])))
+          PY
+            export DATABASE_URL="$DATABASE_SERVER/$test"
+            python -m service.migrate
+            python "tests/$test.py"
+          done

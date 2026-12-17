@@ -1,10 +1,11 @@
 """Check that mirror credentials reach BuildKit as secrets, not build arguments."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.launch import build_options, launch
+from scripts.launch import DEFAULT_PI_VERSION, ROOT, TEMPLATE, build_options, launch
 
 
 class OfflineBuildTests(unittest.TestCase):
@@ -27,6 +28,20 @@ class OfflineBuildTests(unittest.TestCase):
                 self.assertNotIn("private-password", str(command))
                 self.assertNotIn("private-token", str(command))
                 self.assertIn("WORKER_BASE_IMAGE=registry.local/node:22", command)
+
+    def test_pi_build_defaults_and_explicit_overrides(self):
+        self.assertEqual(json.loads(TEMPLATE.read_text())["pi_version"], DEFAULT_PI_VERSION)
+        self.assertIn(f"ARG PI_VERSION={DEFAULT_PI_VERSION}", (ROOT / "Dockerfile").read_text().splitlines())
+        self.assertIn("requested=${PI_VERSION:-" + DEFAULT_PI_VERSION + "}",
+                      (ROOT / "scripts/install-pi.sh").read_text().splitlines())
+
+        for options, expected in (({}, DEFAULT_PI_VERSION), ({"pi_version": ""}, DEFAULT_PI_VERSION),
+                                  ({"pi_version": "1.7.0"}, "1.7.0"), ({"pi_version": "latest"}, "latest")):
+            with self.subTest(options=options), patch("scripts.launch.subprocess.run") as run:
+                launch("build", {"web_image": "web:test", "env": {"WORKER_IMAGE": "worker:test"}, **options})
+                command = next(call.args[0] for call in run.call_args_list if "worker" in call.args[0])
+                self.assertIn("PI_VERSION=" + expected, command)
+                self.assertEqual(any(arg.startswith("PI_CACHE_BUST=") for arg in command), expected == "latest")
 
     def test_invalid_build_configuration(self):
         for options in ({"unknown": "x"}, {"pip_config_file": "/missing"},
