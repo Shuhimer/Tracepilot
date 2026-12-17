@@ -226,10 +226,38 @@ if(workbench.classList.contains('session-chat')){
   });
   resize.observe(turns);resize.observe(viewport);
 }
+// While the tab is in the background, keep checking slowly so a finished run can be announced.
+let hiddenPolledAt=0;
+function attention(text){
+  if(!document.title.startsWith('● ')) document.title='● '+document.title;
+  if(!('Notification' in window) || Notification.permission!=='granted') return;
+  const chat=document.querySelector('.chat-heading h1')?.textContent.trim();
+  const note=new Notification(text,{body:chat||'',tag:'tracepilot:'+location.pathname});
+  note.onclick=()=>{window.focus();note.close();};
+}
+function announce(turn,latest){
+  if(!document.hidden) return;
+  const before=turn.dataset.state, after=latest.dataset.state;
+  if(after==='succeeded' && before!=='succeeded') attention(window.tpText(latest.querySelector('form.question')?'Your response is needed':'Analysis finished'));
+  else if(after==='failed' && before!=='failed') attention(window.tpText('Analysis failed'));
+  else if(latest.querySelector('.live-ui') && !turn.querySelector('.live-ui')) attention(window.tpText('Your response is needed'));
+}
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden && document.title.startsWith('● ')) document.title=document.title.slice(2);
+});
+const notifyFinish=document.querySelector('#notify-finish');
+notifyFinish?.addEventListener('click',async()=>{
+  notifyFinish.hidden=true;
+  try{await Notification.requestPermission();}catch{/* The browser keeps the tab title marker. */}
+});
 async function poll(){
   const active=turns.querySelectorAll('[data-state="queued"],[data-state="running"]');
   try {
-    if(!active.length || loading || newer || document.hidden || document.body.classList.contains('split-host')) return;
+    if(!active.length || loading || newer || document.body.classList.contains('split-host')) return;
+    if(document.hidden){
+      if(Date.now()-hiddenPolledAt<10000) return;
+      hiddenPolledAt=Date.now();
+    }
     const ticket=navigation;
     const versions=new Map([...active].map(turn=>[turn.id,stoppingRuns.has(turn.id)?null:(stopVersions.get(turn.id)||0)]));
     const page=await fetchTurns(null,null,active);
@@ -257,6 +285,7 @@ async function poll(){
           if(index>=0 && newValues[index]) newForm._restoreFocus={element:newValues[index],start:focused.selectionStart,end:focused.selectionEnd};
         }
       }
+      announce(turn,latest);
       turn.replaceWith(latest);
       for(const node of latest.querySelectorAll('.live-ui')) if(node._restoreFocus){
         const {element,start,end}=node._restoreFocus;element.focus({preventScroll:true});
@@ -282,6 +311,7 @@ function updateWorkStatus() {
   const active=turns.querySelector('.turn[data-state=running], .turn[data-state=queued]');
   const status=document.querySelector('#work-status');
   status.hidden=!active;
+  if(notifyFinish) notifyFinish.hidden=!active || !('Notification' in window) || Notification.permission!=='default';
   if (!active) return;
   const tool=[...active.querySelectorAll('.command')].at(-1);
   const label=active.querySelector('.run-status small')?.textContent || (active.dataset.stopping==='1'?window.tpText("Stopping…"):active.dataset.state==='queued'?window.tpText("Request queued"):window.tpText("Working"));

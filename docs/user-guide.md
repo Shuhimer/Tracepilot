@@ -53,6 +53,8 @@ For a filename with spaces, select it from the `@` suggestions or use straight d
 
 ## While an analysis is running
 
+A waiting request shows **N ahead**: earlier requests in the same workspace plus other workspaces whose requests have been waiting longer. While a run is active, choose **Notify me when it finishes** and allow browser notifications to be told when it finishes, fails or needs your response while the chat tab is in the background. Without notifications the tab title gets a ● until you return. Background tabs check about every 10 seconds.
+
 When **Send as** appears in the composer, choose **Steering** to change direction at the next opportunity, or **Follow-up** to queue work for the agent after its current work. For example, steer a sales analysis with “exclude refunded orders,” then send “create a monthly chart” as a follow-up. The chat shows whether the worker accepted each message. An accepted message can still be interrupted if the run is stopped.
 
 When an extension asks a question, select an option, confirm, or enter your response in the chat. Respond while the analysis is active. A temporary model error may show a retry status. When a conversation approaches the model’s context limit, the agent can summarize older context and continue. You can still read the earlier turns in your chat history.

@@ -959,5 +959,10 @@
   "Workspace, person or item": "ワークスペース、ユーザーまたは項目",
   "Time": "時刻",
   "Showing the latest 200 changes. Narrow the search to see older ones.": "最新の200件のみ表示しています。以前の記録は検索を絞り込んで確認してください。",
-  "No changes recorded.": "記録された変更はありません。"
+  "No changes recorded.": "記録された変更はありません。",
+  "Notify me when it finishes": "完了時に通知する",
+  "Analysis finished": "分析が完了しました",
+  "Analysis failed": "分析が失敗しました",
+  "Your response is needed": "応答が必要です",
+  "{count} ahead": "前に{count}件待機"
 }

@@ -21,7 +21,7 @@
 <div id="mobile-views" hidden><button type="button" data-view="chat" aria-pressed="true">{{ tr('Chats') }}</button><button type="button" data-view="preview" aria-pressed="false">{{ tr('Preview') }}</button></div>
 <div id="chat-workbench" class="{{'session-chat' if session else 'new-chat'}}" data-owner="{{g.owner}}"><div class="terminal">
 {% if not runs %}<div class="welcome"><h2>{{ tr('What would you like to work on?') }}</h2><p>{{ tr('Use @ to find files to analyze or agents to work with.') }}</p></div>{% endif %}
-<div id="chat-scroll" role="region" tabindex="0" aria-label="{{ tr('Chat history') }}"><div id="turns" data-older="{{1 if more else 0}}">{% include 'turns.html' %}</div><p id="work-status" role="status" hidden></p></div>
+<div id="chat-scroll" role="region" tabindex="0" aria-label="{{ tr('Chat history') }}"><div id="turns" data-older="{{1 if more else 0}}">{% include 'turns.html' %}</div><p id="work-status" role="status" hidden></p><button type="button" id="notify-finish" hidden>{{ tr('Notify me when it finishes') }}</button></div>
 <div class="composer-dock"><button type="button" id="jump-latest" hidden>{{ tr('↓ Latest messages') }}</button>
 <form method="post" id="compose" action="{{url_for('submit',sid=session.id) if session else url_for('create_session')}}" data-space="{{current.id if current else ''}}">
 {% if not session and current %}<input type="hidden" name="storage" value="{{current.id}}">{% endif %}{% set selected=session.tool_settings if session else {} %}

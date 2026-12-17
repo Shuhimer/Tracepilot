@@ -280,3 +280,4 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
 .share-chat { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 12px; font-size: .9rem; }
 .shared-chat { max-width: 960px; }
 .shared-chat-heading h1 { position: static; width: auto; height: auto; overflow: visible; clip-path: none; margin: 0; }
+#notify-finish{margin:6px 0 0;font-size:.85rem}

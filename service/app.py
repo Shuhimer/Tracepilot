@@ -1337,6 +1337,16 @@ def add_run_lifecycle(c, runs):
         else:
             queue_reason = "awaiting_admission"
 
+    # Requests ahead: earlier work in the same workspace, plus other workspaces whose oldest
+    # waiting request is older, since the controller starts one run per workspace, oldest first.
+    queued = [run["id"] for run in runs if run["status"] == "queued"]
+    ahead = {row["id"]: row["ahead"] for row in c.execute("""SELECT q.id,
+        (SELECT count(*) FROM analysis_run o WHERE o.storage_id=q.storage_id AND o.status IN ('queued','running')
+            AND (o.created_at,o.id)<(q.created_at,q.id)) +
+        (SELECT count(DISTINCT o.storage_id) FROM analysis_run o WHERE o.storage_id<>q.storage_id AND o.status='queued'
+            AND (o.created_at,o.id)<(q.created_at,q.id)) AS ahead
+        FROM analysis_run q WHERE q.id=ANY(%s::uuid[])""", (queued,))} if queued else {}
+
     for run in runs:
         status = run["status"]
         active = status in ("queued", "running")
@@ -1360,7 +1370,7 @@ def add_run_lifecycle(c, runs):
                     reason = "awaiting_worker"
         elif status == "succeeded":
             phase = "complete"
-        run.update(phase=phase, wait_reason=reason)
+        run.update(phase=phase, wait_reason=reason, ahead=ahead.get(run["id"], 0))
 
 
 @app.get("/sessions/<uuid:sid>")
