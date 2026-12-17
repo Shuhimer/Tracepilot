@@ -918,5 +918,14 @@
   "{removed} deletion requests processed · {skipped} in-use files retained": "{removed}件の削除リクエストを処理 · 使用中の{skipped}件を保持",
   "{used} of {limit} characters used": "{limit}文字中{used}文字を使用",
   "↑ Parent": "↑ 親フォルダー",
-  "↓ Latest messages": "↓ 最新のメッセージ"
+  "↓ Latest messages": "↓ 最新のメッセージ",
+  "Shared chat": "共有チャット",
+  "Shared chats": "共有チャット",
+  "Shared by {owner} · Read only": "{owner}さんが共有したチャット · 閲覧のみ",
+  "Branch from a turn to continue in your own chat.": "ターンから分岐すると自分のチャットで続けられます。",
+  "Only the latest 100 turns are shown.": "最新の100ターンのみ表示しています。",
+  "Shared with this workspace. Members can read it and branch from it.": "このワークスペースに共有中です。メンバーは閲覧と分岐ができます。",
+  "Stop sharing": "共有を停止",
+  "Share with workspace": "ワークスペースに共有",
+  "Members of this workspace can read this chat and branch from it.": "このワークスペースのメンバーがこのチャットを閲覧・分岐できます。"
 }

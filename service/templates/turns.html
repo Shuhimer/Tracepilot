@@ -7,7 +7,7 @@
   <pre>{{startup[1]|default('')}}</pre>
 </details>
 {% elif e.kind=='tool' %}<pre class="command">{{e.body}}</pre>{% else %}<details class="output" data-seq="{{loop.index}}-{{r.id}}"><summary>{{tr('Tool error') if e.kind=='tool_error' else tr('Run output')}}</summary><pre>{{e.body}}</pre></details>{% endif %}{% endfor %}
-{% if r.status=='succeeded' %}{% if not r.events|selectattr('kind','equalto','text')|list %}<div class="delta prose">{{r.answer|chat_markdown(session.storage_id)}}</div>{% endif %}{% if r.interaction %}{% if r.interaction.connection_draft %}
+{% if r.status=='succeeded' %}{% if not r.events|selectattr('kind','equalto','text')|list %}<div class="delta prose">{{r.answer|chat_markdown(session.storage_id)}}</div>{% endif %}{% if r.interaction and not readonly %}{% if r.interaction.connection_draft %}
 {% set suggestion=r.interaction.connection_draft %}
 <a class="connection-draft" target="_blank" rel="noopener noreferrer" href="{{url_for('manage_connections',scope='personal',new=suggestion.kind,source_run=r.id)}}">
 <strong>{{tr('Review personal connection')}} ↗</strong>
@@ -23,15 +23,15 @@
 {% set waits={'workspace_busy':tr('Waiting for the workspace'), 'runtimes_paused':tr('Runtimes are paused'), 'runtime_capacity':tr('Waiting for runtime capacity'), 'awaiting_admission':tr('Waiting for admission'), 'awaiting_worker':tr('Waiting for a worker'), 'response_requested':tr('Response requested')} %}
 <div class="run-status"><small role="status">{{ phases.get(r.phase, {'queued':tr('Queued'), 'running':tr('Analyzing…'), 'succeeded':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled')}.get(r.status, r.status)) }}{% if r.wait_reason and r.phase!='waiting_question' %} · {{ waits.get(r.wait_reason, r.wait_reason) }}{% endif %}{% if r.elapsed_seconds is defined and r.elapsed_seconds is not none %} · {{tr('Elapsed')}} {{r.elapsed_seconds|int // 60}}:{{'%02d' % (r.elapsed_seconds|int % 60)}}{% endif %}{% if r.status=='failed' and r.failure_reason %} · {{r.failure_reason}}{% endif %}</small>{% if r.status in ('queued','running') and not r.cancel_requested %}<form class="stop-run" method="post" action="/runs/{{r.id}}/cancel"><button type="submit">{{ tr('Stop') }}</button></form>{% endif %}{% if r.status=='failed' %}<button type="button" class="reuse-prompt">{{tr('Reuse prompt')}}</button><small class="reuse-status" role="status"></small>{% endif %}</div>
 {% for item in r.live_inputs or [] %}<p class="live-input-status">{{ {'steer':tr('Steering'), 'follow_up':tr('Follow-up'), 'command':tr('Command')}.get(item.kind, tr('Message')) }}{% if item.text %}: {{item.text}}{% endif %} · {{ {'pending':tr('Pending'), 'accepted':tr('Accepted'), 'rejected':tr('Rejected'), 'undelivered':tr('Not delivered')}.get(item.status, item.status) }}</p>{% endfor %}
-{% for ui in r.live_ui or [] %}<form class="live-ui question" data-run="{{r.id}}" data-ui-id="{{ui.id}}" data-method="{{ui.method}}"><fieldset><legend>{{ui.title or tr('Response requested')}}</legend>{% if ui.message %}<p>{{ui.message}}</p>{% endif %}
+{% for ui in (r.live_ui or []) if not readonly %}<form class="live-ui question" data-run="{{r.id}}" data-ui-id="{{ui.id}}" data-method="{{ui.method}}"><fieldset><legend>{{ui.title or tr('Response requested')}}</legend>{% if ui.message %}<p>{{ui.message}}</p>{% endif %}
 {% if ui.method == 'select' %}{% for option in ui.options or [] %}<label><input type="radio" name="value" value="{{option}}" required> {{option}}</label>{% endfor %}
 {% elif ui.method == 'confirm' %}<label><input type="radio" name="value" value="true" required> {{tr('Yes')}}</label><label><input type="radio" name="value" value="false"> {{tr('No')}}</label>
 {% elif ui.method == 'editor' %}<label>{{tr('Your response')}}<textarea name="value" rows="6" placeholder="{{ui.placeholder or ''}}">{{ui.prefill or ''}}</textarea></label>
 {% else %}<label>{{tr('Your response')}}<input name="value" placeholder="{{ui.placeholder or ''}}" value="{{ui.prefill or ''}}"></label>{% endif %}
 <button type="submit">{{tr('Send answer')}}</button> <button type="button" class="cancel-live-ui">{{tr('Cancel')}}</button><small role="status"></small></fieldset></form>{% endfor %}
-{% if r.can_branch %}<form class="branch-run" method="post" action="{{url_for('branch_conversation',rid=r.id)}}"><button type="submit">{{tr('Branch from here')}}</button></form>{% endif %}{% if r.can_branch %}<form class="branch-run" method="post" action="{{url_for('revise_prompt',rid=r.id)}}"><button type="submit">{{tr('Edit in a new branch')}}</button></form>{% endif %}
+{% if r.can_branch %}<form class="branch-run" method="post" action="{{url_for('branch_conversation',rid=r.id)}}"><button type="submit">{{tr('Branch from here')}}</button></form>{% endif %}{% if r.can_branch and not readonly %}<form class="branch-run" method="post" action="{{url_for('revise_prompt',rid=r.id)}}"><button type="submit">{{tr('Edit in a new branch')}}</button></form>{% endif %}
 {% macro preview_button(item, label) -%}
-<button type="button" data-preview-order="{{ r.previews.index(item) }}" data-url="{{ item.url }}" data-kind="{{ item.kind }}" data-path="{{ item.path }}">{{ label }}</button>
+{% if readonly %}<a href="{{ item.url }}" target="_blank" rel="noopener">{{ label }}</a>{% else %}<button type="button" data-preview-order="{{ r.previews.index(item) }}" data-url="{{ item.url }}" data-kind="{{ item.kind }}" data-path="{{ item.path }}">{{ label }}</button>{% endif %}
 {%- endmacro %}
 {% set files = r.files|default([]) %}
 {% set paths = files|map(attribute='path')|list %}

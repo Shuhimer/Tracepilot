@@ -918,5 +918,14 @@
   "{removed} deletion requests processed · {skipped} in-use files retained": "{removed}개 삭제 요청 처리 · 현재 사용 중인 {skipped}개 보존",
   "{used} of {limit} characters used": "{limit}자 중 {used}자 사용",
   "↑ Parent": "↑ 상위",
-  "↓ Latest messages": "↓ 최신 대화"
+  "↓ Latest messages": "↓ 최신 대화",
+  "Shared chat": "공유 대화",
+  "Shared chats": "공유 대화",
+  "Shared by {owner} · Read only": "{owner}님이 공유한 대화 · 읽기 전용",
+  "Branch from a turn to continue in your own chat.": "원하는 턴에서 분기하면 내 대화로 이어서 진행할 수 있습니다.",
+  "Only the latest 100 turns are shown.": "최근 100개 턴만 표시합니다.",
+  "Shared with this workspace. Members can read it and branch from it.": "이 워크스페이스에 공유 중입니다. 멤버가 읽고 분기할 수 있습니다.",
+  "Stop sharing": "공유 중지",
+  "Share with workspace": "워크스페이스에 공유",
+  "Members of this workspace can read this chat and branch from it.": "이 워크스페이스 멤버가 이 대화를 읽고 분기할 수 있습니다."
 }

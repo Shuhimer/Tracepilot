@@ -81,6 +81,8 @@ To exercise the deployed model and analysis Job, run `python3 scripts/launch.py 
 
 Branch links, workspace change notes and memory use migrations 026–028. Roll them out with matching web and worker images: the worker reads memory and change notes from the run input and returns memory suggestions. To decide whether branch copies need shared preview storage, run the read-only `psql "$DATABASE_URL" -f scripts/branch_copy_usage.sql` on a replica or off-peak.
 
+Chats shared with a workspace use migration 036 (`analysis_session.shared_at`); roll it out with the matching web image.
+
 Project roles use migration 029 (project administrator in `workspace_share`); roll it out with the matching web image. Apply it before the web image: older web code rejects the new `admin` role value only when it is granted.
 
 For run timing and file versions, roll out migrations 024–025 and matching web, controller, and worker images. Reapply the controller Role in `deploy/platform.yaml` for Pod-list access in the run namespace. **System settings** shows startup observations and median stage times for recent measured runs.

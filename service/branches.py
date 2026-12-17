@@ -2,6 +2,7 @@ import json
 from uuid import uuid4
 
 from flask import abort, g, jsonify, redirect, request, url_for
+from psycopg.types.json import Jsonb
 
 from .i18n import tr
 
@@ -154,18 +155,23 @@ class BranchUnavailable(Exception):
         self.session, self.run = session, run
 
 
-def locked_source(c, rid, owner):
+# The caller's own chat, or with shared=True also a chat shared with a workspace the caller can analyze in.
+SOURCE = """r.id=%s AND a.expires_at>now() AND r.status='succeeded' AND (a.owner_id=%s OR (%s AND a.shared_at IS NOT NULL
+    AND EXISTS (SELECT FROM workspace_access w WHERE w.storage_id=a.storage_id AND w.member_id=%s
+                AND w.role IN ('owner','admin','editor'))))"""
+
+
+def locked_source(c, rid, owner, shared=False):
     """The succeeded turn's chat, locked in the order workspace revocation uses."""
     space = c.execute("""SELECT a.storage_id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'""", (rid, owner)).fetchone()
+        WHERE """ + SOURCE, (rid, owner, shared, owner)).fetchone()
     if not space:
         abort(404)
     # Recheck authorization after taking the lock shared with workspace revocation.
     c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE", (space["storage_id"],))
-    source = c.execute("""SELECT a.id,a.storage_id,a.dataset_id,a.tool_settings,a.transcript,a.title
+    source = c.execute("""SELECT a.id,a.owner_id,a.storage_id,a.dataset_id,a.tool_settings,a.transcript,a.title
         FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'
-        FOR SHARE OF a""", (rid, owner)).fetchone()
+        WHERE """ + SOURCE + " FOR SHARE OF a", (rid, owner, shared, owner)).fetchone()
     if not source:
         abort(404)
     return source
@@ -175,7 +181,8 @@ def branch_title(source):
     return tr("Branch of {title}").format(title=source["title"])[:100] if source["title"] else None
 
 
-def create_branch(c, rid, source):
+def create_branch(c, rid, source, owner=None, settings=None):
+    """Copy turns up to rid into a new chat of owner; another member's chat gets owner's own tool settings."""
     runs = c.execute("""SELECT id,prompt,transcript_checkpoint,
         EXISTS (SELECT 1 FROM run_rpc WHERE run_id=analysis_run.id) AS rpc_run FROM analysis_run
         WHERE session_id=%s AND status='succeeded' ORDER BY created_at,id""", (source["id"],)).fetchall()
@@ -183,10 +190,11 @@ def create_branch(c, rid, source):
     transcript = branch_transcript(source["transcript"], runs, rid, branch_id)
     if transcript is None:
         raise BranchUnavailable(source["id"], rid)
+    owner = owner or source["owner_id"]
     c.execute("""INSERT INTO analysis_session(id,owner_id,storage_id,dataset_id,tool_settings,transcript,title,
             parent_session_id,branched_from_run_id)
-        SELECT %s,owner_id,storage_id,dataset_id,tool_settings,%s,%s,id,%s FROM analysis_session WHERE id=%s""",
-        (branch_id, transcript, branch_title(source), rid, source["id"]))
+        SELECT %s,%s,storage_id,dataset_id,coalesce(%s,tool_settings),%s,%s,id,%s FROM analysis_session WHERE id=%s""",
+        (branch_id, owner, None if settings is None else Jsonb(settings), transcript, branch_title(source), rid, source["id"]))
     position = next(i for i, run in enumerate(runs) if run["id"] == rid)
     copy_turns(c, branch_id, runs[:position + 1], checkpoint_id(transcript))
     return branch_id
@@ -201,17 +209,26 @@ def respond(url):
 def unavailable(error):
     """Browsers return to the turn with an explanation; API clients get a conflict."""
     if request.accept_mimetypes.best == "text/html":
-        return redirect(url_for("conversation", sid=error.session, notice="branch-unavailable",
+        endpoint = "shared_conversation" if getattr(error, "shared", False) else "conversation"
+        return redirect(url_for(endpoint, sid=error.session, notice="branch-unavailable",
                                 _anchor=f"run-{error.run}"), code=303)
     abort(409, description=tr("The conversation history for this turn is unavailable."))
 
 
-def init_app(app, db):
+def init_app(app, db, default_settings):
     @app.post("/runs/<uuid:rid>/branch")
     def branch_conversation(rid):
         try:
             with db() as c:
-                branch_id = create_branch(c, rid, locked_source(c, rid, g.owner))
+                source = locked_source(c, rid, g.owner, shared=True)
+                foreign = source["owner_id"] != g.owner
+                # Another member's connections and skills are theirs; start from the caller's defaults.
+                try:
+                    branch_id = create_branch(c, rid, source, g.owner,
+                                              default_settings(c, source["storage_id"]) if foreign else None)
+                except BranchUnavailable as error:
+                    error.shared = foreign
+                    raise
         except BranchUnavailable as error:
             return unavailable(error)
         return respond(url_for("conversation", sid=branch_id))

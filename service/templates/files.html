@@ -2,6 +2,8 @@
 {% set editable=store.role in ("owner","admin","editor") %}{% set manager=store.role in ("owner","admin") %}{% set can_delete=editable or g.is_admin %}
 <div class="explorer-head"><h1>{{store.name}}</h1>{% if store.role %}<small class="role-badge">{{ role_name(store.role) }}</small>{% endif %}{% if site_role() %}<small class="role-badge">{{ site_role() }}</small>{% endif %}<div class="explorer-head-actions">
 {% if editable %}<a href="{{ url_for('workspace_memory', sid=store.id) }}">{{ tr('Workspace memory') }}</a><form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>{{ tr('New chat in this space') }}</button></form>{% endif %}</div></div>
+{% if shared_chats %}<details class="workspace-sharing shared-chats" open><summary>{{ tr('Shared chats') }} <small>{{ shared_chats|length }}</small></summary><ul>
+{% for chat in shared_chats %}<li><a href="{{ url_for('conversation',sid=chat.id) if chat.owner_id==g.owner else url_for('shared_conversation',sid=chat.id) }}">{{ chat.title or tr('New chat') }}</a> <small>{{ chat.owner_id }} · <time data-local-time datetime="{{ chat.shared_at.isoformat() }}">{{ chat.shared_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></li>{% endfor %}</ul></details>{% endif %}
 <div class="workspace-controls">
 {% if manager or g.is_admin %}<details class="workspace-sharing" {% if request.args.get('panel')=='settings' %}open{% endif %}><summary>{{ tr('Workspace settings') }}</summary>
 <div class="toolbar">{% if manager %}<a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Clean up unreferenced files') }}</a>{% endif %}

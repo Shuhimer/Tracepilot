@@ -37,7 +37,7 @@ identity_provider, directory_provider, administrators = load_site_providers(os.e
 viewers = load_viewers(os.environ, administrators)
 
 
-branches.init_app(app, db)
+branches.init_app(app, db, lambda c, storage: selected_tools(c, storage))
 system_settings.init_app(app, db)
 from . import runtime_diagnostics, connection_policy
 connection_policy.init_app(app)
@@ -483,6 +483,8 @@ def explore(sid):
     with db() as c:
         store=accessible_storage(c,sid,read_lock=True)
         grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"] in MANAGERS else []
+        shared_chats=c.execute("""SELECT id,title,owner_id,shared_at FROM authorized_session
+            WHERE storage_id=%s AND shared_at IS NOT NULL AND expires_at>now() ORDER BY shared_at DESC,id LIMIT 50""",(sid,)).fetchall()
         query=request.args.get("find","").strip()[:1024]
         matches=matching_files(c,sid,query) if query else []
         rows=c.execute("SELECT path,size_bytes FROM workspace_file WHERE storage_id=%s AND starts_with(path,%s) ORDER BY path",(sid,prefix)).fetchall()
@@ -499,7 +501,7 @@ def explore(sid):
         else: files.append(dict(row,name=name))
     for grant, profile in zip(grants, directory_profiles(grant["member_id"] for grant in grants)):
         grant.update(name=profile.name, department=profile.department)
-    return render_template("files.html",store=store,current=store,grants=grants,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
+    return render_template("files.html",store=store,current=store,grants=grants,shared_chats=shared_chats,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
 def open_manifest_file(sid,row):
@@ -1088,16 +1090,25 @@ def preview_items(run,rows):
     return items
 
 
+# A chat is readable by its owner, and once shared, by workspace members and site-wide readers.
+READABLE_SESSION="""(a.owner_id=%s OR (a.shared_at IS NOT NULL AND (%s OR EXISTS (SELECT FROM workspace_access w
+    WHERE w.storage_id=a.storage_id AND w.member_id=%s))))"""
+
+
+def readable_params():
+    return (g.owner, bool(g.is_admin or g.is_viewer), g.owner)
+
+
 def authorized_file_run(c,rid):
     row=c.execute("""SELECT r.storage_id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>clock_timestamp()""",(rid,g.owner)).fetchone()
+        WHERE r.id=%s AND """+READABLE_SESSION+""" AND a.expires_at>clock_timestamp()""",(rid,*readable_params())).fetchone()
     if not row: abort(404)
     # Serialize with revocation, workspace deletion and object cleanup, then recheck access.
     c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE",(row["storage_id"],))
     run=c.execute("""SELECT r.id,r.session_id,r.storage_id,r.created_at,r.status,r.cancel_requested,r.prompt,r.report,r.interaction,
         r.input_manifest_captured,r.run_model_id AS model_id,r.run_reasoning_effort AS reasoning_effort,a.dataset_id
         FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>clock_timestamp()""",(rid,g.owner)).fetchone()
+        WHERE r.id=%s AND """+READABLE_SESSION+""" AND a.expires_at>clock_timestamp()""",(rid,*readable_params())).fetchone()
     if not run: abort(404)
     return run
 
@@ -1113,7 +1124,7 @@ def run_file_details(rid):
         outputs=run_files.outputs(c,[rid],run["storage_id"]).get(rid,[]) if run["status"]=="succeeded" else []
         preview_rows=c.execute("SELECT path,kind,revision FROM run_preview WHERE run_id=%s ORDER BY path",(rid,)).fetchall()
         previews=preview_items(run,preview_rows)
-        record_workspace_access(c,accessible_storage(c,run["storage_id"],analysis=True))
+        record_workspace_access(c,accessible_storage(c,run["storage_id"]))
     return render_template("run_files.html",run=run,baseline=baseline,inputs=inputs,outputs=outputs,previews=previews)
 
 
@@ -1140,7 +1151,7 @@ def run_file_download(rid):
                 abort(404,description=tr("This file version is unavailable."))
             raise
         response=file_response(opened,name=PurePosixPath(path).name)
-        record_workspace_access(c,accessible_storage(c,run["storage_id"],analysis=True))
+        record_workspace_access(c,accessible_storage(c,run["storage_id"]))
         return response
 
 
@@ -1148,8 +1159,8 @@ def run_file_download(rid):
 def preview_content(rid):
     path=valid_path(request.args["path"])
     with db() as c:
-        run=c.execute("""SELECT r.session_id,r.status,r.report,NOT r.inherited AND EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AS can_publish FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND NOT r.cancel_requested AND r.status IN ('running','succeeded')""",(rid,g.owner)).fetchone()
+        run=c.execute("""SELECT r.session_id,r.status,r.report,a.owner_id=%s AND NOT r.inherited AND EXISTS(SELECT FROM personal_storage s WHERE s.id=a.storage_id AND s.owner_id=a.owner_id) AS can_publish FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+            WHERE r.id=%s AND """+READABLE_SESSION+""" AND a.expires_at>now() AND NOT r.cancel_requested AND r.status IN ('running','succeeded')""",(g.owner,rid,*readable_params())).fetchone()
         if not run: abort(404)
         if path=="report.json" and run["status"]=="succeeded" and run["report"]:
             pub=c.execute("SELECT report,readers FROM publication WHERE source_session=%s AND owner_id=%s",(run["session_id"],g.owner)).fetchone()
@@ -1280,7 +1291,7 @@ def add_run_lifecycle(c, runs):
 @app.get("/sessions/<uuid:sid>")
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,a.parent_session_id,a.branched_from_run_id,a.expires_at,a.expires_at<now()+interval '7 days' AS expiring,s.name,a.transcript IS NOT NULL AS has_transcript FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,a.parent_session_id,a.branched_from_run_id,a.expires_at,a.shared_at,a.expires_at<now()+interval '7 days' AS expiring,s.name,a.transcript IS NOT NULL AS has_transcript FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         direction=next((key for key in ("before","after","around") if key in request.args),None)
@@ -1353,6 +1364,63 @@ def conversation(sid):
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session),200,{"X-More-Turns":str(int(more))}
     return render_template("session.html", session=session, more=more, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"],draft=draft,notice=notice)
+
+
+@app.post("/sessions/<uuid:sid>/share")
+def share_conversation(sid):
+    """Only the chat's owner shares it with the workspace or makes it private again."""
+    shared=request.form.get("shared")
+    if shared not in ("0","1"): abort(400)
+    with db() as c:
+        if not c.execute("""UPDATE authorized_session SET shared_at=CASE WHEN %s THEN coalesce(shared_at,now()) END
+            WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id""",(shared=="1",sid,g.owner)).fetchone():
+            abort(404)
+    return redirect(url_for("conversation",sid=sid),code=303)
+
+
+@app.get("/sessions/<uuid:sid>/shared")
+def shared_conversation(sid):
+    """A read-only view of a chat its owner shared with the workspace."""
+    with db() as c:
+        session=c.execute("""SELECT a.id,a.title,a.owner_id,a.storage_id,a.shared_at,a.transcript IS NOT NULL AS has_transcript,s.name
+            FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id
+            WHERE a.id=%s AND a.expires_at>now() AND """+READABLE_SESSION,(sid,*readable_params())).fetchone()
+        if not session: abort(404)
+        if session["owner_id"]==g.owner: return redirect(url_for("conversation",sid=sid))
+        store=accessible_storage(c,session["storage_id"],read_lock=True)
+        runs=c.execute("""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
+            started_at,worker_started_at,execution_started_at,finalizing_at,finished_at,statement_timestamp() AS observed_at,
+            pending_transcript IS NOT NULL AS result_staged,
+            status='queued' AND EXISTS(SELECT FROM analysis_run busy WHERE busy.storage_id=r.storage_id AND busy.status='running') AS workspace_busy,
+            EXISTS(SELECT FROM analysis_run reply WHERE reply.session_id=r.session_id AND reply.request_key=r.id) AS answered
+            FROM analysis_run r WHERE session_id=%s ORDER BY created_at DESC,id DESC LIMIT 101""",(sid,)).fetchall()
+        more=len(runs)>100
+        runs=runs[:100][::-1]
+        previews_by_run,events_by_run={},{}
+        if runs:
+            run_ids=[run["id"] for run in runs]
+            for row in c.execute("SELECT run_id,path,kind,revision FROM run_preview WHERE run_id=ANY(%s::uuid[]) ORDER BY run_id,path",(run_ids,)):
+                previews_by_run.setdefault(row["run_id"],[]).append(row)
+            for event in c.execute("SELECT run_id,kind,body FROM chat_event WHERE run_id=ANY(%s::uuid[]) ORDER BY run_id,id",(run_ids,)):
+                events_by_run.setdefault(event["run_id"],[]).append(event)
+        run_rpc.add_turn_state(c,runs)
+        run_files.add_turn_outputs(c,runs,session["storage_id"])
+        can_branch=store["role"] in EDITORS and session["has_transcript"]
+        for run in runs:
+            run["can_branch"]=can_branch and run["status"]=="succeeded"
+            run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))
+            run["events"]=[]
+            for kind,group in groupby(events_by_run.get(run["id"],[]),key=lambda event:event["kind"]):
+                if kind in ("status","environment"):
+                    run["events"].extend(group)
+                else:
+                    separator="" if kind=="text" else "\n"
+                    run["events"].append({"kind":kind,"body":separator.join(event["body"] for event in group)})
+        add_run_lifecycle(c,runs)
+        record_workspace_access(c,store)
+    notice=tr("This turn cannot be branched because its saved conversation history is incomplete.") \
+        if request.args.get("notice")=="branch-unavailable" else None
+    return render_template("shared_session.html",session=session,current=store,runs=runs,more=more,readonly=True,notice=notice)
 
 
 @app.post("/sessions/<uuid:sid>/keep")
@@ -1477,8 +1545,8 @@ def chat_image(rid,index):
     with db() as c:
         row=c.execute("""SELECT r.storage_id,r.interaction FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
             JOIN personal_storage s ON s.id=a.storage_id
-            WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.status='succeeded'
-            FOR KEY SHARE OF s""",(rid,g.owner)).fetchone()
+            WHERE r.id=%s AND """+READABLE_SESSION+""" AND a.expires_at>now() AND r.status='succeeded'
+            FOR KEY SHARE OF s""",(rid,*readable_params())).fetchone()
         images=(row["interaction"] or {}).get("images",[]) if row else []
         if index>=len(images): abort(404)
         return file_response(blobs.open_blob(row["storage_id"],images[index]["blob"]),image=True)
