@@ -80,7 +80,7 @@ def main():
                                (branch.location.rsplit("/",1)[-1],)).fetchall()
             inherited = {row["prompt"]:row["id"] for row in copied}
             input_blob = c.execute("SELECT blob FROM run_input_file WHERE run_id=%s AND path='replace.txt'", (first,)).fetchone()["blob"]
-            assert str(input_blob) not in referenced_blobs(c,storage)
+            assert str(input_blob) in referenced_blobs(c,storage)
             assert (Path(root)/"spaces"/storage/str(input_blob)).exists()
         assert client.get(f"/runs/{inherited['First run']}/files/download?path=replace.txt", headers=bob).data == b"turn output"
         assert b"Different version" in client.get(f"/runs/{inherited['Second run']}/files", headers=bob).data

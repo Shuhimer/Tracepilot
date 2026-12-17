@@ -22,7 +22,7 @@ Each turn shows its current phase and elapsed time. Reopen the conversation to c
 
 Open a result filename with a preview or download the matching version. **View file details** shows the model, reasoning setting, file versions supplied to the worker and recorded changes. If another run replaces a file, the older turn indicates the change and stops offering the original download. Older runs can have incomplete timing and file history.
 
-If a run changed files the wrong way, **Undo this run's file changes** in **View file details** puts them back the way the run found them: changed files return to their earlier version, files the run created are deleted and files it deleted come back. Files changed after the run by people or other runs are skipped and kept. Owners, administrators and developers can undo while no run is working on the workspace. If **Clean up unreferenced files** already removed an earlier version, that file is listed as unavailable.
+If a run changed files the wrong way, **Undo this run's file changes** in **View file details** puts them back the way the run found them: changed files return to their earlier version, files the run created are deleted and files it deleted come back. Files changed after the run by people or other runs are skipped and kept. Owners, administrators and developers can undo while no run is working on the workspace. Earlier versions are kept by **Clean up unreferenced files** while the chat exists; once the chat expires they can be cleaned up, and a version missing from storage is listed as unavailable.
 
 ## Conversations and tabs
 
