@@ -987,5 +987,8 @@
   "Through (UTC)": "終了日 (UTC)",
   "Yes": "はい",
   "Share": "共有",
-  "Find files and agents with @ or run commands with /.": "@ でファイルやエージェントを検索し、/ でコマンドを実行できます。"
+  "Find files and agents with @ or run commands with /.": "@ でファイルやエージェントを検索し、/ でコマンドを実行できます。",
+  "Download ZIP": "ZIP をダウンロード",
+  "Select {name}": "{name} を選択",
+  "{count} selected": "{count} 件を選択"
 }

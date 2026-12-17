@@ -61,7 +61,7 @@
  .upload-box{padding:14px}
 }
 
-.files td:nth-child(2),.files td:nth-child(3),.files th:nth-child(2),.files th:nth-child(3){white-space:nowrap}.upload-pending{max-height:14rem;overflow:auto;padding-left:1.5rem;overflow-wrap:anywhere}.upload-pending li{padding:.2rem 0}.upload-pending button{margin-inline-start:.5rem}.upload-pending:empty{display:none}
+.files :is(td,th):nth-last-child(-n+2){white-space:nowrap}.upload-pending{max-height:14rem;overflow:auto;padding-left:1.5rem;overflow-wrap:anywhere}.upload-pending li{padding:.2rem 0}.upload-pending button{margin-inline-start:.5rem}.upload-pending:empty{display:none}
 .workspace-settings-link {display:grid;place-items:center;min-width:44px;min-height:44px;color:var(--muted);border-radius:7px}
 .workspace-settings-link:hover {background:var(--soft);color:var(--ink)}
 .dashboard .workspace-record:has(.workspace-settings-link) {flex-wrap:nowrap}
@@ -107,4 +107,21 @@
  .file-navigation .crumbs{flex:1 1 10rem;padding-top:0}
  .browser-pane .files table{min-width:0}
  .files td,.files th{padding:8px 6px}
+}
+
+.files td:nth-child(2){overflow-wrap:anywhere}
+.files :is(td,th).file-check{width:40px;padding:0;text-align:center}
+.files .file-check input{
+  width:18px;height:18px;padding:0;margin:8px;vertical-align:middle;
+  cursor:pointer;accent-color:var(--accent);
+}
+.files tr[aria-selected=true]{background:var(--selected)}
+.files tr[data-open]{user-select:none}
+.file-actions #download:enabled{color:var(--accent);border-color:var(--accent);background:var(--selected)}
+#context-menu button[hidden]{display:none}
+#context-menu button:focus-visible{outline-offset:-2px}
+@media(max-width:650px){
+  .files .file-check input{width:22px;height:22px;margin:9px}
+  .files :is(td,th):nth-child(2){padding-left:0}
+  #context-menu button{min-height:40px}
 }

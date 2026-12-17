@@ -1,7 +1,7 @@
 from .i18n import tr, get_language, set_language, init_app
 from . import blobs, branches, run_revert, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, system_settings, runtime_profiles, user_skills
 from .model_usage import StreamUsage
-from . import run_files
+from . import run_files, workspace_archive
 from .db import db, token
 from .site_identity import (
     DirectoryUser, ProviderUnavailable, call_provider, load_site_providers, load_viewers,
@@ -17,7 +17,7 @@ import mistune
 import nh3
 from .report_schema import parse_report_json, valid_report
 from itertools import groupby
-from urllib.parse import urlsplit, unquote
+from urllib.parse import urlsplit, unquote, quote
 import hmac
 from pathlib import PurePosixPath
 import json
@@ -266,7 +266,7 @@ def accessible_storage(c,sid,lock=False,owner_only=False,edit=False,analysis=Fal
 
 
 def record_workspace_access(c,store):
-    if request.method=="GET" and store["role"]:
+    if store["role"] and (request.method=="GET" or request.endpoint=="download_archive"):
         row=c.execute("SELECT advance_workspace_activity(%s) AS last_active_at",(store["id"],)).fetchone()
         if row["last_active_at"]:
             store["last_active_at"]=row["last_active_at"]
@@ -612,6 +612,39 @@ def download(sid):
         response=file_response(open_workspace_file(c,sid,path),name=PurePosixPath(path).name)
         record_workspace_access(c,store)
         return response
+
+
+@app.post("/storage/<uuid:sid>/archive")
+def download_archive(sid):
+    folder = valid_path(request.form.get("folder", ""), empty=True)
+    prefix = folder + "/" if folder else ""
+    names = set(request.form.getlist("name"))
+    if not names:
+        abort(400)
+    for name in names:
+        if "/" in name:
+            abort(400)
+        valid_path(prefix + name)
+    with db() as c:
+        store = accessible_storage(c, sid, read_lock=True)
+        manifest = workspace_archive.entries(c, sid, prefix, names)
+        found = set()
+        for entry in manifest:
+            member = valid_path(entry["member"])
+            if re.search(r"(?:^|/)[A-Za-z]:", member):
+                abort(400)
+            found.add(member.partition("/")[0])
+        if found != names:
+            abort(404)
+        record_workspace_access(c, store)
+
+    filename = (next(iter(names)) if len(names) == 1 else "workspace") + ".zip"
+    response = Response(workspace_archive.stream(sid, manifest), mimetype="application/zip")
+    response.headers["Content-Disposition"] = (
+        "attachment; filename=workspace.zip; filename*=UTF-8''" + quote(filename, safe="")
+    )
+    response.headers["X-Accel-Buffering"] = "no"
+    return response
 
 
 def raster(data):

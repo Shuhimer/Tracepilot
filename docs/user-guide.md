@@ -96,6 +96,19 @@ Owners can use **Rename workspace** in the file explorer. The new name appears i
 
 Browse and search folders and upload or download files in a workspace. Review the destination and selected paths before uploading. If a selected path is already in the list, remove it before choosing another file with that path. When a stored file already exists, confirm replacement. If it changes before saving, upload again and review the current file. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
 
+### Download files and folders
+
+1. Open the folder containing the items you want. Use the checkboxes or Ctrl-click (⌘-click on Mac) to select individual items. To select a range, click the first item and Shift-click the last. With focus in the file list, press Ctrl+A (⌘A on Mac) to select everything in the current folder.
+2. Use the toolbar or right-click a selected item. Choose **Download** for a single file in its original format or **Download ZIP** for a folder or multiple items.
+
+With the file list focused, Space toggles the current item, Esc clears the selection and Shift+F10 opens the context menu.
+
+The ZIP preserves paths relative to the current folder. For example, selecting the folder `April` and the file `summary.csv` inside `Sales` gives you `April/…` and `summary.csv` at the root of the ZIP.
+
+Viewers can download files and ZIP archives. To rename, copy, cut or delete an item, select only that item. These actions depend on your permissions.
+
+### Workspace access
+
 In **Share workspace**, search for a person, select the matching account, choose its permission and save. If your site supplies departments, filter the results by department. Owners and project administrators can change permissions or remove access from the existing member list.
 
 | Role | Allowed actions |

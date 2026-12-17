@@ -987,5 +987,8 @@
   "Through (UTC)": "종료일 (UTC)",
   "Yes": "예",
   "Share": "공유",
-  "Find files and agents with @ or run commands with /.": "@로 파일과 에이전트를 찾고 /로 명령어를 실행하세요."
+  "Find files and agents with @ or run commands with /.": "@로 파일과 에이전트를 찾고 /로 명령어를 실행하세요.",
+  "Download ZIP": "ZIP 다운로드",
+  "Select {name}": "{name} 선택",
+  "{count} selected": "{count}개 선택"
 }
