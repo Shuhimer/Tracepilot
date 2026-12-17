@@ -1,5 +1,5 @@
 from .i18n import tr, get_language, set_language, init_app
-from . import blobs, branches, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, system_settings, runtime_profiles, user_skills
+from . import blobs, branches, run_revert, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, system_settings, runtime_profiles, user_skills
 from .model_usage import StreamUsage
 from . import run_files
 from .db import db, token
@@ -1126,7 +1126,7 @@ def authorized_file_run(c,rid):
     if not row: abort(404)
     # Serialize with revocation, workspace deletion and object cleanup, then recheck access.
     c.execute("SELECT id FROM personal_storage WHERE id=%s FOR SHARE",(row["storage_id"],))
-    run=c.execute("""SELECT r.id,r.session_id,r.storage_id,r.created_at,r.status,r.cancel_requested,r.prompt,r.report,r.interaction,
+    run=c.execute("""SELECT r.id,r.session_id,a.owner_id,r.storage_id,r.created_at,r.status,r.cancel_requested,r.prompt,r.report,r.interaction,
         r.input_manifest_captured,r.run_model_id AS model_id,r.run_reasoning_effort AS reasoning_effort,a.dataset_id
         FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
         WHERE r.id=%s AND """+READABLE_SESSION+""" AND a.expires_at>clock_timestamp()""",(rid,*readable_params())).fetchone()
@@ -1145,8 +1145,28 @@ def run_file_details(rid):
         outputs=run_files.outputs(c,[rid],run["storage_id"]).get(rid,[]) if run["status"]=="succeeded" else []
         preview_rows=c.execute("SELECT path,kind,revision FROM run_preview WHERE run_id=%s ORDER BY path",(rid,)).fetchall()
         previews=preview_items(run,preview_rows)
-        record_workspace_access(c,accessible_storage(c,run["storage_id"]))
-    return render_template("run_files.html",run=run,baseline=baseline,inputs=inputs,outputs=outputs,previews=previews)
+        store=accessible_storage(c,run["storage_id"])
+        restore=run_revert.plan(c,rid,run["storage_id"]) if run["status"]=="succeeded" and store["role"] in EDITORS and outputs else []
+        record_workspace_access(c,store)
+    result={key:request.args.get(key,type=int) for key in ("restored","skipped")} if "restored" in request.args else None
+    return render_template("run_files.html",run=run,baseline=baseline,inputs=inputs,outputs=outputs,previews=previews,
+                           restore=restore,restore_result=result)
+
+
+@app.post("/runs/<uuid:rid>/files/restore")
+def restore_run_files(rid):
+    """Undo a succeeded run's file changes that nobody has changed since."""
+    with db() as c:
+        row=c.execute("""SELECT r.storage_id FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+            WHERE r.id=%s AND """+READABLE_SESSION+""" AND a.expires_at>clock_timestamp()""",(rid,*readable_params())).fetchone()
+        if not row: abort(404)
+        # Take the write lock first; editors only, and never while a run is working on the files.
+        writable(c,row["storage_id"])
+        run=authorized_file_run(c,rid)
+        if run["status"]!="succeeded": abort(404)
+        steps=run_revert.plan(c,rid,run["storage_id"])
+        restored=run_revert.apply(c,run["storage_id"],steps)
+    return redirect(url_for("run_file_details",rid=rid,restored=restored,skipped=len(steps)-restored),code=303)
 
 
 @app.get("/runs/<uuid:rid>/files/download")

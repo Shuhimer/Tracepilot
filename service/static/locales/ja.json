@@ -931,5 +931,13 @@
   "Transfer ownership": "所有権の移転",
   "New owner": "新しい所有者",
   "The new owner gets full control of this workspace. The current owner {owner} stays as an administrator.": "新しい所有者がこのワークスペースのすべての権限を持ちます。現在の所有者 {owner} さんは管理者として残ります。",
-  "Enter the exact workspace name to confirm the transfer.": "移転を確認するにはワークスペース名を正確に入力してください。"
+  "Enter the exact workspace name to confirm the transfer.": "移転を確認するにはワークスペース名を正確に入力してください。",
+  "{restored} files restored · {skipped} skipped": "{restored}件のファイルを復元 · {skipped}件をスキップ",
+  "Restore the version from before this run": "この実行前のバージョンに復元",
+  "Delete: created by this run": "削除: この実行が作成したファイル",
+  "Skip: changed since this run": "スキップ: この実行の後に変更済み",
+  "Skip: the earlier version is no longer stored": "スキップ: 以前のバージョンは保存されていません",
+  "Undo this run's file changes": "この実行のファイル変更を元に戻す",
+  "Files are put back the way this run found them. Files changed since this run are left as they are.": "この実行の開始時の状態にファイルを戻します。この実行の後に変更されたファイルはそのままです。",
+  "Undo file changes": "ファイル変更を元に戻す"
 }

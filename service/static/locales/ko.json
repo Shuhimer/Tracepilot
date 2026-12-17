@@ -931,5 +931,13 @@
   "Transfer ownership": "소유권 이전",
   "New owner": "새 소유자",
   "The new owner gets full control of this workspace. The current owner {owner} stays as an administrator.": "새 소유자가 이 워크스페이스의 모든 권한을 갖습니다. 현재 소유자 {owner}님은 관리자로 남습니다.",
-  "Enter the exact workspace name to confirm the transfer.": "이전을 확인하려면 워크스페이스 이름을 정확히 입력하세요."
+  "Enter the exact workspace name to confirm the transfer.": "이전을 확인하려면 워크스페이스 이름을 정확히 입력하세요.",
+  "{restored} files restored · {skipped} skipped": "파일 {restored}개 복원 · {skipped}개 건너뜀",
+  "Restore the version from before this run": "이 실행 전 버전으로 복원",
+  "Delete: created by this run": "삭제: 이 실행이 만든 파일",
+  "Skip: changed since this run": "건너뜀: 이 실행 뒤에 변경됨",
+  "Skip: the earlier version is no longer stored": "건너뜀: 이전 버전이 더 이상 저장되어 있지 않음",
+  "Undo this run's file changes": "이 실행의 파일 변경 되돌리기",
+  "Files are put back the way this run found them. Files changed since this run are left as they are.": "이 실행이 시작될 때의 상태로 파일을 되돌립니다. 이 실행 뒤에 바뀐 파일은 그대로 둡니다.",
+  "Undo file changes": "파일 변경 되돌리기"
 }

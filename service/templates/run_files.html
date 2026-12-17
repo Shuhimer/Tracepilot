@@ -6,7 +6,7 @@
 {% set comparisons={'same':tr('Same version'), 'changed':tr('Different version'), 'added':tr('Added'), 'removed':tr('Removed')} %}
 <div class="explorer-head">
   <h1>{{tr('Run file details')}}</h1>
-  <a href="{{url_for('conversation',sid=run.session_id,around=run.id,_anchor='run-'~run.id)}}">{{tr('Back to chat')}}</a>
+  <a href="{{url_for('conversation',sid=run.session_id,around=run.id,_anchor='run-'~run.id) if run.owner_id==g.owner else url_for('shared_conversation',sid=run.session_id,_anchor='run-'~run.id)}}">{{tr('Back to chat')}}</a>
 </div>
 <dl>
   <dt>{{tr('Model')}}</dt><dd>{{run.model_id or tr('Unavailable')}}</dd>
@@ -24,6 +24,17 @@
     </tbody>
   </table></div>{% else %}<p>{{tr('No recorded output file changes.')}}</p>{% endif %}
 </section>
+{% if restore_result %}<p role="status" class="branch-notice">{{ tr('{restored} files restored · {skipped} skipped').format(restored=restore_result.restored or 0, skipped=restore_result.skipped or 0) }}</p>{% endif %}
+{% set actionable=restore|selectattr('step','in',['restore','remove'])|list %}
+{% if restore and restore|rejectattr('step','equalto','changed')|list %}
+{% set steps={'restore':tr('Restore the version from before this run'), 'remove':tr('Delete: created by this run'), 'changed':tr('Skip: changed since this run'), 'unavailable':tr('Skip: the earlier version is no longer stored')} %}
+<section aria-labelledby="run-restore">
+  <h2 id="run-restore">{{tr("Undo this run's file changes")}}</h2>
+  <p>{{tr('Files are put back the way this run found them. Files changed since this run are left as they are.')}}</p>
+  <ul>{% for row in restore %}<li><code>{{row.path}}</code> · {{steps[row.step]}}</li>{% endfor %}</ul>
+  {% if actionable %}<form method="post" action="{{url_for('restore_run_files',rid=run.id)}}"><button>{{tr('Undo file changes')}}</button></form>{% endif %}
+</section>
+{% endif %}
 <section aria-labelledby="run-input-files">
   <h2 id="run-input-files">{{tr('Input file versions')}}</h2>
   {% if run.input_manifest_captured %}
