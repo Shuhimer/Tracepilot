@@ -137,7 +137,7 @@ turns.addEventListener('submit', async event => {
 });
 const viewport=document.querySelector('#chat-scroll');
 const jump=document.querySelector('#jump-latest');
-let older=turns.dataset.older==='1', newer=false, following=true;
+let older=turns.dataset.older==='1', newer=turns.dataset.newer==='1', following=!newer;
 let loading=false, navigation=0;
 let pinnedTop=0;
 const atBottom=()=>viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<=24;
@@ -217,7 +217,10 @@ if(workbench.classList.contains('session-chat')){
   const target=/^#question-([a-f0-9-]{36})$/.exec(location.hash)?.[1];
   if(target && !document.getElementById('question-'+target)) openWindow(target);
   else if(target){following=false;document.getElementById('question-'+target).scrollIntoView({block:'center'});syncJump();}
-  else stick();
+  else if(newer){
+    turns.lastElementChild?.scrollIntoView({block:'center'});
+    syncJump();
+  }else stick();
   const resize=new ResizeObserver(()=>{
     stick();
     if(older && !loading && viewport.clientHeight && viewport.scrollHeight<=viewport.clientHeight){
@@ -232,8 +235,10 @@ function attention(text){
   if(!document.title.startsWith('● ')) document.title='● '+document.title;
   if(!('Notification' in window) || Notification.permission!=='granted') return;
   const chat=document.querySelector('.chat-heading h1')?.textContent.trim();
-  const note=new Notification(text,{body:chat||'',tag:'tracepilot:'+location.pathname});
-  note.onclick=()=>{window.focus();note.close();};
+  try{
+    const note=new Notification(text,{body:chat||'',tag:'tracepilot:'+location.pathname});
+    note.onclick=()=>{window.focus();note.close();};
+  }catch{/* Some mobile browsers only support service worker notifications. */}
 }
 function announce(turn,latest){
   if(!document.hidden) return;
@@ -365,4 +370,9 @@ if(titleDialog){
     titleDialog.querySelector('input').select();
   };
   document.querySelector('#cancel-title').onclick=()=>titleDialog.close();
+}
+const shareDialog=document.querySelector('#share-dialog');
+if(shareDialog){
+  document.querySelector('#open-share').onclick=()=>shareDialog.showModal();
+  document.querySelector('#cancel-share').onclick=()=>shareDialog.close();
 }

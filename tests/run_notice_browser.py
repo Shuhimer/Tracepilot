@@ -29,6 +29,9 @@ def main():
                          for _ in range(2))
         chat, other = (c.execute("INSERT INTO analysis_session(owner_id,storage_id,title) VALUES ('alice',%s,'Sales check') RETURNING id",
                                  (storage,)).fetchone()["id"] for storage in (first, second))
+        expired = c.execute("""INSERT INTO analysis_session(owner_id,storage_id,expires_at)
+            VALUES ('alice',%s,now()-interval '1 hour') RETURNING id""", (first,)).fetchone()["id"]
+        run(c, first, expired, "queued", 5)
         running = run(c, first, chat, "running", 4)
         waiting = run(c, first, chat, "queued", 3)
         elsewhere = run(c, second, other, "queued", 2)
@@ -40,11 +43,17 @@ def main():
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(f"{host}/sessions/{chat}")
-        # One run per workspace starts at a time, oldest first, so earlier work everywhere counts.
+        page.goto(f"{host}/jobs")
+        page.locator(f'a[href$="#run-{waiting}"]').click()
+        expect(page.locator(f"#run-{waiting}")).to_be_visible()
+        expect(page.locator("#jump-latest")).to_be_visible()
+        page.locator("#jump-latest").click()
+        expect(page.locator(f"#run-{last}")).to_be_visible()
+        # Busy workspaces cannot compete for another slot.
         expect(page.locator(f"#run-{waiting} .run-status")).to_contain_text("1 ahead")
         expect(page.locator(f"#run-{last} .run-status")).to_contain_text("3 ahead")
         page.goto(f"{host}/sessions/{other}")
-        expect(page.locator(f"#run-{elsewhere} .run-status")).to_contain_text("1 ahead")
+        expect(page.locator(f"#run-{elsewhere} .run-status")).not_to_contain_text("ahead")
 
         page.goto(f"{host}/sessions/{chat}")
         offer = page.get_by_role("button", name="Notify me when it finishes")

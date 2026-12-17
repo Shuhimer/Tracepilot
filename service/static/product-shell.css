@@ -92,3 +92,16 @@
   #account-panel nav a,#account-panel select,#mobile-navigation .app-nav :is(a,button) {min-height:44px}
   .app-header .area-name {font-size:12px;padding-left:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
+
+.app-nav .history .needs-reply {
+  color:var(--accent);
+  font-weight:600;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  line-height:1.45;
+}
+.app-nav:has(.history a[aria-current])>a.nav-chats[aria-current]:not(:hover) {
+  background:transparent;
+  color:var(--ink);
+  box-shadow:none;
+}

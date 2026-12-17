@@ -23,7 +23,7 @@ body{font-family:var(--font-ui)}
 .upload-box{display:grid;gap:10px;padding:16px;border:1px dashed var(--line);border-radius:12px}
 .upload-choices{display:flex;gap:8px;flex-wrap:wrap}.upload-choices label{position:relative;border:1px solid var(--line);border-radius:8px;padding:6px 14px;cursor:pointer}
 .upload-choices input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.upload-choices label:focus-within{outline:2px solid var(--accent)}
-.upload-box>button{justify-self:start}#chat-upload{width:min(42rem,94vw);overflow-wrap:anywhere}#chat-upload>button{margin-top:12px}
+.upload-box>button{justify-self:start}#chat-upload{width:min(42rem,94vw);overflow-wrap:anywhere}
 @media(max-width:720px){
  #compose-keys{display:none}.welcome{margin:12vh auto 22px}
 }

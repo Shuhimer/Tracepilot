@@ -14,7 +14,7 @@
 
 #compose .message-entry {
   min-width: 0;
-  border: 1px solid var(--input-line);
+  border: 1px solid light-dark(#c7ccd3,#52555c);
   border-radius: 16px;
   background: var(--input);
   box-shadow: 0 2px 8px light-dark(#182a4010,#0002);
@@ -128,6 +128,8 @@
   #compose .message-actions:has(#live-mode:not([hidden])) { flex-wrap: wrap; }
   #compose .message-delivery:has(#live-mode:not([hidden])) { width: 100%; }
   #compose #live-mode { max-width: 75%; }
+}
+@container composer (max-width: 28rem) {
   #compose .prompt-options .composer-choice:not(:first-child) {
     position: relative;
     justify-content: center;
@@ -152,3 +154,48 @@
 @container composer (max-width: 18rem) {
   #compose .message-actions { flex-wrap: wrap; }
 }
+
+#chat-workbench #compose textarea::placeholder {
+  color:light-dark(#666d78,#b5bac3);
+  opacity:1;
+}
+#compose #show-upload {background:var(--soft);color:var(--ink)}
+#compose #show-upload:hover {color:var(--accent);background:var(--selected)}
+#compose .message-actions {gap:4px}
+#compose .prompt-options .composer-choice:first-child {
+  background:var(--panel);
+  border-radius:8px;
+  padding-inline:8px 4px;
+}
+@container composer (max-width:24rem) {
+  #compose .message-actions {gap:1px}
+  #compose .prompt-options .composer-choice:first-child {padding-inline:2px}
+  #compose .composer-choice:first-child svg {display:none}
+}
+
+#chat-upload header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:16px;
+}
+#chat-upload h2 {font-size:1.25rem;margin:0}
+#chat-upload #dismiss-upload {
+  margin:0;
+  padding:0;
+  width:36px;
+  height:36px;
+  border:0;
+  background:transparent;
+  color:var(--ink);
+  font-size:1.35rem;
+}
+#chat-upload #dismiss-upload:hover {background:var(--soft)}
+#chat-upload .upload-box {grid-template-columns:minmax(0,1fr)}
+#chat-upload .upload-target {margin:0 0 6px;font-size:var(--text-control)}
+#chat-upload .upload-actions {justify-content:end;border-top:1px solid var(--line);padding-top:12px}
+#chat-upload .upload-actions [type=submit] {order:1}
+#chat-upload .upload-message {font-size:var(--text-label)}
+#apply-tools {background:var(--button);color:var(--on-button)}
+#apply-tools:hover {background:var(--button-hover)}

@@ -12,11 +12,12 @@
   });
 })();
 
-document.addEventListener('DOMContentLoaded', () => {
-  const times = document.querySelectorAll('time[data-local-time]');
+window.tpFormatTimes = (root) => {
+  const times = root.querySelectorAll('time[data-local-time]');
   if (!times.length) return;
   const format = new Intl.DateTimeFormat(document.documentElement.lang, {
     year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZoneName:'short'
   });
   for (const time of times) time.textContent = format.format(new Date(time.dateTime));
-});
+};
+document.addEventListener('DOMContentLoaded', () => window.tpFormatTimes(document));

@@ -39,7 +39,9 @@ viewers = load_viewers(os.environ, administrators)
 
 branches.init_app(app, db, lambda c, storage: selected_tools(c, storage))
 system_settings.init_app(app, db)
-from . import runtime_diagnostics, connection_policy
+from . import runtime_diagnostics, connection_policy, audit_history, active_jobs
+audit_history.init_app(app, db)
+active_jobs.init_app(app, db)
 connection_policy.init_app(app)
 runtime_diagnostics.init_app(app, db)
 runtime_profiles.init_app(app, db)
@@ -171,7 +173,7 @@ def role_labels():
 
 @app.context_processor
 def page_sidebar():
-    if request.endpoint not in {"explore","published","workspace_memory"}: return {}
+    if request.endpoint not in {"explore","published","workspace_memory","active_jobs","admin_audit"}: return {}
     with db() as c:
         return {"sidebar_spaces":visible_stores(c),
                 "sessions":recent_sessions(c)}
@@ -276,6 +278,14 @@ def audit(c,storage,action,target=None,**detail):
         SELECT id,name,%s,%s,%s,%s FROM personal_storage WHERE id=%s""",(g.owner,action,target,Jsonb(detail),storage))
 
 
+def revoke_chat_shares(c,sid,member):
+    revoked=c.execute("""UPDATE analysis_session SET shared_at=NULL
+        WHERE storage_id=%s AND owner_id=%s AND shared_at IS NOT NULL RETURNING id,title""",
+        (sid,member)).fetchall()
+    for chat in revoked:
+        audit(c,sid,"chat_unshared",str(chat["id"]),title=chat["title"])
+
+
 @app.post("/storage/<uuid:sid>/sharing")
 def share_workspace(sid):
     member=request.form.get("member","").strip()
@@ -296,6 +306,9 @@ def share_workspace(sid):
                          DO UPDATE SET role=excluded.role""",(sid,member,role))
             if previous is None: audit(c,sid,"member_added",member,role=role)
             elif previous!=role: audit(c,sid,"role_changed",member,before=previous,role=role)
+        # Also clear dormant shares left by older releases before granting access again.
+        if role not in EDITORS or previous not in EDITORS:
+            revoke_chat_shares(c,sid,member)
         if role not in ("editor","admin"):
             c.execute("""UPDATE analysis_run r SET access_revoked=true,
                 status=CASE WHEN status='queued' THEN 'canceled' ELSE status END,
@@ -318,25 +331,17 @@ def transfer_workspace(sid):
         if store["is_personal_default"]: abort(400)
         if request.form.get("confirm_name")!=store["name"]:
             abort(400,description=tr("Enter the exact workspace name to confirm the transfer."))
-        if not valid_id(member) or not c.execute("""DELETE FROM workspace_share WHERE storage_id=%s AND member_id=%s
-                RETURNING member_id""",(sid,member)).fetchone():
+        if not valid_id(member) or lookup_user(directory_provider,g.owner,member) is None:
             abort(400)
+        grant=c.execute("""DELETE FROM workspace_share WHERE storage_id=%s AND member_id=%s
+                RETURNING role""",(sid,member)).fetchone()
+        if not grant: abort(400)
+        if grant["role"] not in EDITORS:
+            revoke_chat_shares(c,sid,member)
         c.execute("UPDATE personal_storage SET owner_id=%s WHERE id=%s",(member,sid))
         c.execute("INSERT INTO workspace_share VALUES (%s,%s,'admin')",(sid,store["owner_id"]))
         audit(c,sid,"ownership_transferred",member,before=store["owner_id"])
     return redirect(url_for("explore",sid=sid,panel="sharing",_anchor="sharing"),code=303)
-
-
-@app.get("/admin/audit")
-def admin_audit():
-    if not g.is_admin: abort(403)
-    query=request.args.get("q","").strip()[:200]
-    if "\x00" in query: abort(400)
-    with db() as c:
-        events=c.execute("""SELECT w.*,EXISTS(SELECT FROM personal_storage s WHERE s.id=w.storage_id) AS live FROM workspace_audit w
-            WHERE %s='' OR strpos(lower(w.workspace_name||' '||w.actor||' '||coalesce(w.target,'')||' '||coalesce(w.detail->>'title','')),lower(%s))>0
-            ORDER BY w.created_at DESC,w.id DESC LIMIT 201""",(query,query)).fetchall()
-    return render_template("admin_audit.html",events=events[:200],more=len(events)>200,query=query)
 
 
 @app.get("/admin/storage")
@@ -368,7 +373,14 @@ def render_admin_storage(query,inactive_days,cleanup_result=None):
             WHERE (%s::int IS NULL OR t.last_active_at<=now()-make_interval(days=>%s))
             GROUP BY s.id,t.last_active_at
             UNION ALL SELECT id,name,owner_id,0,0,true,NULL FROM workspace_deletion
-            ) stores WHERE (strpos(lower(name),lower(%s))>0 OR strpos(lower(owner_id),lower(%s))>0)
+            ) stores CROSS JOIN LATERAL (
+                SELECT count(*) AS retained_versions, coalesce(sum(v.size_bytes),0) AS retained_bytes
+                FROM (SELECT i.blob,max(i.size_bytes) AS size_bytes
+                    FROM analysis_run r JOIN run_input_file i ON i.run_id=r.id
+                    WHERE r.storage_id=stores.id AND i.blob IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM workspace_file w WHERE w.storage_id=stores.id AND w.blob=i.blob)
+                    GROUP BY i.blob) v
+            ) retained WHERE (strpos(lower(name),lower(%s))>0 OR strpos(lower(owner_id),lower(%s))>0)
             ORDER BY CASE WHEN %s::int IS NOT NULL THEN last_active_at END NULLS LAST,owner_id,name,id""",
                          (inactive_days,inactive_days,query,query,inactive_days)).fetchall()
     if inactive_days:
@@ -533,8 +545,13 @@ def explore(sid):
         grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"] in MANAGERS or g.is_admin else []
         history=c.execute("""SELECT action,actor,target,detail,created_at FROM workspace_audit WHERE storage_id=%s
             ORDER BY created_at DESC,id DESC LIMIT 20""",(sid,)).fetchall() if store["role"] in MANAGERS or g.is_admin else []
+        chat_query=request.args.get("chat_search","").strip()[:200]
+        chat_page=request.args.get("chat_page",1,type=int)
+        if not 1<=chat_page<=1000000 or chr(0) in chat_query: abort(400)
         shared_chats=c.execute("""SELECT id,title,owner_id,shared_at FROM authorized_session
-            WHERE storage_id=%s AND shared_at IS NOT NULL AND expires_at>now() ORDER BY shared_at DESC,id LIMIT 50""",(sid,)).fetchall()
+            WHERE storage_id=%s AND shared_at IS NOT NULL AND expires_at>now()
+              AND strpos(lower(coalesce(title,'')||' '||owner_id),lower(%s))>0
+            ORDER BY shared_at DESC,id LIMIT 51 OFFSET %s""",(sid,chat_query,50*(chat_page-1))).fetchall()
         query=request.args.get("find","").strip()[:1024]
         matches=matching_files(c,sid,query) if query else []
         rows=c.execute("SELECT path,size_bytes FROM workspace_file WHERE storage_id=%s AND starts_with(path,%s) ORDER BY path",(sid,prefix)).fetchall()
@@ -551,7 +568,8 @@ def explore(sid):
         else: files.append(dict(row,name=name))
     for grant, profile in zip(grants, directory_profiles(grant["member_id"] for grant in grants)):
         grant.update(name=profile.name, department=profile.department)
-    return render_template("files.html",store=store,current=store,grants=grants,shared_chats=shared_chats,history=history,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
+    return render_template("files.html",store=store,current=store,grants=grants,shared_chats=shared_chats[:50],chat_more=len(shared_chats)>50,
+                           chat_query=chat_query,chat_page=chat_page,history=history,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
 def open_manifest_file(sid,row):
@@ -1196,7 +1214,8 @@ def restore_run_files(rid):
         writable(c,row["storage_id"])
         run=authorized_file_run(c,rid)
         if run["status"]!="succeeded": abort(404)
-        steps=run_revert.plan(c,rid,run["storage_id"])
+        selected=set(request.form.getlist("path")) if request.form else None
+        steps=run_revert.plan(c,rid,run["storage_id"],selected=selected)
         restored=run_revert.apply(c,run["storage_id"],steps)
         if restored:
             audit(c,run["storage_id"],"files_restored",str(rid),restored=restored,skipped=len(steps)-restored)
@@ -1337,15 +1356,23 @@ def add_run_lifecycle(c, runs):
         else:
             queue_reason = "awaiting_admission"
 
-    # Requests ahead: earlier work in the same workspace, plus other workspaces whose oldest
-    # waiting request is older, since the controller starts one run per workspace, oldest first.
+    # Match claim_analysis: only the oldest unexpired request in each idle
+    # workspace can compete. Earlier work in this workspace also blocks us.
     queued = [run["id"] for run in runs if run["status"] == "queued"]
-    ahead = {row["id"]: row["ahead"] for row in c.execute("""SELECT q.id,
-        (SELECT count(*) FROM analysis_run o WHERE o.storage_id=q.storage_id AND o.status IN ('queued','running')
-            AND (o.created_at,o.id)<(q.created_at,q.id)) +
-        (SELECT count(DISTINCT o.storage_id) FROM analysis_run o WHERE o.storage_id<>q.storage_id AND o.status='queued'
-            AND (o.created_at,o.id)<(q.created_at,q.id)) AS ahead
-        FROM analysis_run q WHERE q.id=ANY(%s::uuid[])""", (queued,))} if queued else {}
+    ahead = {row["id"]: row["ahead"] for row in c.execute("""WITH waiting AS (
+        SELECT o.id,o.storage_id,o.created_at FROM analysis_run o
+        JOIN analysis_session a ON a.id=o.session_id WHERE o.status='queued' AND a.expires_at>now()
+    ), busy AS (
+        SELECT storage_id FROM analysis_run WHERE status='running'
+    ), ready AS (
+        SELECT DISTINCT ON (storage_id) storage_id,created_at,id FROM waiting w
+        WHERE NOT EXISTS (SELECT FROM busy WHERE storage_id=w.storage_id)
+        ORDER BY storage_id,created_at,id
+    )
+    SELECT q.id, (SELECT count(*) FROM busy WHERE storage_id=q.storage_id) +
+        (SELECT count(*) FROM waiting w WHERE w.storage_id=q.storage_id AND (w.created_at,w.id)<(q.created_at,q.id)) +
+        (SELECT count(*) FROM ready r WHERE r.storage_id<>q.storage_id AND (r.created_at,r.id)<(q.created_at,q.id)) AS ahead
+    FROM waiting q WHERE q.id=ANY(%s::uuid[])""", (queued,))} if queued else {}
 
     for run in runs:
         status = run["status"]
@@ -1405,6 +1432,11 @@ def conversation(sid):
         more=len(runs)>20
         if "active" not in request.args: runs=runs[:20]
         if ordering=="DESC": runs.reverse()
+        has_newer=False
+        if direction=="around" and request.args.get("fragment")!="1":
+            if not runs: abort(404)
+            has_newer=bool(c.execute("""SELECT 1 FROM analysis_run WHERE session_id=%s
+                AND (created_at,id)>(%s,%s) LIMIT 1""",(sid,runs[-1]["created_at"],cursor)).fetchone())
         if request.args.get("fragment")!="1":
             labels,defaults=catalog.available(c,g.owner)
             session.update(branches.lineage(c,session,g.owner))
@@ -1448,7 +1480,7 @@ def conversation(sid):
             record_workspace_access(c,current)
     if request.args.get("fragment")=="1":
         return render_template("turns.html",runs=runs,session=session),200,{"X-More-Turns":str(int(more))}
-    return render_template("session.html", session=session, more=more, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"],draft=draft,notice=notice)
+    return render_template("session.html", session=session, more=more, has_newer=has_newer, current=current, stores=stores, sessions=sessions, runs=runs, key=uuid4(), catalog=labels,defaults=defaults,default_model=defaults["model"],draft=draft,notice=notice)
 
 
 @app.post("/sessions/<uuid:sid>/share")
@@ -1457,6 +1489,9 @@ def share_conversation(sid):
     shared=request.form.get("shared")
     if shared not in ("0","1"): abort(400)
     with db() as c:
+        # Serialize changes with membership revocation, locking the workspace first.
+        c.execute("""SELECT s.id FROM personal_storage s JOIN analysis_session a ON a.storage_id=s.id
+                     WHERE a.id=%s AND a.owner_id=%s FOR SHARE OF s""",(sid,g.owner))
         before=c.execute("""SELECT storage_id,title,shared_at IS NOT NULL AS shared FROM authorized_session
             WHERE id=%s AND owner_id=%s AND expires_at>now() FOR UPDATE""",(sid,g.owner)).fetchone()
         if not before: abort(404)
@@ -1476,13 +1511,19 @@ def shared_conversation(sid):
         if not session: abort(404)
         if session["owner_id"]==g.owner: return redirect(url_for("conversation",sid=sid))
         store=accessible_storage(c,session["storage_id"],read_lock=True)
+        around=request.args.get("around",type=UUID)
+        if "around" in request.args and not around: abort(400)
         runs=c.execute("""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
             started_at,worker_started_at,execution_started_at,finalizing_at,finished_at,statement_timestamp() AS observed_at,
             pending_transcript IS NOT NULL AS result_staged,
             status='queued' AND EXISTS(SELECT FROM analysis_run busy WHERE busy.storage_id=r.storage_id AND busy.status='running') AS workspace_busy,
             EXISTS(SELECT FROM analysis_run reply WHERE reply.session_id=r.session_id AND reply.request_key=r.id) AS answered
-            FROM analysis_run r WHERE session_id=%s ORDER BY created_at DESC,id DESC LIMIT 101""",(sid,)).fetchall()
+            FROM analysis_run r WHERE session_id=%s AND (%s::uuid IS NULL OR (created_at,id)<=(
+                SELECT created_at,id FROM analysis_run WHERE session_id=%s AND id=%s))
+            ORDER BY created_at DESC,id DESC LIMIT 101""",(sid,around,sid,around)).fetchall()
         more=len(runs)>100
+        if around and not runs: abort(404)
+        earlier=runs[100]["id"] if more else None
         runs=runs[:100][::-1]
         previews_by_run,events_by_run={},{}
         if runs:
@@ -1508,7 +1549,7 @@ def shared_conversation(sid):
         record_workspace_access(c,store)
     notice=tr("This turn cannot be branched because its saved conversation history is incomplete.") \
         if request.args.get("notice")=="branch-unavailable" else None
-    return render_template("shared_session.html",session=session,current=store,runs=runs,more=more,readonly=True,notice=notice)
+    return render_template("shared_session.html",session=session,current=store,runs=runs,earlier=earlier,around=around,readonly=True,notice=notice)
 
 
 @app.post("/sessions/<uuid:sid>/keep")

@@ -2,15 +2,13 @@
 {% set editable=store.role in ("owner","admin","editor") %}{% set manager=store.role in ("owner","admin") %}{% set can_delete=editable or g.is_admin %}
 <div class="explorer-head"><h1>{{store.name}}</h1>{% if store.role %}<small class="role-badge">{{ role_name(store.role) }}</small>{% endif %}{% if site_role() %}<small class="role-badge">{{ site_role() }}</small>{% endif %}<div class="explorer-head-actions">
 {% if editable %}<a href="{{ url_for('workspace_memory', sid=store.id) }}">{{ tr('Workspace memory') }}</a><form method="post" action="/sessions"><input type="hidden" name="storage" value="{{store.id}}"><button>{{ tr('New chat in this space') }}</button></form>{% endif %}</div></div>
-{% if shared_chats %}<details class="workspace-sharing shared-chats" open><summary>{{ tr('Shared chats') }} <small>{{ shared_chats|length }}</small></summary><ul>
-{% for chat in shared_chats %}<li><a href="{{ url_for('conversation',sid=chat.id) if chat.owner_id==g.owner else url_for('shared_conversation',sid=chat.id) }}">{{ chat.title or tr('New chat') }}</a> <small>{{ chat.owner_id }} · <time data-local-time datetime="{{ chat.shared_at.isoformat() }}">{{ chat.shared_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></li>{% endfor %}</ul></details>{% endif %}
 <div class="workspace-controls">
 {% if manager or g.is_admin %}<details class="workspace-sharing" {% if request.args.get('panel')=='settings' %}open{% endif %}><summary>{{ tr('Workspace settings') }}</summary>
 <div class="toolbar">{% if manager %}<a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Clean up unreferenced files') }}</a>{% endif %}
 {% if manager %}<button type="button" class="workspace-remove" data-return-to="{{ url_for('home', view='files') }}" aria-haspopup="dialog" data-url="{{url_for('delete_owned_storage',sid=store.id)}}" data-name="{{store.name}}" data-owner="{{store.owner_id}}">{{tr('Delete workspace')}}</button>{% endif %}</div>
 {% if (store.role=='owner' or g.is_admin) and grants and not store.is_personal_default %}<details class="transfer-owner"><summary>{{ tr('Transfer ownership') }}</summary><form method="post" action="{{url_for('transfer_workspace',sid=store.id)}}">
 <p>{{ tr('The new owner gets full control of this workspace. The current owner {owner} stays as an administrator.').format(owner=store.owner_id) }}</p>
-<label>{{ tr('New owner') }} <select name="member" required>{% for grant in grants %}<option value="{{grant.member_id}}">{{grant.name or grant.member_id}} · {{ role_name(grant.role) }}</option>{% endfor %}</select></label>
+<label>{{ tr('New owner') }} <select name="member" required>{% for grant in grants %}<option value="{{grant.member_id}}">{% if grant.name and grant.name!=grant.member_id %}{{grant.name}} · {% endif %}{{grant.member_id}} · {{ role_name(grant.role) }}</option>{% endfor %}</select></label>
 <label>{{ tr('Enter the workspace name to confirm') }} <input name="confirm_name" required autocomplete="off" spellcheck="false"></label> <button>{{ tr('Transfer ownership') }}</button></form></details>{% endif %}
 {% if manager and not g.is_admin %}<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_owned_storage',sid=store.id)}}">
 <label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details>{% endif %}
@@ -33,6 +31,16 @@
 </li>{% else %}<li>{{ tr('No one else has access yet.') }}</li>{% endfor %}</ul>
 {% if history %}<h2>{{ tr('Recent changes') }}</h2><ul class="access-history">{% for e in history %}<li>{{ audit_line(e) }} <small><time data-local-time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></li>{% endfor %}</ul>{% endif %}</details>
 {% elif store.role %}<span>{{ tr('Owner') }} · {{store.owner_id}}</span>{% endif %}
+{% if shared_chats or chat_query or chat_page>1 %}<details id="shared-chats" class="workspace-sharing shared-chats"{% if 'chat_search' in request.args or 'chat_page' in request.args %} open{% endif %}><summary>{{ tr('Shared chats') }}</summary>
+<form class="toolbar" method="get" action="#shared-chats">
+<input type="hidden" name="folder" value="{{folder}}"><input type="hidden" name="find" value="{{query}}">
+<input type="search" name="chat_search" maxlength="200" aria-label="{{tr('Search shared chats')}}" placeholder="{{tr('Search shared chats')}}" value="{{chat_query}}">
+<button>{{tr('Search')}}</button></form><ul>
+{% for chat in shared_chats %}<li><a href="{{ url_for('conversation',sid=chat.id) if chat.owner_id==g.owner else url_for('shared_conversation',sid=chat.id) }}">{{ chat.title or tr('New chat') }}</a> <small>{{ chat.owner_id }} · <time data-local-time datetime="{{ chat.shared_at.isoformat() }}">{{ chat.shared_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></li>{% else %}<li>{{tr('No matching chats.')}}</li>{% endfor %}</ul>
+{% if chat_page>1 or chat_more %}<nav class="toolbar">
+{% for n,label in [(chat_page-1,tr('Newer chats')),(chat_page+1,tr('Older chats'))] if n>0 and (n<chat_page or chat_more) %}
+<a href="{{url_for('explore',sid=store.id,folder=folder,find=query,chat_search=chat_query,chat_page=n,_anchor='shared-chats')}}">{{label}}</a>
+{% endfor %}</nav>{% endif %}</details>{% endif %}
 <form class="explorer-search" method="get"><input type="hidden" name="folder" value="{{folder}}"><input type="search" name="find" value="{{query}}" placeholder="{{ tr('Find files in all folders') }}" aria-label="{{ tr('Search workspace files') }}"><button>{{ tr('Search') }}</button></form></div>
 {% if manager %}{% include 'workspace_delete.html' %}{% endif %}
 {% if query %}<section class="file-results"><h2>{{ tr('Search results') }}</h2>{% for path in matches %}<a class="item" href="{{url_for('explore',sid=store.id,folder=path.rpartition('/')[0],select=path.rpartition('/')[2])}}">{{path}}</a>{% else %}<p>{{ tr('No matching files.') }}</p>{% endfor %}</section>{% endif %}

@@ -57,6 +57,7 @@ def main():
         browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"),args=["--no-sandbox"])
         page=browser.new_page(http_credentials={"username":"alice","password":"pw"}, locale="ko")
         page.goto(host+loc)
+        page.get_by_text("워크스페이스 설정",exact=True).click()
         page.get_by_role("link",name="미참조 파일 정리").click()
         boxes=page.locator('[name=selected]')
         boxes.first.wait_for()

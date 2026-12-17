@@ -27,12 +27,27 @@
 {% if restore_result %}<p role="status" class="branch-notice">{{ tr('{restored} files restored · {skipped} skipped').format(restored=restore_result.restored or 0, skipped=restore_result.skipped or 0) }}</p>{% endif %}
 {% set actionable=restore|selectattr('step','in',['restore','remove'])|list %}
 {% if restore and restore|rejectattr('step','equalto','changed')|list %}
-{% set steps={'restore':tr('Restore the version from before this run'), 'remove':tr('Delete: created by this run'), 'changed':tr('Skip: changed since this run'), 'unavailable':tr('Skip: the earlier version is no longer stored')} %}
+{% set steps={'restore':tr('Restore the version from before this run'), 'remove':tr('Delete: created by this run'), 'changed':tr('Skip: changed since this run'), 'unavailable':tr('Skip: the earlier version is no longer stored'),
+              'unknown':tr('Skip: the earlier file state is unknown'), 'blocked':tr('Skip: a file or folder blocks this path')} %}
 <section aria-labelledby="run-restore">
   <h2 id="run-restore">{{tr("Undo this run's file changes")}}</h2>
   <p>{{tr('Files are put back the way this run found them. Files changed since this run are left as they are.')}}</p>
-  <ul>{% for row in restore %}<li><code>{{row.path}}</code> · {{steps[row.step]}}</li>{% endfor %}</ul>
-  {% if actionable %}<form method="post" action="{{url_for('restore_run_files',rid=run.id)}}"><button>{{tr('Undo file changes')}}</button></form>{% endif %}
+  <form method="post" action="{{url_for('restore_run_files',rid=run.id)}}">
+    <input type="hidden" name="selection" value="1">
+    {% if actionable %}<p>{{tr('Select the files to undo.')}}</p>{% endif %}
+    <ul>
+      {% for row in restore %}
+      <li>
+        {% if row.step in ('restore','remove') %}
+        <label><input type="checkbox" name="path" value="{{row.path}}" checked> <code>{{row.path}}</code> · {{steps[row.step]}}</label>
+        {% else %}
+        <code>{{row.path}}</code> · {{steps[row.step]}}
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% if actionable %}<button>{{tr('Undo file changes')}}</button>{% endif %}
+  </form>
 </section>
 {% endif %}
 <section aria-labelledby="run-input-files">

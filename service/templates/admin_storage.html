@@ -2,25 +2,30 @@
 {% block title %}{{ tr('Manage all storage') }}{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="/static/admin-activity.css">
-<div class="management-page admin-storage"><h1>{{ tr('Manage all storage') }}</h1>
-<form method="get" class="storage-search"><label>{{ tr('Owner or storage name ') }}<input type="search" name="q" value="{{query}}"></label><label>{{ tr('Inactive for at least (days)') }}<input type="number" name="inactive_days" min="1" max="999999" step="1" value="{{ inactive_days if inactive_days is not none else '' }}" placeholder="{{ tr('All workspaces') }}"></label><button>{{ tr('Search') }}</button></form>
-{% if not inactive_days %}<p>{{ tr('Enter an inactivity period to review workspaces for bulk deletion.') }}</p>{% endif %}
+<div class="management-page admin-storage"><h1 id="storage-title">{{ tr('Manage all storage') }}</h1>
+<form method="get" role="search" class="storage-search"><label>{{ tr('Owner or storage name ') }}<input type="search" name="q" value="{{query}}"></label><label>{{ tr('Inactive for at least (days)') }}<input type="number" name="inactive_days" {% if not inactive_days %}aria-describedby="inactivity-hint"{% endif %} min="1" max="999999" step="1" value="{{ inactive_days if inactive_days is not none else '' }}" placeholder="{{ tr('All workspaces') }}"></label><button>{{ tr('Search') }}</button></form>
+{% if not inactive_days %}<p id="inactivity-hint">{{ tr('Enter an inactivity period to review workspaces for bulk deletion.') }}</p>{% endif %}
 {% if cleanup_result %}<section class="cleanup-results" aria-labelledby="cleanup-results-title"><h2 id="cleanup-results-title">{{ tr('Cleanup results') }}</h2><p>{{ tr('Removed') }}: {{ cleanup_result.removed }} · {{ tr('Skipped') }}: {{ cleanup_result.skipped }} · {{ tr('Failed') }}: {{ cleanup_result.failed }}</p><ul>{% for item in cleanup_result['items'] %}<li><strong>{{ item.name }}</strong> ({{ item.owner_id }}): {% if item.status == 'deleted' %}{{ tr('Deleted') }}{% elif item.status == 'busy' %}{{ tr('Skipped: workspace is busy') }}{% elif item.status == 'changed' %}{{ tr('Skipped: workspace changed or became active') }}{% elif item.status == 'missing' %}{{ tr('Skipped: workspace no longer exists') }}{% elif item.status == 'protected' %}{{ tr('Skipped: workspace is protected or no longer inactive') }}{% else %}{{ tr('Cleanup failed') }}{% endif %}</li>{% endfor %}</ul></section>{% endif %}
 <form id="bulk-cleanup" method="post" action="{{ url_for('delete_inactive_storage') }}">
 <input type="hidden" name="inactive_days" value="{{ inactive_days if inactive_days is not none else '' }}"><input type="hidden" name="q" value="{{ query }}"><input type="hidden" name="confirm" value="delete">
 {% if inactive_days %}<div class="bulk-actions"><label><input type="checkbox" id="select-all-visible"> {{ tr('Select all visible') }}</label><button type="button" id="bulk-open" aria-haspopup="dialog" disabled>{{ tr('Delete selected workspaces') }}</button><span id="selection-count" aria-live="polite">{{ tr('No workspaces selected') }}</span></div>{% endif %}
-<section class="scroll"><table><thead><tr>
-{% if inactive_days %}<th scope="col">{{ tr('Select') }}</th>{% endif %}<th scope="col">{{ tr('Owner') }}</th><th scope="col">{{ tr('Workspace') }}</th><th scope="col">{{ tr('Last activity') }}</th><th scope="col">{{ tr('Files') }}</th><th scope="col">{{ tr('File size') }}</th><th scope="col">{{ tr('Actions') }}</th></tr></thead>
+<section class="scroll" tabindex="0" aria-labelledby="storage-title"><table aria-describedby="retention-hint"><thead><tr>
+{% if inactive_days %}<th scope="col">{{ tr('Select') }}</th>{% endif %}<th scope="col">{{ tr('Owner') }}</th><th scope="col">{{ tr('Workspace') }}</th><th scope="col">{{ tr('Last activity') }}</th><th scope="col">{{ tr('Files') }}</th><th scope="col">{{ tr('File size') }}</th>
+<th scope="col">{{ tr('Retained versions') }}</th><th scope="col">{{ tr('Retained size') }}</th>
+<th scope="col">{{ tr('Actions') }}</th></tr></thead>
 <tbody>{% for s in stores %}<tr>
 {% if inactive_days %}<td data-label="{{ tr('Select') }}">{% if s.cleanup_selection %}<label class="selection-label"><input type="checkbox" name="selected" value="{{ s.cleanup_selection }}"> <span>{{ tr('Select workspace') }}: {{ s.name }} ({{ s.owner_id }})</span></label>{% else %}—{% endif %}</td>{% endif %}
 <td data-label="{{ tr('Owner') }}">{{s.owner_id}}</td>
 <td data-label="{{ tr('Workspace') }}">{% if s.deletion_pending %}{{s.name}} <small>{{ tr('Cleanup pending') }}</small>{% else %}<a href="{{url_for('explore',sid=s.id)}}">{{s.name}}</a>{% endif %}</td>
 <td data-label="{{ tr('Last activity') }}">{% if s.last_active_at %}<time data-local-time datetime="{{ s.last_active_at.isoformat() }}">{{ s.last_active_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>{% else %}{{ tr('Unknown') }}{% endif %}</td>
 <td data-label="{{ tr('Files') }}">{{ '—' if s.deletion_pending else s.files }}</td><td data-label="{{ tr('File size') }}">{{ '—' if s.deletion_pending else s.bytes|filesizeformat(true) }}</td>
-<td><button type="button" class="workspace-remove" aria-haspopup="dialog"
+<td data-label="{{ tr('Retained versions') }}">{{ '—' if s.deletion_pending else s.retained_versions }}</td>
+<td data-label="{{ tr('Retained size') }}">{{ '—' if s.deletion_pending else s.retained_bytes|filesizeformat(true) }}</td>
+<td><button type="button" class="workspace-remove" aria-label="{{ tr('Retry cleanup') if s.deletion_pending else tr('Delete') }} · {{s.name}} ({{s.owner_id}})" aria-haspopup="dialog"
  data-return-to="{{url_for('admin_storage',q=query or none,inactive_days=inactive_days)}}" data-pending="{{1 if s.deletion_pending else 0}}" data-url="{{url_for('delete_storage',sid=s.id)}}" data-name="{{s.name}}" data-owner="{{s.owner_id}}">{{ tr('Retry cleanup') if s.deletion_pending else tr('Delete') }}</button></td>
 </tr>{% endfor %}</tbody></table>
 {% if not stores %}<p>{{ tr('No storage to display.') }}</p>{% endif %}</section>
+<p id="retention-hint">{{ tr('Retained versions are previous file versions kept as run inputs. Each is counted once, excluding current files.') }}</p>
 </form>
 <dialog id="bulk-confirm" aria-labelledby="bulk-confirm-title"><h2 id="bulk-confirm-title">{{ tr('Delete selected workspaces') }}</h2><p>{{ tr('This permanently removes workspace files, chats, sharing permissions and linked published reports.') }}</p><p id="bulk-confirm-count"></p><label>{{ tr('Enter the number of selected workspaces to confirm') }}<input id="bulk-count-input" type="text" inputmode="numeric" autocomplete="off"></label><footer><button type="button" data-cancel>{{ tr('Cancel') }}</button><button type="button" data-submit disabled>{{ tr('Delete selected workspaces') }}</button></footer></dialog>
 {% include 'workspace_delete.html' %}

@@ -26,9 +26,9 @@
 <button>{{ tr('Create workspace') }}</button></form></section>
 {% include 'workspace_delete.html' %}{% endif %}
 {% if view in ('home','chats') %}<section id="session-list"><h2>{{tr('Recent chats') if view=='home' else tr('All chats')}}</h2>
-{% for s in sessions %}<a class="item" data-status="{{s.status}}" href="{{url_for('conversation',sid=s.id)}}"><span>{{s.topic or tr('New chat')}}<small>{{tr('Needs my answer') if s.id in pending_sessions else {'running':tr('Running'),'queued':tr('Queued'),'succeeded':tr('Ready to review'),'failed':tr('Failed'),'canceled':tr('Canceled')}.get(s.status,tr('New chat'))}} · {{s.name}} · {% if s.expiring %}<strong class="expiring">{{ tr('Expires soon: {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}</strong>{% else %}{{ tr('Expires {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}{% endif %}</small></span><span aria-hidden="true">›</span></a>
+{% for s in sessions %}<a class="item" data-status="{{s.status}}" href="{{url_for('conversation',sid=s.id)}}"><span>{{s.topic or tr('New chat')}}<small>{{s.name}} · {% if s.expiring %}<strong class="expiring">{{ tr('Expires soon: {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}</strong>{% else %}{{ tr('Expires {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}{% endif %}</small></span><span class="job-state">{{tr('Needs my answer') if s.id in pending_sessions else {'running':tr('Running'),'queued':tr('Queued'),'succeeded':tr('Ready to review'),'failed':tr('Failed'),'canceled':tr('Canceled')}.get(s.status,tr('New chat'))}}</span></a>
 {% else %}<p>{{ tr('Chats started in storage will appear here.') }}</p>{% endfor %}</section>{% endif %}
-{% if view in ('home','reports') %}<section><h2>{{ tr('Published reports') }}</h2>
+{% if view in ('home','reports') %}<section class="report-list"><h2>{{icon('reports')}} {{ tr('Published reports') }}</h2>
 {% for p in pubs %}<a class="item" href="{{url_for('published',pid=p.id)}}">{{p.title}}<span aria-hidden="true">›</span></a>
 {% else %}<p>{{ tr('To publish a report, open a completed analysis in Chats, review the table and select Publish results.') }}</p>
 <a href="{{url_for('home', view='chats') if sessions else url_for('home')}}">{{ tr('Chats') if sessions else tr('New chat') }} →</a>{% endfor %}</section>{% endif %}

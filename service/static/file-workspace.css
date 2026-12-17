@@ -66,3 +66,45 @@
 .workspace-settings-link:hover {background:var(--soft);color:var(--ink)}
 .dashboard .workspace-record:has(.workspace-settings-link) {flex-wrap:nowrap}
 .dashboard .workspace-record:has(.workspace-settings-link) .item {flex:1;overflow-wrap:anywhere}
+
+/* Keep workspace tools adjacent to file search until a panel is opened. */
+.workspace-controls{margin:14px 0 4px}
+.workspace-sharing{border-radius:8px;padding:0 10px}
+.workspace-sharing>summary{padding:8px 0;font-size:var(--text-control)}
+.workspace-sharing:not([open]):hover{background:var(--soft)}
+.workspace-sharing[open]{padding:4px 14px 12px}
+.workspace-sharing[open]>summary{border-bottom:1px solid var(--line)}
+.workspace-sharing>p{color:var(--muted);font-size:var(--text-control);word-break:keep-all}
+.workspace-sharing>details{padding:6px 0}
+.workspace-sharing>details form{margin-top:8px}
+.workspace-sharing>details label{display:grid;gap:4px;max-width:30rem;margin-bottom:8px}
+.workspace-sharing>details :is(select,input){min-width:0}
+.shared-chats form input[type=search]{flex:1 1 10rem;min-width:0;max-width:26rem}
+.shared-chats ul,.access-history{list-style:none;padding:0;margin:0;max-height:40vh;overflow:auto}
+.shared-chats li,.access-history li{padding:8px 0;border-top:1px solid var(--line)}
+.shared-chats li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 12px}
+.shared-chats li a{font-weight:500;text-decoration:none}
+.shared-chats li a:hover{text-decoration:underline}
+.shared-chats li small,.access-history small{color:var(--muted)}
+.access-history small{display:block}
+.share-add .user-picker{max-width:100%}
+.share-add .user-picker-results:empty{display:none}
+.share-add .user-picker :is(input,select,label){min-width:0}
+.share-list .share-permission button:not([type]){color:var(--ink);background:var(--bg);border-color:var(--line)}
+.share-list button[value=remove]:not([type]){color:light-dark(#9e3436,#ffadad);background:transparent;border-color:var(--line)}
+.share-list .share-permission button:not([type]):enabled:hover,.share-list button[value=remove]:not([type]):enabled:hover{background:var(--soft)}
+.file-actions button:enabled:hover,.file-navigation button:enabled:hover{border-color:var(--accent)}
+@media(max-width:650px){
+ .workspace-controls{gap:6px}
+ .workspace-sharing{padding:0 7px}
+ .workspace-sharing[open]{padding-inline:10px}
+ .workspace-sharing>summary{font-size:.85rem;padding-block:10px}
+ .explorer-search{max-width:none}
+ .share-add .user-picker{width:100%}
+ .share-permission{margin-right:auto}
+ .workspace-controls :is(button,select,input),.file-actions button,.file-navigation button{min-height:40px}
+ .file-actions form{width:auto;margin:0 auto 0 0}
+ .file-navigation .crumbs{flex:1 1 10rem;padding-top:0}
+ .browser-pane .files table{min-width:0}
+ .files td,.files th{padding:8px 6px}
+}

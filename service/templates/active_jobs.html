@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('My active jobs') }}{% endblock %}
+{% block body %}
+<div class="management-page dashboard-page">
+  <header class="jobs-heading"><h1>{{ tr('My active jobs') }}</h1>
+
+    <a href="{{ url_for('active_jobs') }}">{{ tr('Refresh') }}</a></header>
+  <div class="dashboard"><section id="job-list">
+    {% for job in jobs %}
+    <a class="item" data-status="{{ job.status }}"
+       href="{{ url_for('conversation', sid=job.session_id, around=job.id, _anchor='run-'~job.id) }}">
+      <span>{{ job.prompt or job.title or tr('New chat') }}
+        <small>{{ job.name }}{% if job.title and job.title != job.prompt %} · {{ job.title }}{% endif %} ·
+          <time data-local-time datetime="{{ job.created_at.isoformat() }}">{{ job.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>
+        </small>
+      </span>
+      <span class="job-state">{{ tr('Stopping…') if job.cancel_requested else tr('Running') if job.status == 'running' else tr('Queued') }}</span>
+    </a>
+    {% else %}
+    <p>{{ tr('No queued or running jobs.') }}</p><a href="{{ url_for('home') }}">{{ tr('New chat') }} →</a>
+    {% endfor %}
+  </section></div>
+</div>
+<script defer src="/static/activity.js"></script>
+{% endblock %}

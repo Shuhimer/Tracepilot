@@ -4,6 +4,9 @@
 <a href="{{ url_for('explore',sid=session.storage_id) }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg><span>{{ session.name }}</span></a></header>
 <p class="branch-notice shared-chat-notice">{{ tr('Shared by {owner} · Read only').format(owner=session.owner_id) }}{% if runs|selectattr('can_branch')|list %} · {{ tr('Branch from a turn to continue in your own chat.') }}{% endif %}</p>
 {% if notice %}<p role="alert" class="branch-notice">{{notice}}</p>{% endif %}
-{% if more %}<p class="branch-notice">{{ tr('Only the latest 100 turns are shown.') }}</p>{% endif %}
+<nav class="toolbar">
+{% if earlier %}<a href="{{url_for('shared_conversation',sid=session.id,around=earlier)}}">{{tr('Earlier messages')}}</a>{% endif %}
+{% if around %}<a href="{{url_for('shared_conversation',sid=session.id)}}">{{tr('↓ Latest messages')}}</a>{% endif %}
+</nav>
 <div class="shared-chat"><div id="turns">{% include 'turns.html' %}</div></div>
 {% endblock %}

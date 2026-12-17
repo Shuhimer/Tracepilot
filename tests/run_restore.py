@@ -76,6 +76,46 @@ def main():
         assert "restored=0" in again.location and content("data.csv") == b"original"
         assert "Undo this run's file changes" not in unescape(client.get(details, headers=bob).get_data(as_text=True))
 
+        selective = turn("selective", writes=[("one.md", b"one"), ("two.md", b"two"), ("three.md", b"three")])
+        details = f"/runs/{selective}/files"
+        page = client.get(details, headers=bob).get_data(as_text=True)
+        assert 'name="selection"' in page and 'name="path" value="one.md" checked' in page
+        # An empty selection must never fall back to undoing every file.
+        response = client.post(details + "/restore", headers=bob, data={"selection": "1"})
+        assert "restored=0" in response.location and content("one.md") == b"one"
+        upload("two.md", b"later")
+        response = client.post(details + "/restore", headers=bob, data={"selection": "1", "path": ["one.md", "two.md"]})
+        assert "restored=1" in response.location and "skipped=1" in response.location
+        assert content("one.md") is None and content("two.md") == b"later" and content("three.md") == b"three"
+
+        # Migration 025 recorded legacy writes with no knowledge of what they replaced.
+        legacy = turn("legacy", writes=[("three.md", b"legacy update")])
+        with db() as c:
+            c.execute("DELETE FROM run_input_file WHERE run_id=%s", (legacy,))
+            c.execute("UPDATE analysis_run SET input_manifest_captured=false WHERE id=%s", (legacy,))
+            c.execute("UPDATE run_output_file SET action='written' WHERE run_id=%s", (legacy,))
+        details = f"/runs/{legacy}/files"
+        page = client.get(details, headers=bob).get_data(as_text=True)
+        assert "Skip: the earlier file state is unknown" in page and "Undo file changes" not in page
+        assert "restored=0" in client.post(details + "/restore", headers=bob).location
+        assert content("three.md") == b"legacy update"
+
+        # A deleted path can now be a directory, or lie below a new file.
+        deleted = ["a", "b", "c/file.txt", "safe.txt"]
+        for name in deleted:
+            upload(name, b"prior")
+        changed = turn("remove files", deletes=deleted)
+        upload("a/child.txt", b"child")
+        assert client.post(space + "/manage", headers=alice, data={"action": "mkdir", "name": "b"}).status_code == 302
+        upload("c", b"parent")
+        details = f"/runs/{changed}/files"
+        page = client.get(details, headers=bob).get_data(as_text=True)
+        assert page.count("Skip: a file or folder blocks this path") == 3
+        response = client.post(details + "/restore", headers=bob)
+        assert "restored=1" in response.location and "skipped=3" in response.location
+        assert all(content(name) is None for name in deleted[:3])
+        assert content("a/child.txt") == b"child" and content("c") == b"parent" and content("safe.txt") == b"prior"
+
         # A cleaned-up earlier version is reported and skipped, never replaced with something else.
         second = turn("second", writes=[("data.csv", b"second output")])
         with db() as c:

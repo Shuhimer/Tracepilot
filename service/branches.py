@@ -139,8 +139,10 @@ def copy_turns(c, sid, runs, checkpoint):
 
 def lineage(c, session, owner):
     """Visible parent and child branches; expired or deleted sessions are omitted."""
-    parent = c.execute("""SELECT a.id,a.title FROM authorized_session a
-        WHERE a.id=%s AND a.owner_id=%s AND a.expires_at>now()""", (session["parent_session_id"], owner)).fetchone() \
+    # The caller already has analysis access to the branch workspace.
+    parent = c.execute("""SELECT a.id,a.title,a.owner_id FROM authorized_session a
+        WHERE a.id=%s AND a.expires_at>now() AND (a.owner_id=%s OR
+            (a.shared_at IS NOT NULL AND a.storage_id=%s))""", (session["parent_session_id"], owner, session["storage_id"])).fetchone() \
         if session.get("parent_session_id") else None
     children = c.execute("""SELECT a.id,a.title FROM authorized_session a
         LEFT JOIN analysis_run r ON r.id=a.branched_from_run_id

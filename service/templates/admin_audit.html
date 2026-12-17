@@ -2,13 +2,20 @@
 {% block title %}{{ tr('Access history') }}{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="/static/admin-activity.css">
-<div class="management-page admin-storage"><h1>{{ tr('Access history') }}</h1>
+<div class="management-page admin-storage admin-history"><h1 id="audit-title">{{ tr('Access history') }}</h1>
 <p>{{ tr('Sharing, role, ownership, deletion and publication changes in every workspace, newest first.') }}</p>
-<form method="get" class="storage-search"><label>{{ tr('Workspace, person or item') }}<input type="search" name="q" value="{{query}}"></label><button>{{ tr('Search') }}</button></form>
-{% if events %}<section class="scroll"><table><thead><tr><th scope="col">{{ tr('Time') }}</th><th scope="col">{{ tr('Workspace') }}</th><th scope="col">{{ tr('Change') }}</th></tr></thead><tbody>
-{% for e in events %}<tr><td><time data-local-time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></td>
-<td>{% if e.live %}<a href="{{ url_for('explore', sid=e.storage_id) }}">{{ e.workspace_name }}</a>{% else %}{{ e.workspace_name }}{% endif %}</td><td>{{ audit_line(e) }}</td></tr>{% endfor %}
-</tbody></table></section>{% if more %}<p>{{ tr('Showing the latest 200 changes. Narrow the search to see older ones.') }}</p>{% endif %}
+<form method="get" role="search" class="storage-search"><label>{{ tr('Workspace, person or item') }}<input type="search" name="q" value="{{ filters.q }}" maxlength="200"></label>
+<label>{{ tr('From (UTC)') }}<input type="date" name="start" value="{{ filters.start }}"></label>
+<label>{{ tr('Through (UTC)') }}<input type="date" name="end" value="{{ filters.end }}"></label>
+<button>{{ tr('Search') }}</button><button type="submit" name="format" value="csv">{{ tr('Export CSV') }}</button></form>
+{% if events %}<section class="scroll" tabindex="0" aria-labelledby="audit-title"><table><thead><tr><th scope="col">{{ tr('Time') }}</th><th scope="col">{{ tr('Workspace') }}</th><th scope="col">{{ tr('Change') }}</th></tr></thead><tbody>
+{% for e in events %}<tr><td data-label="{{ tr('Time') }}"><time data-local-time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></td>
+<td data-label="{{ tr('Workspace') }}">{% if e.live %}<a href="{{ url_for('explore', sid=e.storage_id) }}">{{ e.workspace_name }}</a>{% else %}{{ e.workspace_name }}{% endif %}</td><td data-label="{{ tr('Change') }}"><span>{{ audit_line(e) }}</span></td></tr>{% endfor %}
+</tbody></table></section>
+<nav class="toolbar">
+{% if has_newer %}<a rel="prev" href="{{ url_for('admin_audit', after=events[0].id, **filters) }}">{{ tr('Newer changes') }}</a>{% endif %}
+{% if has_older %}<a rel="next" href="{{ url_for('admin_audit', before=events[-1].id, **filters) }}">{{ tr('Older changes') }}</a>{% endif %}
+</nav>
 {% else %}<p>{{ tr('No changes recorded.') }}</p>{% endif %}
 </div>
 {% endblock %}

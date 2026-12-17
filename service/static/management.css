@@ -267,3 +267,49 @@ dialog.guide-beside {right:410px}
 .skills-page:has(.guide-side[open]) {width:calc(100% - 410px)}
 .guide-heading .setup-guide:modal::backdrop {background:#11182766}
 #tool-dialog .guide-heading h2 {margin:0}
+
+.jobs-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+.dashboard-page .jobs-heading h1 {margin:0}
+.jobs-heading a {
+  flex:none;
+  padding:6px 12px;
+  border-radius:8px;
+  border:1px solid var(--line);
+  color:var(--ink);
+  font-size:var(--text-control);
+  text-decoration:none;
+}
+.jobs-heading a:hover {background:var(--soft)}
+.dashboard #job-list {padding:4px 16px;background:var(--bg)}
+#job-list .item:first-child {border-top:0}
+#job-list .item {padding:16px 0;text-decoration:none}
+#job-list .item small {margin-top:5px;line-height:1.6}
+:is(#job-list,#session-list) .job-state {
+  flex:none;
+  display:inline-flex;
+  gap:6px;
+  align-items:center;
+  white-space:nowrap;
+  background:var(--soft);
+  color:var(--ink);
+  border-radius:1rem;
+  padding:4px 10px;
+  font-size:var(--text-label);
+}
+:is(#job-list,#session-list) [data-status=running] .job-state {color:var(--accent);background:var(--selected)}
+.job-state::before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+#job-list>p {margin:16px 0}
+#job-list>p+a {display:inline-block;margin-bottom:16px}
+@container workspace (max-width:34rem) {
+  :is(#job-list,#session-list) .item {flex-direction:column;align-items:start}
+  :is(#job-list,#session-list) .job-state {order:-1}
+}
+
+.dashboard-page .dashboard section {background:var(--bg)}
+.dashboard-page .dashboard :is(.item,.workspace-record):hover {background:var(--panel)}
+.dashboard-page #session-list .item {text-decoration:none}
+.dashboard-page #session-list .item small {margin-top:4px}
+#session-list [data-status=failed] .job-state {color:light-dark(#a42e34,#ffb3b8);background:light-dark(#fff1f1,#41272d)}
+.dashboard-page .report-list>p {max-width:65ch;line-height:1.6}
+.report-list>p+a {display:inline-block;padding:6px 12px;border-radius:7px;background:var(--selected);text-decoration:none}
+.report-list>p+a:hover {text-decoration:underline}

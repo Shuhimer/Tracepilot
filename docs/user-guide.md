@@ -20,9 +20,13 @@ If no model is connected, ask your administrator about the shared default model 
 
 Each turn shows its current phase and elapsed time. Reopen the conversation to check on queued work, worker preparation, execution, result saving or a question waiting for your response. After a failure, use **Reuse prompt** to append the prompt to your draft and edit it before sending.
 
+Open **My active jobs** to find queued and running requests across your workspaces. Select a request to return to its turn. The queue estimate includes earlier work in the same workspace and the next eligible request from each other idle workspace if it arrived earlier.
+
 Open a result filename with a preview or download the matching version. **View file details** shows the model, reasoning setting, file versions supplied to the worker and recorded changes. If another run replaces a file, the older turn indicates the change and stops offering the original download. Older runs can have incomplete timing and file history.
 
 If a run changed files the wrong way, **Undo this run's file changes** in **View file details** puts them back the way the run found them: changed files return to their earlier version, files the run created are deleted and files it deleted come back. Files changed after the run by people or other runs are skipped and kept. Owners, administrators and members can undo while no run is working on the workspace. Earlier versions are kept by **Clean up unreferenced files** while the chat exists; once the chat expires they can be cleaned up, and a version missing from storage is listed as unavailable.
+
+Review the list and leave only the files you want to undo checked. TracePilot skips paths that conflict with a file or folder and files whose earlier state is unknown.
 
 ## Conversations and tabs
 
@@ -63,7 +67,9 @@ A saved conversation checkpoint has a 5 MB limit, including embedded image data.
 
 Type `/` to see additional commands discovered from the selected packages. The list becomes available after a worker loads those packages in the conversation. To try another approach from a completed turn, choose **Branch from here**. The new chat starts with the conversation through that turn and uses the current files in the same workspace. Changes to those files are visible to both conversations. To rephrase a question instead, choose **Edit in a new branch** under its answer: the chat is branched just before that turn (or a new linked chat starts, for the first question) and the question is placed back in the composer. A branch shows **Branched from …**, which opens the source chat at the branch point, and the source chat lists its branches. If a turn's saved history is incomplete, the chat explains that it cannot branch there.
 
-Chats are private by default. Choose **Share with workspace** above a chat to let everyone in its workspace (viewers included), site administrators and site-wide viewers read it. Shared chats appear under **Shared chats** on the workspace page, with their result files, previews and run details. Owners, administrators and members can choose **Branch from here** on a turn to continue in a chat of their own; the branch starts with their own default model and connections, not the original owner's personal connections or skills. Only the owner turns sharing on or off. **Stop sharing**, or removing a member from the workspace, ends access at once; branches already made stay with the people who made them.
+Chats are private by default. Choose **Share** above a chat, review the workspace and expiry date, then confirm with **Share with workspace** to let everyone in its workspace (viewers included), site administrators and site-wide viewers read it. Shared chats appear under **Shared chats** on the workspace page, with their result files, previews and run details. Owners, administrators and members can choose **Branch from here** on a turn to continue in a chat of their own; the branch starts with their own default model and connections, not the original owner's personal connections or skills. Only the owner turns sharing on or off. **Stop sharing**, or removing a member from the workspace, ends access at once; branches already made stay with the people who made them.
+
+Search shared chats by title or owner ID. Use **Older chats** for the next 50 chats and **Earlier messages** for older turns. Sharing ends when the chat expires or its owner loses permission to run analyses. Restoring that permission leaves sharing off.
 
 At the start of each turn, the assistant is told which workspace files were added, changed or removed since the chat's previous completed turn, for example by an upload, another chat, another member, or a branch whose source kept working. Files the chat wrote itself are not reported.
 
@@ -104,6 +110,8 @@ In **Share workspace**, search for a person, select the matching account, choose
 The owner can hand a workspace to one of its members in **Workspace settings → Transfer ownership**. After confirming with the workspace name, the chosen member becomes the owner and the former owner stays as an administrator, keeping their chats and runs; the new owner can change or remove that grant later. If the owner is unavailable, a site administrator can make the transfer from the same panel. Personal default spaces cannot be transferred.
 
 Owners and administrators see the latest 20 access changes under **Recent changes** in **Share workspace**: people added, role changes and removals, ownership transfers, renames, shared chats, published reports and undone run changes, with who made them and when. Site administrators search the full record, deleted workspaces included, in **Admin console → Access history**.
+
+Filter by UTC dates and use **Export CSV** for all matching changes across pages. The administrator workspace list also shows the count and size of historical file versions retained as run inputs, counting each stored version once and excluding current files.
 
 **Workspaces** shows the last activity in your browser’s time zone. Creating a space, opening it as a member, downloading a file, and changes to files, conversations, analyses or sharing update the time. Viewing the workspace list and background polling leave it unchanged. Owners and project administrators can open **Workspace settings**, choose **Delete workspace** and confirm its name. Shared members can see the timestamp.
 

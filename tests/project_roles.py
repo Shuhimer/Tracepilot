@@ -1,10 +1,13 @@
 """Project roles: owner, project administrator, developer, project viewer and global viewer."""
 import base64
+import csv
+import html
+import re
 import json
 import os
 import tempfile
 import uuid
-from io import BytesIO
+from io import BytesIO, StringIO
 from werkzeug.security import generate_password_hash
 
 USERS = ["alice", "bob", "carol", "dave", "erin", "operator"]
@@ -32,6 +35,13 @@ def transfer(client, owner, developer, manager, viewer, global_viewer, admin):
         assert hand(who, "carol") == 404
     assert hand(owner, "carol", name + "x") == 400
     assert hand(owner, "nobody") == 400 and hand(owner, "alice") == 400
+    # A previous directory user still has a grant, but cannot be made the owner.
+    with db() as c:
+        c.execute("INSERT INTO workspace_share VALUES (%s,'departed','viewer')", (sid,))
+    assert hand(owner, "departed") == 400
+    with db() as c:
+        assert c.execute("DELETE FROM workspace_share WHERE storage_id=%s AND member_id='departed' RETURNING role",
+                         (sid,)).fetchone()["role"] == "viewer"
     assert hand(owner, "carol") == 303
     with db() as c:
         assert c.execute("SELECT owner_id FROM personal_storage WHERE id=%s", (sid,)).fetchone()["owner_id"] == "carol"
@@ -68,6 +78,43 @@ def transfer(client, owner, developer, manager, viewer, global_viewer, admin):
         c.execute("INSERT INTO workspace_share VALUES (%s,'bob','editor') ON CONFLICT DO NOTHING", (personal["id"],))
     assert client.post(f"/storage/{personal['id']}/owner", headers=owner,
                        data={"member": "bob", "confirm_name": personal["name"]}).status_code == 400
+
+
+def audit_history(client, admin, viewer):
+    sid = uuid.uuid4()
+    needle = sid.hex
+    name = '=Test, "audit"'
+    # Tie timestamps across pages, including both endpoints of a UTC day.
+    with db() as c:
+        c.execute("""INSERT INTO workspace_audit(storage_id,workspace_name,actor,action,target,detail,created_at)
+            SELECT %s,%s,'operator','ownership_transferred','user-'||n,
+                jsonb_build_object('before', %s::text),
+                CASE WHEN n=0 THEN timestamptz '2020-05-02 23:59:59.999999+00'
+                     WHEN n=1 THEN timestamptz '2020-05-03 00:00:00+00'
+                     WHEN n=202 THEN timestamptz '2020-05-04 00:00:00+00'
+                     ELSE timestamptz '2020-05-03 23:59:59.999999+00' END
+            FROM generate_series(0,202) n ORDER BY n""", (sid, name, needle))
+
+    def follow(page, rel):
+        url = html.unescape(re.search(fr'rel="{rel}" href="([^"]+)"', page)[1])
+        assert "start=2020-05-03" in url and "end=2020-05-03" in url and needle in url.lower()
+        return client.get(url, headers=admin).get_data(as_text=True)
+
+    filters = dict(q=needle.upper(), start="2020-05-03", end="2020-05-03")
+    first = client.get("/admin/audit", headers=admin, query_string=filters).get_data(as_text=True)
+    assert re.findall(r"to user-(\d+)", first) == list(map(str, range(201, 1, -1)))
+    second = follow(first, "next")
+    assert re.findall(r"to user-(\d+)", second) == ["1"] and 'rel="next"' not in second
+    assert re.findall(r"to user-(\d+)", follow(second, "prev")) == list(map(str, range(201, 1, -1)))
+
+    for bad in ("start=invalid", "start=2020-05-02&end=2020-05-01", "before=-1", "after=2&before=3"):
+        assert client.get("/admin/audit?" + bad, headers=admin).status_code == 400
+    assert client.get("/admin/audit?format=csv", headers=viewer).status_code == 403
+    export = client.get("/admin/audit", headers=admin, query_string=dict(filters, format="csv"))
+    assert export.mimetype == "text/csv" and "attachment" in export.headers["Content-Disposition"]
+    rows = list(csv.DictReader(StringIO(export.get_data(as_text=True))))
+    assert [r["target"] for r in rows] == [f"user-{n}" for n in range(201, 0, -1)]
+    assert all(r["workspace_name"] == "'" + name and json.loads(r["detail"])["before"] == needle for r in rows)
 
 
 def main():
@@ -156,6 +203,7 @@ def main():
             assert [r["action"] for r in c.execute("""SELECT action FROM workspace_audit WHERE storage_id=%s
                 AND action IN ('renamed','deleted') ORDER BY id""", (sid,))] == ["renamed", "deleted"]
         transfer(client, owner, developer, manager, viewer, global_viewer, admin)
+        audit_history(client, admin, global_viewer)
     print("Project roles passed.")
 
 

@@ -7,10 +7,12 @@ async function refreshActivity() {
     const response = await fetch(location.href);
     if (!response.ok) return;
     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-    for (const id of ['pending-questions', 'session-list']) {
+    for (const id of ['pending-questions', 'session-list', 'job-list']) {
       const previous = document.getElementById(id);
       const next = page.getElementById(id);
-      if (!previous || !next || previous.isEqualNode(next)) continue;
+      if (!previous || !next) continue;
+      window.tpFormatTimes(next);
+      if (previous.isEqualNode(next)) continue;
       const focused = previous.contains(document.activeElement) && document.activeElement.href;
       previous.replaceWith(next);
       if (focused) Array.from(next.querySelectorAll('a')).find(link => link.href === focused)?.focus();
