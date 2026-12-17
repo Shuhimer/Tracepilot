@@ -19,16 +19,16 @@
 <label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details></nav>{% endif %}
 </details>{% endif %}
 {% if manager %}<details id="sharing" class="workspace-sharing" {% if request.args.get('panel')=='sharing' %}open{% endif %}><summary>{{ tr('Share workspace') }}</summary>
-<p>{{ tr('Viewers can view and download files. Editors can also modify files and run analyses.') }}</p>
+<p>{{ tr('Viewers view and download files and shared chats. Members also change files, run analyses and publish their results. Administrators also manage sharing and the workspace.') }}</p>
 <form class="share-add" method="post" action="{{url_for('share_workspace',sid=store.id)}}">{{ picker('member') }}
-<label>{{ tr('Permission ') }}<select name="role"><option value="viewer">{{ role_name('viewer') }}</option><option value="editor">{{ role_name('editor') }}</option><option value="admin">{{ role_name('admin') }}</option></select></label> <button>{{ tr('Save permission') }}</button></form>
+<label>{{ tr('Role ') }}<select name="role"><option value="viewer">{{ role_name('viewer') }}</option><option value="editor">{{ role_name('editor') }}</option><option value="admin">{{ role_name('admin') }}</option></select></label> <button>{{ tr('Save role') }}</button></form>
 <h2>{{ tr('People with access') }}</h2>
 <ul class="share-list">{% for grant in grants %}<li>
 <strong class="share-member">{{ grant.name or grant.member_id }}{% if grant.name and grant.name != grant.member_id %} ({{ grant.member_id }}){% endif %}</strong>
 <form class="share-permission" method="post" action="{{url_for('share_workspace',sid=store.id)}}">
-<input type="hidden" name="member" value="{{grant.member_id}}"><label><span class="share-label">{{ tr('Permission for {member}').format(member=grant.member_id) }}</span>
+<input type="hidden" name="member" value="{{grant.member_id}}"><label><span class="share-label">{{ tr('Role for {member}').format(member=grant.member_id) }}</span>
 <select name="role"><option value="viewer" {% if grant.role=='viewer' %}selected{% endif %}>{{ role_name('viewer') }}</option><option value="editor" {% if grant.role=='editor' %}selected{% endif %}>{{ role_name('editor') }}</option><option value="admin" {% if grant.role=='admin' %}selected{% endif %}>{{ role_name('admin') }}</option></select></label>
-<button>{{ tr('Save permission') }}</button></form>
+<button>{{ tr('Save role') }}</button></form>
 <form method="post" action="{{url_for('share_workspace',sid=store.id)}}"><input type="hidden" name="member" value="{{grant.member_id}}"><button name="role" value="remove" aria-label="{{ tr('Remove access for {member}').format(member=grant.member_id) }}">{{ tr('Remove access') }}</button></form>
 </li>{% else %}<li>{{ tr('No one else has access yet.') }}</li>{% endfor %}</ul></details>
 {% elif store.role %}<span>{{ tr('Owner') }} · {{store.owner_id}}</span>{% endif %}
