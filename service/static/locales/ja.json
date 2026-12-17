@@ -927,5 +927,9 @@
   "Shared with this workspace. Members can read it and branch from it.": "このワークスペースに共有中です。メンバーは閲覧と分岐ができます。",
   "Stop sharing": "共有を停止",
   "Share with workspace": "ワークスペースに共有",
-  "Members of this workspace can read this chat and branch from it.": "このワークスペースのメンバーがこのチャットを閲覧・分岐できます。"
+  "Members of this workspace can read this chat and branch from it.": "このワークスペースのメンバーがこのチャットを閲覧・分岐できます。",
+  "Transfer ownership": "所有権の移転",
+  "New owner": "新しい所有者",
+  "The new owner gets full control of this workspace. The current owner {owner} stays as an administrator.": "新しい所有者がこのワークスペースのすべての権限を持ちます。現在の所有者 {owner} さんは管理者として残ります。",
+  "Enter the exact workspace name to confirm the transfer.": "移転を確認するにはワークスペース名を正確に入力してください。"
 }

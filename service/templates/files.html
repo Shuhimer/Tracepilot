@@ -8,6 +8,10 @@
 {% if manager or g.is_admin %}<details class="workspace-sharing" {% if request.args.get('panel')=='settings' %}open{% endif %}><summary>{{ tr('Workspace settings') }}</summary>
 <div class="toolbar">{% if manager %}<a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Clean up unreferenced files') }}</a>{% endif %}
 {% if manager %}<button type="button" class="workspace-remove" data-return-to="{{ url_for('home', view='files') }}" aria-haspopup="dialog" data-url="{{url_for('delete_owned_storage',sid=store.id)}}" data-name="{{store.name}}" data-owner="{{store.owner_id}}">{{tr('Delete workspace')}}</button>{% endif %}</div>
+{% if (store.role=='owner' or g.is_admin) and grants and not store.is_personal_default %}<details class="transfer-owner"><summary>{{ tr('Transfer ownership') }}</summary><form method="post" action="{{url_for('transfer_workspace',sid=store.id)}}">
+<p>{{ tr('The new owner gets full control of this workspace. The current owner {owner} stays as an administrator.').format(owner=store.owner_id) }}</p>
+<label>{{ tr('New owner') }} <select name="member" required>{% for grant in grants %}<option value="{{grant.member_id}}">{{grant.name or grant.member_id}} · {{ role_name(grant.role) }}</option>{% endfor %}</select></label>
+<label>{{ tr('Enter the workspace name to confirm') }} <input name="confirm_name" required autocomplete="off" spellcheck="false"></label> <button>{{ tr('Transfer ownership') }}</button></form></details>{% endif %}
 {% if manager and not g.is_admin %}<details><summary>{{ tr('Rename workspace') }}</summary><form method="post" action="{{url_for('rename_owned_storage',sid=store.id)}}">
 <label>{{ tr('Workspace name') }} <input name="name" value="{{store.name}}" maxlength="100" required></label> <button>{{ tr('Save') }}</button></form></details>{% endif %}
 {% if g.is_admin %}<nav class="toolbar"><a href="{{url_for('admin_storage')}}">{{ tr('Manage all storage') }}</a><span>{{ tr('Owner') }} {{store.owner_id}}</span>

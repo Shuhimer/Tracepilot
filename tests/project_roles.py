@@ -15,6 +15,48 @@ os.environ.update(USERS_JSON=json.dumps({u: generate_password_hash("pw") for u i
 from service.app import app, db
 
 
+def transfer(client, owner, developer, manager, viewer, global_viewer, admin):
+    """Only the owner or a site administrator hands a workspace to one of its members."""
+    name = "Transfer me"
+    loc = client.post("/storage", data={"name": name}, headers=owner).location
+    sid = loc.split("/")[-1]
+    for member, role in (("bob", "editor"), ("carol", "admin"), ("dave", "viewer")):
+        assert client.post(loc + "/sharing", headers=owner, data={"member": member, "role": role}).status_code == 302
+    chat = client.post("/sessions", headers=owner, data={"storage": sid}).location.split("/")[-1]
+
+    def hand(who, member, confirmation=name):
+        return client.post(loc + "/owner", headers=who, data={"member": member, "confirm_name": confirmation}).status_code
+    assert b"Transfer ownership" in client.get(loc, headers=owner).data
+    assert b"Transfer ownership" not in client.get(loc, headers=manager).data
+    for who in (manager, developer, viewer, global_viewer):
+        assert hand(who, "carol") == 404
+    assert hand(owner, "carol", name + "x") == 400
+    assert hand(owner, "nobody") == 400 and hand(owner, "alice") == 400
+    assert hand(owner, "carol") == 303
+    with db() as c:
+        assert c.execute("SELECT owner_id FROM personal_storage WHERE id=%s", (sid,)).fetchone()["owner_id"] == "carol"
+        roles = {r["member_id"]: r["role"] for r in c.execute(
+            "SELECT member_id,role FROM workspace_share WHERE storage_id=%s", (sid,))}
+    assert roles == {"alice": "admin", "bob": "editor", "dave": "viewer"}, roles
+    # The former owner keeps their chat and administrator powers; the new owner may remove them.
+    assert client.get(f"/sessions/{chat}", headers=owner).status_code == 200
+    assert hand(owner, "bob") == 404
+    assert client.post(loc + "/sharing", headers=manager, data={"member": "alice", "role": "remove"}).status_code == 302
+    assert client.get(f"/sessions/{chat}", headers=owner).status_code == 404
+    # A site administrator can hand an orphaned workspace to any member.
+    assert hand(admin, "dave") == 303
+    with db() as c:
+        assert c.execute("SELECT owner_id FROM personal_storage WHERE id=%s", (sid,)).fetchone()["owner_id"] == "dave"
+        assert c.execute("SELECT role FROM workspace_share WHERE storage_id=%s AND member_id='carol'", (sid,)).fetchone()["role"] == "admin"
+    # A personal default workspace never changes hands.
+    with db() as c:
+        personal = c.execute("""INSERT INTO personal_storage(owner_id,name,is_personal_default) VALUES ('alice','Mine',true)
+            ON CONFLICT (owner_id) WHERE is_personal_default DO UPDATE SET name=excluded.name RETURNING id,name""").fetchone()
+        c.execute("INSERT INTO workspace_share VALUES (%s,'bob','editor') ON CONFLICT DO NOTHING", (personal["id"],))
+    assert client.post(f"/storage/{personal['id']}/owner", headers=owner,
+                       data={"member": "bob", "confirm_name": personal["name"]}).status_code == 400
+
+
 def main():
     client = app.test_client()
 
@@ -97,6 +139,7 @@ def main():
         assert client.post(f"/storage/{sid}/delete", headers=manager, data={"confirm_name": "Renamed project"}).status_code == 302
         with db() as c:
             assert not c.execute("SELECT 1 FROM personal_storage WHERE id=%s", (sid,)).fetchone()
+        transfer(client, owner, developer, manager, viewer, global_viewer, admin)
     print("Project roles passed.")
 
 

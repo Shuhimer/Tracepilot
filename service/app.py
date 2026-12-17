@@ -294,6 +294,27 @@ def share_workspace(sid):
     return redirect(url_for("explore",sid=sid,panel="sharing",_anchor="sharing"))
 
 
+@app.post("/storage/<uuid:sid>/owner")
+def transfer_workspace(sid):
+    """The owner, or a site administrator, hands a workspace to one of its members.
+
+    The former owner stays as a project administrator, so their chats and runs keep working;
+    the new owner can change or remove that grant afterwards."""
+    member=request.form.get("member","").strip()
+    with db() as c:
+        store=accessible_storage(c,sid,lock=True)
+        if store["role"]!="owner" and not g.is_admin: abort(404)
+        if store["is_personal_default"]: abort(400)
+        if request.form.get("confirm_name")!=store["name"]:
+            abort(400,description=tr("Enter the exact workspace name to confirm the transfer."))
+        if not valid_id(member) or not c.execute("""DELETE FROM workspace_share WHERE storage_id=%s AND member_id=%s
+                RETURNING member_id""",(sid,member)).fetchone():
+            abort(400)
+        c.execute("UPDATE personal_storage SET owner_id=%s WHERE id=%s",(member,sid))
+        c.execute("INSERT INTO workspace_share VALUES (%s,%s,'admin')",(sid,store["owner_id"]))
+    return redirect(url_for("explore",sid=sid,panel="sharing",_anchor="sharing"),code=303)
+
+
 @app.get("/admin/storage")
 def admin_storage():
     if not g.is_admin: abort(403)
@@ -482,7 +503,7 @@ def explore(sid):
     prefix=folder+"/" if folder else ""
     with db() as c:
         store=accessible_storage(c,sid,read_lock=True)
-        grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"] in MANAGERS else []
+        grants=c.execute("SELECT member_id,role FROM workspace_share WHERE storage_id=%s ORDER BY member_id",(sid,)).fetchall() if store["role"] in MANAGERS or g.is_admin else []
         shared_chats=c.execute("""SELECT id,title,owner_id,shared_at FROM authorized_session
             WHERE storage_id=%s AND shared_at IS NOT NULL AND expires_at>now() ORDER BY shared_at DESC,id LIMIT 50""",(sid,)).fetchall()
         query=request.args.get("find","").strip()[:1024]

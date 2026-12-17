@@ -927,5 +927,9 @@
   "Shared with this workspace. Members can read it and branch from it.": "이 워크스페이스에 공유 중입니다. 멤버가 읽고 분기할 수 있습니다.",
   "Stop sharing": "공유 중지",
   "Share with workspace": "워크스페이스에 공유",
-  "Members of this workspace can read this chat and branch from it.": "이 워크스페이스 멤버가 이 대화를 읽고 분기할 수 있습니다."
+  "Members of this workspace can read this chat and branch from it.": "이 워크스페이스 멤버가 이 대화를 읽고 분기할 수 있습니다.",
+  "Transfer ownership": "소유권 이전",
+  "New owner": "새 소유자",
+  "The new owner gets full control of this workspace. The current owner {owner} stays as an administrator.": "새 소유자가 이 워크스페이스의 모든 권한을 갖습니다. 현재 소유자 {owner}님은 관리자로 남습니다.",
+  "Enter the exact workspace name to confirm the transfer.": "이전을 확인하려면 워크스페이스 이름을 정확히 입력하세요."
 }
