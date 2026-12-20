@@ -2,7 +2,7 @@
 
 TracePilot is a self-hosted web workspace where teams analyze files with a coding agent. Upload files or folders, ask a question in chat, and review the resulting charts, reports and files alongside the conversation. Analysis runs in Kubernetes Jobs using pi and Python.
 
-[Architecture](#architecture) · [Installation guide](docs/install-minio.md) · [User guide](docs/user-guide.md) · [Enterprise integration](docs/site-integration.md) · [한국어 README](README.ko.md)
+[Architecture](#architecture) · [Installation guide](docs/install-minio.md) · [User guide](docs/user-guide.md) · [Enterprise integration](docs/site-integration.md) · [Roadmap](docs/roadmap.md) · [한국어 README](README.ko.md)
 
 ![TracePilot workspace with chat history on the left, a sales analysis conversation in the center, and a report preview on the right](captures/workspace-overview.png)
 

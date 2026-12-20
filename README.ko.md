@@ -1,6 +1,6 @@
 # TracePilot
 
-[English](README.md) | 한국어 · [설치 가이드](docs/install-minio.ko.md) · [사용자 가이드](docs/user-guide.ko.md) · [사내 인증·조직도 연결](docs/site-integration.ko.md)
+[English](README.md) | 한국어 · [설치 가이드](docs/install-minio.ko.md) · [사용자 가이드](docs/user-guide.ko.md) · [사내 인증·조직도 연결](docs/site-integration.ko.md) · [로드맵](docs/roadmap.ko.md)
 
 화면은 일본어도 지원하며 브라우저 언어를 감지하고 언어 선택기를 제공합니다.
 
