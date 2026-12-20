@@ -1,0 +1,19 @@
+.inbox .inbox-actions,.inbox nav,.inbox li {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;justify-content:space-between;
+}
+.inbox .inbox-actions {margin-block:1.25rem .75rem}
+.inbox nav a,.inbox button {border-radius:8px;padding:.55rem .8rem;margin:0;font-size:var(--text-control)}
+.inbox nav a {text-decoration:none;color:var(--ink)}
+.inbox nav a[aria-current] {background:var(--selected);color:var(--accent);font-weight:600}
+.inbox form {margin:0}
+.inbox button {background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.inbox :is(button,nav a):hover {background:var(--soft)}
+.inbox ul {padding:0;margin:0 0 1rem;list-style:none}
+.inbox li {padding:.85rem .75rem;border-bottom:1px solid var(--line)}
+.inbox li:first-child {border-top:1px solid var(--line)}
+.inbox li.unread {background:var(--panel);box-shadow:inset 3px 0 var(--accent)}
+.inbox li a {flex:1 1 20rem;min-width:0;display:grid;gap:.2rem;overflow-wrap:anywhere;color:var(--ink);text-decoration:none}
+.inbox li a:hover strong {text-decoration:underline}
+.inbox li small {font-size:var(--text-label);color:var(--muted)}
+.inbox li b {color:var(--accent)}
+.inbox li form {margin-inline-start:auto}

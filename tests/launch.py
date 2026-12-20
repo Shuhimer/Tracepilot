@@ -233,6 +233,10 @@ class InstallerConfiguration(unittest.TestCase):
         paths = {p["path"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]}
         self.assertTrue({"/auth", "/directory", "/runtime-profiles"} <= paths)
         self.assertNotIn("/internal", paths)
+        self.assertTrue({"/jobs", "/notifications", "/schedules"} <= paths)
+        self.assertNotIn("/api/v1", paths)
+        config["env"]["TRACEPILOT_INTEGRATION_API"] = "true"
+        self.assertIn("/api/v1", {p["path"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]})
 
 
 if __name__ == "__main__":

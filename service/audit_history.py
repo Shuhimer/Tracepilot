@@ -4,7 +4,8 @@ from datetime import date, datetime, time, timezone
 from io import StringIO
 import json
 
-from flask import Response, abort, g, render_template, request
+from .authorization import require_site_admin
+from flask import Response, abort, render_template, request
 
 
 PAGE_SIZE = 200
@@ -51,8 +52,7 @@ def export_rows(db, sql, params):
 def init_app(app, db):
     @app.get("/admin/audit")
     def admin_audit():
-        if not g.is_admin:
-            abort(403)
+        require_site_admin()
         filters = {key: request.args.get(key, "").strip() for key in ("q", "start", "end")}
         query = filters["q"]
         start = date_bound(filters["start"], time.min)

@@ -1,0 +1,24 @@
+.usage-page {max-width:90rem;overflow-wrap:anywhere}
+.usage-page nav,.usage-form {display:flex;gap:.8rem;align-items:end;flex-wrap:wrap;margin:1rem 0}
+.usage-page p {color:var(--muted);max-width:90ch;line-height:1.55}
+.usage-page [role=status] {color:var(--accent)}
+.usage-page h1,.usage-page h2 {margin:0}
+.usage-page h2 {font-size:1.22rem}
+.usage-page section {padding:1rem;margin-top:1rem;scroll-margin-block-start:1rem}
+.usage-page section.scroll {padding:0;overflow:auto}
+.usage-page table {white-space:nowrap}
+.usage-page td.number {text-align:right;font-variant-numeric:tabular-nums}
+.usage-page th {background:var(--rail)}
+.usage-page details {border-top:1px solid var(--line)}
+.usage-page summary {cursor:pointer;padding:.75rem 0}
+.usage-form label:not(.confirm) {display:grid;gap:.35rem;min-width:0;max-width:100%;font-size:var(--text-control)}
+.usage-form .confirm {display:flex;align-items:center;gap:.45rem;align-self:center}
+.usage-form .usage-search {flex:1 1 14rem}
+.usage-form :is(select,input:not([type=checkbox])) {min-width:0;max-width:100%;width:100%;margin:0}
+.usage-form .secondary {background:var(--bg);color:var(--ink);border-color:var(--line)}
+.usage-form .secondary:hover {background:var(--soft)}
+.usage-form button {margin:0}
+@container workspace (width < 40rem) {
+  .usage-form>label,.usage-form .user-picker {flex:1 1 100%}
+  .usage-form>button {flex:auto}
+}

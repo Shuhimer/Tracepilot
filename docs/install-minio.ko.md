@@ -75,6 +75,10 @@ PVC 구성에서는 `launch.py deploy`를 나중에 실행하지 않는다. 이 
 
 ## 검수와 업그레이드
 
+**038–044 업그레이드**. DB와 파일을 함께 백업하세요. 기존 컨트롤러의 신규 실행을 멈추고 웹 초기화 컨테이너가 044까지 적용했는지 확인한 후 같은 버전의 컨트롤러와 워커를 사용하세요. MinIO 설치는 `python3 scripts/launch.py deploy`로 Ingress를 갱신합니다. 수동 설치에서는 기존 경로에 `/jobs`, `/notifications`, `/schedules`를 추가하고 `/internal`은 외부에 공개하지 마세요.
+
+새 한도와 권한 기록 자동 삭제는 기본적으로 꺼져 있습니다. [조직 한도](organization-quotas.ko.md)는 별도 동기화합니다. [조회 API와 웹훅](integration-api.ko.md)은 선택 기능입니다. 조회 API를 사용할 때만 웹 환경의 `TRACEPILOT_INTEGRATION_API=true`와 Ingress의 `/api/v1`을 함께 설정하세요. 웹훅은 별도 발송 프로세스가 필요합니다.
+
 MinIO 설치에서는 `python3 scripts/launch.py verify`가 공개 HTTPS 주소에서 실제 사용자 인증 후 새 저장공간을 만들고 동봉된 `sales.csv`를 업로드·다운로드하여 바이트를 비교한다. 매번 새 공간이 생성된다. 출력된 주소 또는 PVC 설치에서 만든 공간에서 파일을 선택하고 **선택 파일로 대화**를 눌러 월별 매출 표와 선 차트를 요청한다. 결과 확인 후 새로고침하여 후속 질문과 보고서 게시·열기를 확인한다. 이 단계는 실제 모델을 호출하므로 비용이 발생할 수 있다.
 
 실제 모델과 분석 Job까지 검증하려면 `python3 scripts/launch.py verify --run-analysis`를 실행한다. 전용 임시 워크스페이스에 예제 CSV와 분석 스크립트를 올리고, 대화로 스크립트를 실행한 뒤 내려받은 report.json의 월별 금액과 총 4,300,000원을 확인한다. 성공하면 검증 공간을 삭제하고, 실패하면 원인 확인을 위해 공간을 남긴다. 실행 대기 한도는 기본 600초이며 `--run-timeout 900`처럼 조정할 수 있다.

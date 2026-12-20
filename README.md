@@ -25,6 +25,8 @@ The sample contains two sales channels over three months. A quick check on the r
 
 The interface supports English, Korean, and Japanese, with light, dark, and system themes.
 
+Press Ctrl/Cmd + K to find a previous analysis. Schedule daily or weekly runs, check results in the inbox and optionally refresh a published report after success. Administrators can inspect queue delays, export usage and set storage limits. [Organization quotas](docs/organization-quotas.md) · [Read API and webhooks](docs/integration-api.md)
+
 ## Architecture
 
 ```mermaid

@@ -10,10 +10,47 @@ permissions:
   contents: read
 
 jobs:
-  checks:
-    name: TracePilot checks
+  fast:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: JavaScript and fast tests
+        env:
+          PYTHONPATH: .
+        run: |
+          git ls-files -z 'service/static/*.js' | xargs -0 -r -n1 node --check
+          for test in dev_harness charts review agent_mentions guide_markdown locales launch offline_build endpoint_guard cache_workspace; do
+            python "tests/$test.py"
+          done
+
+  integration:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: Access and conversations
+            tests: workspace_access project_roles authorization shared_chats branches memory chat_search notifications integration_api site_integration
+          - suite: Files and storage
+            tests: workspace_archive upload_locking upload_conflicts run_files run_restore retained_storage storage_quota
+          - suite: Controller and usage
+            tests: recovery runtime_capacity runtime_usage run_lifecycle active_jobs usage usage_admin schedules organization operations turn_usage roadmap_upgrade
+          - suite: Chromium
+            tests: download_browser run_notice_browser tabs_browser composer_browser cancel_browser settings_navigation storage_cleanup system_settings_browser
+          - suite: Pi worker
+            tests: smoke pi_recovery
     services:
       postgres:
         image: postgres:17
@@ -28,46 +65,36 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
-    env:
-      PYTHONPATH: .
-      DATABASE_SERVER: postgresql://tracepilot:tracepilot_test@127.0.0.1:5432
-
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+          cache-dependency-path: requirements*.txt
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install test dependencies
-        run: python -m pip install -r requirements-dev.txt
-      - name: Check JavaScript and fast tests
-        run: |
-          git ls-files -z 'service/static/*.js' | xargs -0 -r -n1 node --check
-          for test in dev_harness charts review agent_mentions guide_markdown locales launch offline_build; do
-            python "tests/$test.py"
-          done
-      - name: Install Chromium for browser tests
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Install Chromium
+        if: matrix.suite == 'Chromium'
         run: python -m playwright install --with-deps chromium --only-shell
-      - name: Check workspace flows, downloads and queue notices
-        run: |
-          for test in workspace_archive workspace_access project_roles upload_locking download_browser run_notice_browser; do
-            python - "$test" <<'PY'
-          import os
-          import sys
+      - name: Install the same pinned Pi release as the worker image
+        if: matrix.suite == 'Pi worker'
+        env:
+          PI_LICENSE_FILE: ${{ runner.temp }}/pi-LICENSE
+        run: sh scripts/install-pi.sh
+      - name: Run each test on an isolated database
+        env:
+          DATABASE_SERVER: postgresql://tracepilot:tracepilot_test@127.0.0.1:5432/postgres
+          TESTS: ${{ matrix.tests }}
+        run: python scripts/run-tests.py $TESTS
 
-          import psycopg
-          from psycopg import sql
-
-          with psycopg.connect(os.environ["DATABASE_SERVER"] + "/postgres", autocommit=True) as db:
-              db.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(sys.argv[1])))
-          PY
-            export DATABASE_URL="$DATABASE_SERVER/$test"
-            python -m service.migrate
-            python "tests/$test.py"
-          done
+  # Preserve the required status check name across matrix changes.
+  checks:
+    name: TracePilot checks
+    needs: [fast, integration]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.fast.result }}" = success && test "${{ needs.integration.result }}" = success

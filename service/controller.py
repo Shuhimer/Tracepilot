@@ -11,7 +11,7 @@ from .branches import checkpoint_id
 from .run_files import capture_outputs
 from .i18n import tr, set_language
 from .system_settings import RUNTIME_ADMISSION_LOCK, current_settings
-from . import runtime_metrics
+from . import runtime_metrics, schedules, storage_quota
 from .runtime_registries import registry_maps, RegistryError
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
@@ -252,6 +252,9 @@ def reconcile(core, batch, rid, startup_pods=None):
             # An observed Job disappeared or was replaced. Replaying could
             # repeat file changes; keep the previous conversation checkpoint.
             success = False
+        if success and not storage_quota.run_fits(c, run["storage_id"], rid):
+            success = False
+            reason = tr("Storage limit exceeded. Free up space or contact an administrator.")
         if not success:
             c.execute("UPDATE analysis_run SET failure_reason=COALESCE(failure_reason,%s) WHERE id=%s",(reason,rid))
         if success:
@@ -390,6 +393,10 @@ def check_probes(core, batch, capacity=None):
 
 
 def tick(core,batch):
+    try:
+        schedules.tick()
+    except Exception:
+        logging.exception("Could not process scheduled runs")
     with db() as c:
         c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
         running = c.execute("""SELECT id, worker_started_at IS NULL AND NOT cancel_requested
@@ -412,6 +419,7 @@ def tick(core,batch):
     cleanup_workspace_pvcs(core)
     check_probes(core,batch)
     with db() as c:
+        c.execute("SELECT prune_workspace_audit()")
         c.execute("DELETE FROM analysis_session a WHERE expires_at<=now() AND NOT EXISTS(SELECT FROM analysis_run r WHERE r.session_id=a.id AND status='running')")
 
 

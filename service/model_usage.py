@@ -6,7 +6,8 @@ import time
 class StreamUsage:
     def __init__(self):
         self.started = time.monotonic()
-        self.first_output_ms = self.prompt_tokens = self.cached_tokens = None
+        self.first_output_ms = self.prompt_tokens = self.cached_tokens = self.output_tokens = None
+        self.json_body = False
         self.pending = bytearray()
         self.skipping = False
 
@@ -24,6 +25,23 @@ class StreamUsage:
                     self.observe(self.pending[5:].strip())
                 self.pending.clear()
                 self.skipping = False
+
+    def feed_json(self, chunk):
+        """Observe non-streaming JSON without buffering an unbounded response."""
+        self.json_body = True
+        if not self.skipping:
+            self.pending.extend(chunk)
+            if len(self.pending) > 1024 * 1024:
+                self.pending.clear()
+                self.skipping = True
+
+    def finish(self):
+        if not self.skipping and self.pending:
+            if self.json_body:
+                self.observe(self.pending)
+            elif self.pending.startswith(b"data:"):
+                self.observe(self.pending[5:].strip())
+        self.pending.clear()
 
     def observe(self, data):
         try:
@@ -45,7 +63,8 @@ class StreamUsage:
             details = usage.get("prompt_tokens_details")
             counts = (details.get("cached_tokens") if isinstance(details, dict) else None,
                       usage.get("prompt_cache_hit_tokens"), usage.get("cached_tokens"))
-            for field, candidates in (("prompt_tokens", [usage.get("prompt_tokens")]),
+            for field, candidates in (("prompt_tokens", [usage.get("prompt_tokens"), usage.get("input_tokens")]),
+                                      ("output_tokens", [usage.get("completion_tokens"), usage.get("output_tokens")]),
                                       ("cached_tokens", counts)):
                 for count in candidates:
                     if type(count) is int and 0 <= count < 2**63:

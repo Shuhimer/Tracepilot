@@ -1,0 +1,13 @@
+.turn .turn-usage {
+  margin:4px 0;
+  color:var(--muted);
+  font:var(--text-label)/1.5 var(--font-ui);
+  overflow-wrap:anywhere;
+}
+.turn-usage summary {display:list-item;width:fit-content;cursor:pointer;padding:4px 0}
+.turn-usage summary:hover {color:var(--ink)}
+.turn-usage dl {display:flex;flex-wrap:wrap;margin:.35rem 0;gap:.5rem 1rem}
+.turn-usage dl div {display:flex;align-items:baseline;gap:.4rem}
+.turn-usage dd {margin:0;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.turn-usage p {margin:.25rem 0}
+.turn-usage ol {margin:.25rem 0;padding-inline-start:1.5rem}

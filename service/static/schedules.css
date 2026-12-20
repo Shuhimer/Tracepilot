@@ -1,0 +1,13 @@
+.schedules {max-width:54rem;overflow-wrap:anywhere}
+.schedules section {padding:1.2rem;margin:1rem 0;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.schedules h2 {font-size:1.15rem;margin:0}
+.schedules p {font-size:var(--text-control);color:var(--muted)}
+.schedules label {display:grid;gap:4px;min-width:0}
+.schedules :is(input:not([type=checkbox]),textarea,select) {width:100%;min-width:0}
+.schedule-timing {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.8rem;margin:1rem 0}
+.schedules .refresh-report {display:flex;align-items:center;gap:.5rem}
+.schedules .toolbar {margin-top:1rem;justify-content:flex-end;align-items:center}
+.schedules .toolbar small {flex:1 1 14rem}
+.schedules button:not([value=save]) {color:var(--ink);background:var(--bg);border:1px solid var(--line)}
+.schedule-notice {display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.65rem;background:var(--selected)}
+.schedule-prompt {white-space:pre-wrap}

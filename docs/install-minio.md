@@ -75,6 +75,10 @@ Do not run `launch.py deploy` later on a PVC installation: it validates MinIO se
 
 ## Verification and upgrades
 
+**Upgrading through 038–044**. Back up PostgreSQL and files together. Pause new admissions on the old controller, confirm the web init container has applied migrations through 044 and use matching controller and worker versions. For MinIO, refresh ingress with `python3 scripts/launch.py deploy`. For manual ingress, add `/jobs`, `/notifications` and `/schedules` to existing routes. Keep `/internal` private.
+
+New limits and automatic access history deletion default to off. Sync [organization quotas](organization-quotas.md) separately. [Read API and webhooks](integration-api.md) are optional. Enable `TRACEPILOT_INTEGRATION_API=true` in the web environment and route `/api/v1` only when using the read API. Webhook delivery requires a separate sender process.
+
 For MinIO installations, `python3 scripts/launch.py verify` authenticates a real user at the public HTTPS address, creates a new storage space, uploads and downloads the included `sales.csv`, and compares the bytes. It creates a new space every time. In the printed space, or one created for a PVC installation, select the file and choose **Chat about selected file** to request a monthly sales table and line chart. Check the result, refresh, and verify follow-up questions and publishing and opening a report. This calls the real model and may incur charges.
 
 To exercise the deployed model and analysis Job, run `python3 scripts/launch.py verify --run-analysis`. It uploads the sample CSV and analysis script to a dedicated workspace, requests execution through chat, and downloads report.json to check the monthly amounts totaling KRW 4,300,000. It removes the verification workspace on success and leaves it for diagnosis on failure. The run wait defaults to 600 seconds. Use `--run-timeout 900` to change it.

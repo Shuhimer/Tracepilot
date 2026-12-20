@@ -1,0 +1,89 @@
+{% extends 'base.html' %}
+{% from 'user_picker.html' import picker with context %}
+{% block title %}{{ tr('Usage and limits') }}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/usage.css">
+{% set labels = dict(owner_id=tr('User ID'), storage_id=tr('Workspace ID'), workspace_name=tr('Workspace'),
+   model_id=tr('Model ID'), runs=tr('Runs'), calls=tr('Model calls'), prompt_tokens=tr('Input tokens'),
+   cached_tokens=tr('Cached tokens'), output_tokens=tr('Output tokens'), missing_usage=tr('Incomplete calls'),
+   run_seconds=tr('Run seconds'), cpu_seconds=tr('CPU seconds'), memory_mib_seconds=tr('Memory (MiB·s)'),
+   sampled_seconds=tr('Sampled seconds')) %}
+{% macro revision() %}<input type="hidden" name="revision" value="{{ settings.revision }}">{% endmacro %}
+{% macro fields(scope, policy) %}
+  {{ revision() }}
+  <input type="hidden" name="scope" value="{{scope}}">
+  <label>{{ tr('Monthly runs') }}<input type="number" min="0" max="{{max_limit}}" name="monthly_runs" value="{{policy.monthly_runs if policy and policy.monthly_runs is not none else ''}}"></label>
+  <label>{{ tr('Monthly tokens') }}<input type="number" min="0" max="{{max_limit}}" name="monthly_tokens" value="{{policy.monthly_tokens if policy and policy.monthly_tokens is not none else ''}}"></label>
+  {% if scope=='user' %}<label>{{ tr('Concurrent runs') }}<input type="number" min="0" max="2147483647" name="max_running" value="{{policy.max_running if policy and policy.max_running is not none else ''}}"></label>{% endif %}
+{% endmacro %}
+<div class="usage-page">
+<h1>{{ tr('Usage and limits') }}</h1>
+<nav><a href="#limits">{{ tr('Monthly limits') }}</a><a href="#retention">{{ tr('Access history retention') }}</a></nav>
+<form method="get" role="search" class="usage-form">
+  <label>{{ tr('From (UTC)') }}<input type="date" name="start" value="{{filters.start}}" required></label>
+  <label>{{ tr('Through (UTC)') }}<input type="date" name="end" value="{{filters.end}}" required></label>
+  <label>{{ tr('Group by') }}<select name="group">
+    {% for key,label in [('details',tr('All dimensions')),('user',labels.owner_id),('workspace',labels.workspace_name),('model',labels.model_id)] %}
+    <option value="{{key}}" {% if key==filters.group %}selected{% endif %}>{{label}}</option>
+    {% endfor %}
+  </select></label>
+  <label class="usage-search">{{ tr('User, workspace or model') }}<input type="search" name="q" maxlength="200" value="{{filters.q}}"></label>
+  <button>{{ tr('Search') }}</button><button name="format" value="csv" class="secondary">{{ tr('Export CSV') }}</button>
+</form>
+<p>{{ tr('Token totals include reported values only. Incomplete calls lack input or output counts. CPU and memory are estimates from available samples.') }}</p>
+{% if rows %}
+<section class="scroll" tabindex="0" aria-label="{{ tr('Usage and limits') }}"><table>
+  <thead><tr>{% for key in dimensions + metrics %}<th scope="col">{{labels[key]}}</th>{% endfor %}</tr></thead>
+  <tbody>{% for row in rows %}
+  <tr>{% for key in dimensions %}<td>{{row[key] or '—'}}</td>{% endfor %}
+    {% for key in metrics %}<td class="number">
+      {%- if key in ('cpu_seconds','memory_mib_seconds') and not row.sampled_seconds %}—
+      {%- elif key.endswith('seconds') %}{{ "{:,.2f}".format(row[key]) }}
+      {%- else %}{{ "{:,.0f}".format(row[key]) }}{% endif -%}
+    </td>{% endfor %}
+  </tr>{% endfor %}</tbody>
+</table></section>
+{% else %}<p>{{ tr('No usage for this period.') }}</p>{% endif %}
+<nav>
+{% if page>1 %}<a rel="prev" href="{{url_for('admin_usage',page=page-1,**filters)}}">{{ tr('Previous page') }}</a>{% endif %}
+{% if more %}<a rel="next" href="{{url_for('admin_usage',page=page+1,**filters)}}">{{ tr('Next page') }}</a>{% endif %}
+</nav>
+
+<section id="limits"><h2>{{ tr('Monthly limits') }}</h2>
+{% if saved=='limits' %}<p role="status">{{ tr('Saved') }}</p>{% endif %}
+<p>{{ tr('Limits reset on the first day of each UTC month. Set at least one value. Leave other fields blank for unlimited use. Zero blocks new runs.') }}</p>
+{% for scope,label in [('user',tr('Add user limit')),('workspace',tr('Add workspace limit'))] %}
+<details><summary>{{label}}</summary>
+<form method="post" class="usage-form">
+  {% if scope=='user' %}{{ picker('subject') }}
+  {% else %}<label>{{ tr('Workspace') }}<select name="subject" required>
+    <option value=""></option>
+    {% for space in spaces %}<option value="{{space.id}}">{{space.name}} · {{space.owner_id}} · {{space.id}}</option>{% endfor %}
+  </select></label>{% endif %}
+  {{ fields(scope,none) }}
+  <button name="action" value="create">{{ tr('Save') }}</button>
+</form></details>
+{% endfor %}
+{% for policy in policies %}
+<details><summary>{{ labels.owner_id if policy.scope=='user' else labels.workspace_name }} · {% if policy.name %}{{policy.name}} · {% endif %}{{policy.subject}}</summary>
+<form class="usage-form" method="post">
+  <input type="hidden" name="subject" value="{{policy.subject}}">
+  {{ fields(policy.scope,policy) }}
+  <button name="action" value="update">{{ tr('Save') }}</button>
+  <button name="action" value="remove" class="secondary" formnovalidate>{{ tr('Remove limit') }}</button>
+</form></details>
+{% endfor %}
+</section>
+
+<section id="retention"><h2>{{ tr('Access history retention') }}</h2>
+{% if saved=='retention' %}<p role="status">{{ tr('Saved') }}</p>{% endif %}
+<p>{{ tr('Zero keeps access history indefinitely. A positive value permanently deletes older access records during automatic cleanup.') }}</p>
+<form method="post" class="usage-form">
+  {{ revision() }}
+  <label>{{ tr('Days to keep') }}<input type="number" min="0" max="36500" name="days" value="{{settings.retention_days or 0}}" required></label>
+  <label class="confirm"><input type="checkbox" name="confirm" value="1">{{ tr('I confirm automatic deletion for a nonzero retention period.') }}</label>
+  <button name="action" value="retention">{{ tr('Save') }}</button>
+</form>
+</section>
+</div>
+{% endblock %}

@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Operations') }}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/operations.css">
+<div class="operations">
+<header><h1>{{ tr('Operations') }}</h1><a href="{{ url_for('admin_operations') }}">{{ tr('Refresh') }}</a></header>
+<dl class="ops-stats">
+{% for label,value in [(tr('Occupied slots'), (queue.running + queue.probes)|string ~ ' / ' ~ limit),
+                        (tr('Running connection tests'),queue.probes), (tr('Queued jobs'), queue.queued),
+                        (tr('Longest wait (s)'), queue.oldest if queue.queued else '—')] %}
+<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+{% endfor %}
+</dl>
+<div class="ops-grid">
+<section>
+<h2>{{ tr('Queue bottlenecks') }}</h2>
+{% set causes={'user_monthly':tr('User monthly limit'),'workspace_monthly':tr('Workspace monthly limit'),
+'organization_monthly':tr('Organization monthly limit reached'),
+'organization_concurrency':tr('Waiting for an organization runtime slot'),
+'user_concurrency':tr('User concurrency limit'),'busy':tr('Workspace busy'),'paused':tr('Admissions paused'),
+'capacity':tr('All slots in use'),'ready':tr('Awaiting admission')} %}
+<dl>
+{% for cause,count in queue.causes|dictsort(false,'value',true) %}
+<div><dt>{{ causes.get(cause,tr('Unknown')) }}</dt><dd>{{ count }}</dd></div>
+{% else %}<p>{{ tr('No queued jobs.') }}</p>{% endfor %}
+</dl>
+<a href="{{url_for('system_settings_page',_anchor='limits')}}">{{tr('Runtime limits')}}</a>
+</section>
+<section>
+<h2>{{tr('Startup timing')}}</h2>
+<p>{{tr('Runs admitted in the past 24 hours. Missing timestamps are excluded. Times in seconds.')}}</p>
+<table><thead><tr><th scope="col">{{tr('Stage')}}</th><th scope="col">{{tr('Samples')}}</th><th scope="col">P50</th><th scope="col">P95</th></tr></thead>
+<tbody>
+{% set labels={1:tr('Queue wait'),2:tr('Worker startup'),3:tr('Workspace preparation')} %}
+{% for row in stages %}
+<tr><th scope="row">{{ labels[row.phase] }}</th><td>{{ row.samples }}</td><td>{{ row.median }}</td><td>{{ row.p95 }}</td></tr>
+{% else %}<tr><td colspan="4">{{tr('No timing samples.')}}</td></tr>{% endfor %}
+</tbody></table>
+</section>
+<section>
+<h2>{{tr('Worker startup diagnostics')}}</h2>
+{% set reasons={'awaiting_pod':'Waiting for a Pod','scheduling':'Scheduling','unschedulable':'Scheduling blocked','image_pull_error':'Image pull failed','container_setup':'Preparing container','container_error':'Container startup failed','worker_starting':'Waiting for worker contact'} %}
+<table><thead><tr><th scope="col">{{tr('Status')}}</th><th scope="col">{{tr('Starting now')}}</th><th scope="col">{{tr('Failed before contact (24h)')}}</th></tr></thead>
+<tbody>
+{% for row in startup %}<tr><th scope="row">{{ tr(reasons.get(row.reason,'Unknown')) }}</th><td>{{row.starting}}</td><td>{{row.failed}}</td></tr>
+{% else %}<tr><td colspan="3">{{ tr('No pending or failed startups.') }}</td></tr>{% endfor %}
+</tbody></table>
+<a href="{{url_for('system_settings_page',_anchor='overview')}}">{{tr('System settings')}}</a>
+</section>
+<section>
+<h2>{{tr('Reported checks')}}</h2>
+{% set states={'unknown':tr('Unknown'),'stale':tr('Stale'),'available':tr('Available'),'unavailable':tr('Unavailable'),'disabled':tr('Disabled')} %}
+<dl><div><dt>Metrics Server</dt><dd>{{states[metrics.state]}}</dd></div>
+{% if metrics.checked_at %}<div><dt>{{ tr('Last check') }}</dt><dd><time data-local-time datetime="{{metrics.checked_at.isoformat()}}">{{metrics.checked_at}}</time></dd></div>{% endif %}
+<div><dt>{{tr('Runtime tests passed')}}</dt><dd>{{diagnostics.passed}}</dd></div>
+<div><dt>{{tr('Runtime tests failed')}}</dt><dd>{{diagnostics.failed}}</dd></div></dl>
+<p>{{tr('Only unexpired runtime test results are counted. Run a test in System settings to verify package access.')}}</p>
+<a href="{{url_for('system_settings_page',_anchor='registries')}}">{{tr('Package registries')}}</a>
+</section>
+</div>
+<section>
+<h2>{{tr('Offline deployment preflight')}}</h2>
+<p>{{tr('Checks settings visible to the web service and registry references only. No network requests, package installs or cluster probes are performed.')}}</p>
+<dl class="ops-env">
+{% for key,present in checks.items() %}<div><dt><code>{{key}}</code></dt><dd class="{{'ops-warning' if not present}}">{{tr('Present') if present else tr('Missing')}}</dd></div>{% endfor %}
+<div><dt>{{tr('Unresolved registry references')}}</dt><dd class="{{'ops-warning' if unresolved != 0}}">{{unresolved if unresolved is not none else tr('Invalid catalog')}}</dd></div>
+</dl></section>
+</div>
+{% endblock %}

@@ -1,15 +1,15 @@
 {% extends 'base.html' %}{% block title %}{{ tr('Clean up unreferenced files') }} · {{store.name}}{% endblock %}
-{% block body %}<section><a href="{{url_for('explore',sid=store.id)}}">← {{store.name}}</a>
+{% block body %}<section><a href="{{url_for('files.explore',sid=store.id)}}">← {{store.name}}</a>
 <h1>{{ tr('Clean up unreferenced files') }}</h1>
-{% if busy %}<p>{{ tr('The cleanup list will be available after analysis finishes.') }}</p><a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Refresh') }}</a>
-{% elif error %}<p role="alert">{{error}}</p><a href="{{url_for('cleanup_storage',sid=store.id)}}">{{ tr('Check list again') }}</a>
+{% if busy %}<p>{{ tr('The cleanup list will be available after analysis finishes.') }}</p><a href="{{url_for('files.cleanup_storage',sid=store.id)}}">{{ tr('Refresh') }}</a>
+{% elif error %}<p role="alert">{{error}}</p><a href="{{url_for('files.cleanup_storage',sid=store.id)}}">{{ tr('Check list again') }}</a>
 {% else %}
 {% if 'removed' in request.args %}<p role="status">{{ tr('{removed} deletion requests processed · {skipped} in-use files retained').format(removed=request.args.get('removed')|int, skipped=request.args.get('skipped')|int) }}</p>{% endif %}
 {% if items %}<p>{{ tr('These file versions are not used by the current workspace or chats. Select items to delete.') }}</p>
-<form method="post" action="{{url_for('cleanup_storage',sid=store.id)}}">
+<form method="post" action="{{url_for('files.cleanup_storage',sid=store.id)}}">
 {% for item in items %}<p><label><input type="checkbox" name="selected" value="{{item.proof}}"> {{item.path or tr('Name not recorded')}} · {{item.size|filesizeformat(true)}} · {{item.modified.strftime('%Y-%m-%d %H:%M UTC')}}<br><small>{{item.id}}</small></label></p>{% endfor %}
 <p><label><input type="checkbox" name="confirm" value="delete" required>{{ tr(' I agree to delete the selected file versions.') }}</label></p>
 <button type="submit" disabled>{{ tr('Delete selected files') }}</button>
 <script src="{{url_for('static',filename='cleanup.js')}}" defer></script>
-</form>{% if more %}<a href="{{url_for('cleanup_storage',sid=store.id,after=items[-1].id)}}">{{ tr('Next 100') }}</a>{% endif %}
+</form>{% if more %}<a href="{{url_for('files.cleanup_storage',sid=store.id,after=items[-1].id)}}">{{ tr('Next 100') }}</a>{% endif %}
 {% else %}<p>{{ tr('No unreferenced files to clean up.') }}</p>{% endif %}{% endif %}</section>{% endblock %}

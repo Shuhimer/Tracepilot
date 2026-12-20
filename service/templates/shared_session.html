@@ -1,7 +1,8 @@
 {% extends 'base.html' %}{% block title %}{{session.title or tr('New chat')}} · {{ tr('Shared chat') }}{% endblock %}{% block body %}
 <link rel="stylesheet" href="/static/chat.css">
+<link rel="stylesheet" href="/static/turn-usage.css">
 <header class="chat-heading shared-chat-heading"><div><h1>{{session.title or tr('New chat')}}</h1></div>
-<a href="{{ url_for('explore',sid=session.storage_id) }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg><span>{{ session.name }}</span></a></header>
+<a href="{{ url_for('files.explore',sid=session.storage_id) }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg><span>{{ session.name }}</span></a></header>
 <p class="branch-notice shared-chat-notice">{{ tr('Shared by {owner} · Read only').format(owner=session.owner_id) }}{% if runs|selectattr('can_branch')|list %} · {{ tr('Branch from a turn to continue in your own chat.') }}{% endif %}</p>
 {% if notice %}<p role="alert" class="branch-notice">{{notice}}</p>{% endif %}
 <nav class="toolbar">

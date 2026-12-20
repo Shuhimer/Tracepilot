@@ -55,7 +55,23 @@ To stop one request, select **Stop** on its chat turn. Queued requests are cance
 
 For a filename with spaces, select it from the `@` suggestions or use straight double quotes around the entire path, for example `@"Monthly sales/April totals.csv"`. Add your instructions after the closing quote.
 
+### Find a chat
+
+Open **Chats** or press **Ctrl+K** (**⌘K** on Mac). Enter up to 200 characters from a title, prompt or workspace name. Choose **My chats** or **Chats shared with me** and narrow the list by workspace or latest run status. **Awaiting response** finds unanswered questions. Results show 30 chats per page. Select a prompt excerpt to open the latest matching turn. Other people's shared chats open read-only.
+
+### Schedule a recurring run
+
+1. Open your own chat and select the clock icon (**Schedule**). Enter the recurring prompt, choose daily or a weekday, and set the local time and time zone. The initial zone is UTC.
+2. To refresh an existing publication, check the update option and review the readers. A successful run with a report adds a version at the same URL for the current readers. Unpublishing prevents the schedule from recreating it.
+3. Select **Save schedule**. In **Scheduled runs**, check the next run, open the last result, or edit or stop the schedule. A count in the sidebar signals alerts. Review the chat before dismissing an alert. If the schedule paused, correct the chat settings and save it again.
+
+Each chat has one schedule. It uses the chat settings at submission and the workspace files available when the worker starts. Normal queue and usage limits apply. Missed occurrences are combined into one request. The next occurrence is skipped if a previous scheduled request is still queued or running. Stop future runs separately from canceling work already queued or running.
+
+Scheduled runs do not renew the chat. Keep it before expiry to continue the schedule. Losing analysis permission removes the schedule even if access is restored later.
+
 ## While an analysis is running
+
+Open **Notifications** to review completed, failed or canceled runs and questions that need your response, even with browser notifications disabled. Select a notice to open its turn. Use **Unread**, **Mark as read** or **Mark all as read** to manage the list. Marking a question as read does not answer it. Notices disappear when their chat expires or you lose access.
 
 A waiting request shows **N ahead**: earlier requests in the same workspace plus other workspaces whose requests have been waiting longer. While a run is active, choose **Notify me when it finishes** and allow browser notifications to be told when it finishes, fails or needs your response while the chat tab is in the background. Without notifications the tab title gets a ● until you return. Background tabs check about every 10 seconds.
 
@@ -164,11 +180,22 @@ Under **Runtime limits**, choose **Deployment defaults**, **On** or **Off** inde
 
 Set the analysis and probe deadlines independently, in seconds. Longer analysis deadlines allow more time for large files and for users to answer extension dialogs. Shorter probe deadlines release capacity sooner when a test command stalls. Saved deadlines apply when new Kubernetes Jobs are created. If another administrator saves first, review the current values before saving again.
 
+### Usage, limits and cleanup
+
+Open **Admin console → Operations** to check occupied slots, queued requests and the longest wait. Check the queue reasons before increasing capacity. A monthly limit will still block admission after slots become available. The 24-hour timing table shows the median and 95th percentile for recorded stages only. Offline configuration checks do not contact external services.
+
+Open **Admin console → Usage and limits**. Choose inclusive UTC dates, filter by user, workspace or model, and choose **Group by**. **Export CSV** includes all matching pages. Daily totals survive chat expiry. A started run counts even if it fails or is canceled. **Incomplete calls** indicates missing provider counts. CPU seconds and memory in MiB·s are estimates from available samples. Short jobs may have no samples.
+
+- **Monthly limits** apply to users and workspaces. Set a run count or token budget, or both. Users can also have a concurrent run limit. Leave an optional field blank for unlimited use, set zero to block new runs, or select **Remove limit** to clear a policy. Monthly counters reset on the first day of each UTC month.
+- The queue checks both policies before starting a run. The chat shows why a request is waiting. Token limits count reported input plus output, without adding cached tokens again. Running work can exceed the budget before the next check.
+- **Admin console → Storage limits** sets MiB per workspace or across all workspaces of one owner. Each current copy counts separately. Retained versions are excluded. A blank value removes a limit. Zero blocks growth. If an upload or analysis result would exceed a limit, free space or raise the limit and retry. Lowering a limit leaves existing files in place.
+- Under **Access history retention**, zero keeps entries indefinitely. For a positive number of days, confirm automatic deletion and save. Cleanup permanently removes older access records. Export any required records from **Access history** first.
+
 ## Publishing and retention
 
 When a supported report is generated, review its tables, evidence and differences from the previous publication. Owners, administrators and members publish results of their own chats in **Publish results**, choosing one or more readers by name or ID. The publisher and selected readers can open the published URL. Remove a reader and publish again to revoke their access. The publication includes tables and supporting evidence. Publishing again from the same conversation updates the content and audience at the existing URL. The publisher can restore an earlier version or unpublish it from the publishing screen. If the publisher is removed from the workspace or becomes a viewer, their reports stop opening until they regain analysis access.
 
-Each new analysis request renews the conversation's 30-day retention period. Simply viewing it does not extend it; check expiration in **Chats**, where chats that expire within 7 days are marked. During those 7 days the chat itself shows its deletion date and **Keep for 30 more days**, which renews retention without a new request. Saved memory notes are kept when a chat expires. Workspace files and publications remain separately after the conversation expires. Publish important results or download needed files before expiration.
+Each analysis request you submit manually renews the conversation's 30-day retention period. Simply viewing it does not extend it; check expiration in **Chats**, where chats that expire within 7 days are marked. During those 7 days the chat itself shows its deletion date and **Keep for 30 more days**, which renews retention without a new request. Saved memory notes are kept when a chat expires. Workspace files and publications remain separately after the conversation expires. Publish important results or download needed files before expiration.
 
 ## Troubleshooting
 

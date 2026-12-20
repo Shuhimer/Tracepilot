@@ -1,4 +1,4 @@
-"""Optional, short-lived worker metrics from Kubernetes Metrics Server."""
+"""Optional worker snapshots and sampled usage from Kubernetes Metrics Server."""
 from decimal import Decimal, InvalidOperation
 import logging
 import os
@@ -23,6 +23,33 @@ def quantity(value):
              'Ki': 1024, 'Mi': 1024**2, 'Gi': 1024**3, 'Ti': 1024**4,
              'K': 1000, 'M': 1000**2, 'G': 1000**3, 'T': 1000**4}[suffix]
     return float(number * scale)
+
+
+def accumulate(c, sample):
+    """Integrate at most one polling interval per distinct, fresh sample.
+
+    Skip gaps rather than extrapolating the last observation across outages.
+    Serialize with completion so the final ledger sees all accepted samples.
+    """
+    c.execute("""WITH measurement AS (
+            SELECT %s::uuid AS id, %s::timestamptz AS stamp,
+                   %s::numeric/1000 AS cores, %s::numeric AS mib
+        ), live AS (
+            SELECT m.*,r.started_at FROM measurement m JOIN analysis_run r ON r.id=m.id
+            WHERE r.status='running' AND m.stamp>r.started_at
+              AND m.stamp BETWEEN now()-interval '90 seconds' AND clock_timestamp()
+            FOR UPDATE OF r
+        ), measured AS (
+            SELECT l.*,least(30,extract(epoch FROM l.stamp-coalesce(u.sampled_at,l.started_at))) AS seconds
+            FROM live l LEFT JOIN run_resource_usage u ON u.run_id=l.id
+        )
+        INSERT INTO run_resource_usage(run_id,sampled_at,cpu_seconds,memory_mib_seconds,sampled_seconds)
+        SELECT id,stamp,seconds*cores,seconds*mib,seconds FROM measured WHERE seconds>0
+        ON CONFLICT (run_id) DO UPDATE SET sampled_at=excluded.sampled_at,
+            cpu_seconds=run_resource_usage.cpu_seconds+excluded.cpu_seconds,
+            memory_mib_seconds=run_resource_usage.memory_mib_seconds+excluded.memory_mib_seconds,
+            sampled_seconds=run_resource_usage.sampled_seconds+excluded.sampled_seconds
+        WHERE excluded.sampled_at>run_resource_usage.sampled_at""", sample)
 
 
 def collect(core, namespace, *, force=False):
@@ -73,6 +100,7 @@ def collect(core, namespace, *, force=False):
                 samples = []
         c.execute('DELETE FROM runtime_metrics_sample')
         for sample in samples:
+            accumulate(c, sample)
             c.execute('''INSERT INTO runtime_metrics_sample(run_id,sampled_at,cpu_millis,memory_mib)
                 VALUES (%s,%s,%s,%s) ON CONFLICT (run_id) DO UPDATE SET sampled_at=excluded.sampled_at,
                 cpu_millis=excluded.cpu_millis,memory_mib=excluded.memory_mib''', sample)

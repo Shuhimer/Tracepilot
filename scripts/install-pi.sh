@@ -27,7 +27,7 @@ echo "Installed pi version: $installed"
 cd "$(npm root -g)/$package"
 for file in LICENSE LICENSE.md LICENSE.txt; do
     if [ -f "$file" ]; then
-        cp "$file" /usr/share/licenses/pi/LICENSE
+        cp "$file" "${PI_LICENSE_FILE:-/usr/share/licenses/pi/LICENSE}"
         exit 0
     fi
 done

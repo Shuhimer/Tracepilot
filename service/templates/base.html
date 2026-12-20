@@ -3,9 +3,9 @@
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <meta name="color-scheme" content="light dark"><title>{% block title %}{{ tr('Workspace') }}{% endblock %} · TracePilot</title>
 {% if ui_lang != "en" %}<script src="/assets/locales/{{ ui_lang }}.js"></script>{% endif %}<script src="/static/locale.js"></script><script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/product-shell.css"><link rel="stylesheet" href="/static/file-workspace.css"><link rel="stylesheet" href="/static/management.css">
-<link rel="stylesheet" href="/static/user-picker.css"><script defer src="/static/setup-guide.js"></script><script defer src="/static/user-picker.js"></script></head>
+<link rel="stylesheet" href="/static/user-picker.css"><script defer src="/static/setup-guide.js"></script><script defer src="/static/user-picker.js"></script><script defer src="/static/notification-badge.js"></script><script defer src="/static/chat-search.js"></script></head>
 {% set shared_page = request.endpoint == 'manage_connections' and scope == 'shared' %}
-{% set console = g.is_admin and (shared_page or request.endpoint in ('admin_storage','delete_inactive_storage','system_settings_page','delete_storage','admin_audit') or (request.endpoint == 'explore' and not store.role)) %}
+{% set console = g.is_admin and (shared_page or request.endpoint in ('admin.admin_storage','admin.delete_inactive_storage','system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin.delete_storage','admin_audit') or (request.endpoint == 'files.explore' and not store.role)) %}
 {% set personal = request.endpoint in ('manage_memory','manage_skills') or (request.endpoint == 'manage_connections' and scope == 'personal') %}
 {% macro icon(name) %}<svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{name}}"></use></svg>{% endmacro %}
 {% macro personal_links() %}
@@ -37,8 +37,11 @@
 <small class="nav-section">{{ tr('Admin console') }}</small>
 {% for symbol,label,href,selected in [
  ('system',tr('System settings'),url_for('system_settings_page'),request.endpoint=='system_settings_page'),
+ ('history',tr('Operations'),url_for('admin_operations'),request.endpoint=='admin_operations'),
  ('connections',tr('Manage shared connections'),url_for('manage_connections',scope='shared'),shared_page),
- ('storage',tr('Manage all storage'),url_for('admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_audit')),
+ ('storage',tr('Manage all storage'),url_for('admin.admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin_audit')),
+ ('storage',tr('Storage limits'),url_for('admin_storage_quota'),request.endpoint=='admin_storage_quota'),
+ ('reports',tr('Usage and limits'),url_for('admin_usage'),request.endpoint=='admin_usage'),
  ('history',tr('Access history'),url_for('admin_audit'),request.endpoint=='admin_audit')] %}
 <a href="{{href}}"{% if selected %} aria-current="page"{% endif %}>{{icon(symbol)}}{{label}}</a>
 {% endfor %}
@@ -52,10 +55,10 @@
 <details class="space-switch"><summary><small>{{ tr('Workspace') }}</small><strong>{{current.name if current else tr('Connect workspace')}}</strong></summary>
 <div class="space-switch-menu"><div class="space-switch-list">{% for space in nav_spaces %}<a class="space-switch-option" href="{{url_for('home',space=space.id)}}"{% if current and space.id|string == current.id|string %} aria-current="true"{% endif %}><span class="space-switch-name">{{space.name}}</span>{% if space.role in ('viewer','editor','admin') %}<small>{{ tr('Shared by {owner}').format(owner=space.owner_id) }}</small>{% endif %}</a>{% else %}<p class="space-switch-empty">{{ tr('No workspaces yet') }}</p>{% endfor %}</div><div class="space-switch-actions"><a href="/?view=files#workspace-name"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#home"></use></svg>{{ tr('Create workspace') }}</a></div></div></details>
 {% endif %}
-{% set active = view|default({'home':'home','explore':'files','conversation':'chats','active_jobs':'jobs','published':'reports','admin_storage':'admin','system_settings_page':'system'}.get(request.endpoint,'')) %}
+{% set active = view|default({'home':'home','files.explore':'files','conversation':'chats','notifications':'notifications','schedules_page':'schedules','active_jobs':'jobs','reports.published':'reports','admin.admin_storage':'admin','system_settings_page':'system'}.get(request.endpoint,'')) %}
 
-{% for key,label,href in [('home',tr('New chat'),url_for('home')),('files',tr('Workspaces'),url_for('home',view='files')),('chats',tr('Chats'),url_for('home',view='chats')),('jobs',tr('My active jobs'),url_for('active_jobs')),('reports',tr('Reports'),url_for('home',view='reports'))] %}
-<a class="nav-item nav-{{key}}" href="{{href}}"{% if active==key %} aria-current="page"{% endif %}><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{'history' if key=='jobs' else key}}"></use></svg>{{label}}</a>{% endfor %}
+{% for key,label,href in [('home',tr('New chat'),url_for('home')),('files',tr('Workspaces'),url_for('home',view='files')),('chats',tr('Chats'),url_for('home',view='chats')),('jobs',tr('My active jobs'),url_for('active_jobs')),('schedules',tr('Scheduled runs'),url_for('schedules_page')),('notifications',tr('Notifications'),url_for('notifications')),('reports',tr('Reports'),url_for('home',view='reports'))] %}
+<a class="nav-item nav-{{key}}" href="{{href}}"{% if active==key %} aria-current="page"{% endif %}><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{'history' if key=='jobs' else key}}"></use></svg>{{label}}{% if key=='schedules' %}{% set alerts=schedule_alerts() %}{% if alerts %}<small class="count-badge">{{alerts}}</small>{% endif %}{% elif key=='notifications' %}<small class="count-badge" data-count-url="{{url_for('notification_count')}}" hidden></small>{% endif %}</a>{% endfor %}
 {% if sessions is defined %}<div class="history">{% for q in questions|default([]) %}<a class="needs-reply" href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}">{{ tr('Answer needed · ') }}{{q.question}}</a>{% endfor %}
 <small>{{ tr('Recent chats') }}</small>
 {% for entry in sessions[:40] %}<a {% if session and entry.id==session.id %}aria-current="page"{% endif %} href="{{url_for('conversation',sid=entry.id)}}">{{entry.topic or tr('New chat')}}</a>{% else %}<small>{{ tr('No chats yet') }}</small>{% endfor %}

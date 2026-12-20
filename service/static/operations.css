@@ -1,0 +1,22 @@
+.operations {max-width:80rem;overflow-wrap:anywhere}
+.operations header,.operations dl>div {display:flex;align-items:center;justify-content:space-between;gap:.7rem}
+.operations header h1 {margin:.5rem 0}
+.operations .ops-grid,.operations .ops-env,.operations .ops-stats {display:grid;gap:.8rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.operations .ops-stats {grid-template-columns:repeat(4,minmax(0,1fr))}
+.operations .ops-stats>div {display:block;background:var(--panel);padding:1rem;border:1px solid var(--line);border-radius:10px}
+.operations dd {margin:0;font-weight:600;text-align:end}
+.operations .ops-stats dd {text-align:start;font-size:1.4rem}
+.operations section {padding:1rem;min-width:0}
+.operations .ops-grid section {margin:0}
+.operations h2 {font-size:1.1rem;margin:0 0 .65rem}
+.operations p,.operations dt {font-size:var(--text-control);color:var(--muted)}
+.operations dl>div {padding:.5rem 0;border-bottom:1px solid var(--line)}
+.operations table {min-width:0;width:100%;margin-bottom:.75rem;font-size:var(--text-control)}
+.operations :is(th,td) {padding:.5rem .35rem;white-space:normal}
+.operations :is(th,td):not(:first-child) {text-align:end}
+.operations .ops-warning {color:light-dark(#99420a,#ffb780)}
+@container workspace (max-width:60rem) {
+  .operations .ops-grid,.operations .ops-env {grid-template-columns:1fr}
+  .operations .ops-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .operations .ops-env {gap:0}
+}

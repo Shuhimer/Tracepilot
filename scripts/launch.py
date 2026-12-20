@@ -145,7 +145,9 @@ def build_options(config):
 
 def ingress(config):
     host = urlsplit(config["env"]["PUBLIC_ORIGIN"]).hostname
-    public = ["/", "/storage", "/sessions", "/settings", "/runs", "/admin", "/runtime-profiles", "/publish", "/p", "/static", "/assets", "/health", "/auth", "/directory"]
+    public = ["/", "/jobs", "/notifications", "/schedules", "/storage", "/sessions", "/settings", "/runs", "/admin", "/runtime-profiles", "/publish", "/p", "/static", "/assets", "/health", "/auth", "/directory"]
+    if config["env"].get("TRACEPILOT_INTEGRATION_API","").lower() in ("1","true"):
+        public.append("/api/v1")
     paths = [{"path": path, "pathType": "Exact" if path == "/" else "Prefix",
               "backend": {"service": {"name": "web", "port": {"number": 8080}}}} for path in public]
     return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",

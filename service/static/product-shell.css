@@ -105,3 +105,20 @@
   color:var(--ink);
   box-shadow:none;
 }
+
+.nav-item .count-badge {
+  margin-inline-start:auto;
+  padding:1px 6px;
+  color:var(--on-button);
+  background:var(--button);
+  border-radius:1em;
+  font-size:.8rem;
+}
+.chat-tools .schedule-chat {
+  flex:none;
+  justify-content:center;
+  width:34px;
+  height:34px;
+  border-radius:8px;
+}
+.chat-tools .schedule-chat:hover {background:var(--soft)}

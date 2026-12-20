@@ -144,6 +144,7 @@ if (uploadBox) {
         }
         const chatForm=document.querySelector('#compose');
         response=await fetch(uploadBox.action,{method:'POST',body:data,headers:chatForm?{Accept:'application/json'}:{}});
+        if (response.status===507) throw Error(window.tpText('Storage limit exceeded. Free up space or contact an administrator.'));
 
         if (!response.ok) throw Error(response.status===413?window.tpText("Upload request rejected. Check the 1 GiB per-file limit and Ingress request limit."):window.tpText("Upload failed · Check for file conflicts or work in progress."));
         if(chatForm){

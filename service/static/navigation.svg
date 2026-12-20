@@ -13,4 +13,6 @@
 <symbol id="side" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M9 4v16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="language" viewBox="0 0 24 24"><path d="M2 5h11M7 2v3m3 0c0 5-3 9-8 11m2-9c1 3 3 5 6 7m3 6 4-11 4 11m-7-3h6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="theme" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zm0 0v18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="notifications" viewBox="0 0 24 24"><path d="M5 17h14l-2-4V9a5 5 0 0 0-10 0v4z M10 20q2 2 4 0M12 2v2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="schedules" viewBox="0 0 24 24"><path d="M4 5h16v16H4zM4 10h16M8 3v4m8-4v4m-8 8 2 2 5-4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>

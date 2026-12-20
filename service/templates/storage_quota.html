@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Storage limits') }}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/admin-activity.css">
+<div class="management-page admin-storage">
+<h1>{{ tr('Storage limits') }}</h1>
+<p id="quota-hint">{{ tr('Owner limits cover all owned workspaces. Each current file path counts once. Retained versions are excluded.') }}
+{{ tr('Leave blank for unlimited storage. Zero blocks growth. Existing files are never deleted when a limit is lowered.') }}</p>
+{% if saved %}<p role="status">{{ tr('Storage limit saved.') }}</p>{% endif %}
+<form method="get" class="storage-search" role="search">
+<label>{{ tr('Owner or storage name ') }}<input type="search" name="q" maxlength="200" value="{{query}}"></label>
+<button>{{ tr('Search') }}</button>
+</form>
+<section class="scroll" role="region" tabindex="0" aria-label="{{ tr('Storage limits') }}">
+<table>
+<thead><tr><th scope="col">{{ tr('Owner') }}</th><th scope="col">{{ tr('Workspace') }}</th>
+<th scope="col">{{ tr('File size') }}</th><th scope="col">{{ tr('Limit (MiB)') }}</th></tr></thead>
+<tbody>
+{% for row in rows %}
+{% set target = row.name if row.scope=='workspace' else tr('All owned workspaces') %}
+<tr>
+<td data-label="{{ tr('Owner') }}">{{row.owner_id}}</td>
+<td data-label="{{ tr('Workspace') }}">{% if row.scope=='workspace' %}<a href="{{url_for('files.explore',sid=row.subject)}}">{{target}}</a>{% else %}<strong>{{target}}</strong>{% endif %}</td>
+<td data-label="{{ tr('File size') }}">{{row.used|filesizeformat(true)}}
+{% if row.limit_bytes is not none and row.used>row.limit_bytes %}<strong>{{ tr('Over limit') }}</strong>{% endif %}</td>
+<td data-label="{{ tr('Limit (MiB)') }}">
+<form class="toolbar" method="post">
+<input type="hidden" name="scope" value="{{row.scope}}">
+<input type="hidden" name="subject" value="{{row.subject}}">
+<input type="number" name="mib" min="0" max="8796093022207" step="1" inputmode="numeric"
+       aria-label="{{ tr('Limit (MiB)') }} · {{row.owner_id}} · {{target}}" aria-describedby="quota-hint"
+       value="{{row.limit_bytes // 1048576 if row.limit_bytes is not none else ''}}" placeholder="{{ tr('Unlimited') }}">
+<button aria-label="{{ tr('Save') }} · {{row.owner_id}} · {{target}}">{{ tr('Save') }}</button>
+</form>
+</td>
+</tr>{% endfor %}
+</tbody></table>
+{% if not rows %}<p>{{ tr('No storage to display.') }}</p>{% endif %}
+</section>
+</div>
+{% endblock %}

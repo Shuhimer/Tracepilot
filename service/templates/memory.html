@@ -6,7 +6,7 @@
 <form method="post"><input type="hidden" name="scope" value="{{scope}}"><input type="hidden" name="id" value="{{note.id}}"><button name="action" value="delete">{{ tr('Delete note') }}</button></form></details></section>{% endmacro %}
 {% macro add_form(scope) %}<details class="skill-card"><summary>{{ tr('Add a note') }}</summary><form method="post" class="skill-editor"><input type="hidden" name="action" value="save"><input type="hidden" name="scope" value="{{scope}}"><label>{{ tr('Note') }}<textarea name="body" rows="3" maxlength="500" required></textarea></label><button>{{ tr('Save note') }}</button></form></details>{% endmacro %}
 {% block body %}<div class="connections skills-page memory-page">
-{% if store %}<a href="{{ url_for('explore', sid=store.id) }}">← {{store.name}}</a>{% endif %}
+{% if store %}<a href="{{ url_for('files.explore', sid=store.id) }}">← {{store.name}}</a>{% endif %}
 <header class="connections-head"><div><h1>{{ title }}</h1>
 {% if store %}<p>{{ tr('These notes guide every chat in this workspace. Anyone who can run analyses here can edit them.') }}</p>
 {% else %}<p>{{ tr('These notes guide all your chats. To manage shared notes, open a workspace and select Workspace memory.') }}</p>

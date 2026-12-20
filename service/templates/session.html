@@ -1,5 +1,6 @@
 {% extends 'base.html' %}{% block title %}{{session.title if session and session.title else tr('New chat')}} · {{ tr('Chat') }}{% endblock %}{% block body %}
 <link rel="stylesheet" href="/static/chat.css">
+<link rel="stylesheet" href="/static/turn-usage.css">
 <link rel="stylesheet" href="/static/composer.css">
 <nav class="conversation-tabs" aria-label="{{ tr('Open chats') }}" data-owner="{{g.owner}}" data-url="{{url_for('conversation',sid=session.id) if session else request.full_path.rstrip('?')}}" data-title="{{session.title if session and session.title else tr('New chat')}}">
 <div class="tab-strip"></div>
@@ -7,9 +8,10 @@
 </nav><div id="pane-desk" hidden></div>
 <header class="chat-heading chat-tools"><div><h1>{{session.title if session and session.title else tr('New chat')}}</h1>
 {% if session %}<button type="button" id="edit-title" aria-haspopup="dialog" title="{{ tr('Edit title') }}" aria-label="{{ tr('Edit title') }}"><svg class="shell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg></button>{% endif %}</div>
-<a id="composer-workspace-link" {% if current %}href="{{ url_for('explore',sid=current.id) }}"{% else %}hidden{% endif %}><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg><span>{{ current.name if current else "" }}</span></a>
+<a id="composer-workspace-link" {% if current %}href="{{ url_for('files.explore',sid=current.id) }}"{% else %}hidden{% endif %}><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg><span>{{ current.name if current else "" }}</span></a>
 {% if session %}
-<form class="share-chat" method="post" action="{{url_for('share_conversation',sid=session.id)}}">
+<a class="schedule-chat" href="{{url_for('schedules_page',sid=session.id)}}" title="{{tr('Schedule')}}" aria-label="{{tr('Schedule')}}">{{icon('schedules')}}</a>
+<form class="share-chat" method="post" action="{{url_for('chat_actions.share_conversation',sid=session.id)}}">
   <input type="hidden" name="shared" value="{{0 if session.shared_at else 1}}">
   {% if session.shared_at %}
   <button class="end-sharing" title="{{ tr('Sharing ends when this chat expires on {date}.').format(date=session.expires_at.strftime('%Y-%m-%d')) }}">{{ tr('Stop sharing') }}</button>
@@ -35,9 +37,9 @@
 {% if session.branches %}<span>{{ tr('Branches') }}</span><ul>{% for branch in session.branches %}<li><a href="{{url_for('conversation',sid=branch.id)}}">{{branch.title or tr('New chat')}}</a></li>{% endfor %}</ul>{% endif %}
 </nav>{% endif %}
 {% if notice %}<p role="alert" class="branch-notice">{{notice}}</p>{% endif %}
-{% if session and session.expiring %}<form class="branch-notice expiry-notice" method="post" action="{{url_for('keep_conversation',sid=session.id)}}"><p>{{ tr('This chat and its history will be deleted on {date}. Saved memory and workspace files are kept.').format(date=session.expires_at.strftime('%Y-%m-%d')) }}</p><button>{{ tr('Keep for 30 more days') }}</button></form>{% endif %}
+{% if session and session.expiring %}<form class="branch-notice expiry-notice" method="post" action="{{url_for('chat_actions.keep_conversation',sid=session.id)}}"><p>{{ tr('This chat and its history will be deleted on {date}. Saved memory and workspace files are kept.').format(date=session.expires_at.strftime('%Y-%m-%d')) }}</p><button>{{ tr('Keep for 30 more days') }}</button></form>{% endif %}
 {% if session %}<dialog id="title-dialog" aria-labelledby="title-label">
-<form method="post" action="{{url_for('rename_conversation',sid=session.id)}}"><label id="title-label">{{ tr('Chat title ') }}<input name="title" value="{{session.title or ''}}" maxlength="100" required autofocus></label>
+<form method="post" action="{{url_for('chat_actions.rename_conversation',sid=session.id)}}"><label id="title-label">{{ tr('Chat title ') }}<input name="title" value="{{session.title or ''}}" maxlength="100" required autofocus></label>
 <footer><button type="button" id="cancel-title">{{ tr('Cancel') }}</button><button>{{ tr('Save') }}</button></footer></form></dialog>{% endif %}
 <div id="mobile-views" hidden><button type="button" data-view="chat" aria-pressed="true">{{ tr('Chats') }}</button><button type="button" data-view="preview" aria-pressed="false">{{ tr('Preview') }}</button></div>
 <div id="chat-workbench" class="{{'session-chat' if session else 'new-chat'}}" data-owner="{{g.owner}}"><div class="terminal">

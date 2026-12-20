@@ -8,5 +8,5 @@
 {% else %}<p>{{ tr('Identical to the current publication.') }}</p>{% endif %}</details>{% endif %}
 {% include 'basis.html' %}
 {% if can_publish %}<p><small>{{ tr('The table and its provenance will be shared with the specified users.') }}</small></p>
-<form method="post" action="{{url_for('publish',rid=rid)}}"><input type="hidden" name="reader_picker" value="1">{{ picker('reader', reader_users|default([]), true) }} <button>{{ tr('Publish results') }}</button></form>
+<form method="post" action="{{url_for('reports.publish',rid=rid)}}"><input type="hidden" name="reader_picker" value="1">{{ picker('reader', reader_users|default([]), true) }} <button>{{ tr('Publish results') }}</button></form>
 {% endif %}

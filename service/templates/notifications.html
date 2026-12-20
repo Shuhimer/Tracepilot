@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Notifications') }}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/notifications.css">
+<div class="management-page inbox">
+  <h1>{{ tr('Notifications') }}</h1>
+  <div class="inbox-actions">
+    <nav aria-label="{{tr('Notifications')}}">
+      <a href="{{url_for('notifications')}}"{% if not unread %} aria-current="page"{% endif %}>{{tr('All notifications')}}</a>
+      <a href="{{url_for('notifications',unread=1)}}"{% if unread %} aria-current="page"{% endif %}>{{tr('Unread')}} ({{summary.unread}})</a>
+    </nav>
+    {% if summary.unread %}
+    <form method="post" action="{{url_for('mark_notifications_read')}}">
+      <input type="hidden" name="unread" value="{{1 if unread else 0}}">
+      <button name="through" value="{{summary.latest}}">{{tr('Mark all as read')}}</button>
+    </form>
+    {% endif %}
+  </div>
+  <ul>
+    {% for note in notices %}
+    {% set question = note.question is not none %}
+    <li{% if not note.read_at %} class="unread"{% endif %}>
+      <a href="{{url_for('conversation',sid=note.session_id,around=note.run_id,_anchor='run-'~note.run_id)}}">
+        <small>
+          {% if not note.read_at %}<b>{{tr('Unread')}}</b> · {% endif %}
+          {{tr('Needs my answer') if question else {'failed':tr('Analysis failed'),'succeeded':tr('Analysis finished'),'canceled':tr('Canceled')}[note.status]}}
+          · <time data-local-time datetime="{{note.created_at.isoformat()}}">{{note.created_at.strftime('%Y-%m-%d %H:%M %Z')}}</time>
+        </small>
+        <strong>{{ note.question or note.topic }}</strong>
+        <small>{{ note.name }}{% if note.title and note.title != (note.question or note.topic) %} · {{note.title}}{% endif %}</small>
+      </a>
+      {% if not note.read_at %}
+      <form method="post" action="{{url_for('mark_notifications_read')}}">
+        <input type="hidden" name="unread" value="{{1 if unread else 0}}">
+        <button name="id" value="{{note.id}}" aria-label="{{tr('Mark as read')}} · {{note.topic}}">{{tr('Mark as read')}}</button>
+      </form>
+      {% endif %}
+    </li>
+    {% else %}
+    <li>{{ tr('No unread notifications.') if unread else tr('No notifications yet.') }}</li>
+    {% endfor %}
+  </ul>
+  <nav>
+    {% if notices and has_newer %}<a rel="prev" href="{{url_for('notifications',after=notices[0].id,unread=1 if unread else none)}}">{{tr('Newer notifications')}}</a>{% endif %}
+    {% if notices and has_older %}<a rel="next" href="{{url_for('notifications',before=notices[-1].id,unread=1 if unread else none)}}">{{tr('Older notifications')}}</a>{% endif %}
+    {% if not notices and (has_newer or has_older) %}<a href="{{url_for('notifications')}}">{{tr('All notifications')}}</a>{% endif %}
+  </nav>
+</div>
+{% endblock %}

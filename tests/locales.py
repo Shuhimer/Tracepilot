@@ -1,14 +1,35 @@
 """Offline checks for browser negotiation, request isolation, and translation catalogs."""
+import ast
 import json
+from pathlib import Path
 from string import Formatter
 
 from flask import Flask
+from jinja2 import Environment, nodes
 
 from service.i18n import SUPPORTED, get_language, init_app, messages, tr
 
 
 def fields(text):
     return sorted(key for _, key, _, _ in Formatter().parse(text) if key is not None)
+
+
+def unused_keys(keys):
+    # Include constants used indirectly (e.g. chart labels and status maps).
+    service = Path(__file__).resolve().parents[1] / "service"
+    referenced = set()
+    for path in service.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        referenced.update(node.value for node in ast.walk(tree)
+                          if isinstance(node, ast.Constant) and isinstance(node.value, str))
+    env = Environment()
+    for path in (service / "templates").rglob("*.html"):
+        tree = env.parse(path.read_text(encoding="utf-8"))
+        referenced.update(node.value for node in tree.find_all(nodes.Const) if isinstance(node.value, str))
+    scripts = "\n".join(path.read_text(encoding="utf-8") for path in service.rglob("*.js"))
+    return {key for key in keys - referenced if not any(
+        quote + key.replace("\\", "\\\\").replace(quote, "\\" + quote) + quote in scripts
+        for quote in ("'", '"', "`"))}
 
 
 def main():
@@ -43,6 +64,8 @@ def main():
             assert translation and fields(key) == fields(translation), (language, key)
         response = client.get(f"/assets/locales/{language}.js")
         assert json.loads(response.text.removeprefix("window.tpMessages=").removesuffix(";")) == catalog
+    unused = unused_keys(keys)
+    assert not unused, f"Unused translations: {sorted(unused)}"
     print(f"Verified language negotiation and {len(keys)} translations in each catalog.")
 
 

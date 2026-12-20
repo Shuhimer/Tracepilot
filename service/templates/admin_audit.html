@@ -10,7 +10,7 @@
 <button>{{ tr('Search') }}</button><button type="submit" name="format" value="csv">{{ tr('Export CSV') }}</button></form>
 {% if events %}<section class="scroll" tabindex="0" aria-labelledby="audit-title"><table><thead><tr><th scope="col">{{ tr('Time') }}</th><th scope="col">{{ tr('Workspace') }}</th><th scope="col">{{ tr('Change') }}</th></tr></thead><tbody>
 {% for e in events %}<tr><td data-label="{{ tr('Time') }}"><time data-local-time datetime="{{ e.created_at.isoformat() }}">{{ e.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></td>
-<td data-label="{{ tr('Workspace') }}">{% if e.live %}<a href="{{ url_for('explore', sid=e.storage_id) }}">{{ e.workspace_name }}</a>{% else %}{{ e.workspace_name }}{% endif %}</td><td data-label="{{ tr('Change') }}"><span>{{ audit_line(e) }}</span></td></tr>{% endfor %}
+<td data-label="{{ tr('Workspace') }}">{% if e.live %}<a href="{{ url_for('files.explore', sid=e.storage_id) }}">{{ e.workspace_name }}</a>{% else %}{{ e.workspace_name }}{% endif %}</td><td data-label="{{ tr('Change') }}"><span>{{ audit_line(e) }}</span></td></tr>{% endfor %}
 </tbody></table></section>
 <nav class="toolbar">
 {% if has_newer %}<a rel="prev" href="{{ url_for('admin_audit', after=events[0].id, **filters) }}">{{ tr('Newer changes') }}</a>{% endif %}

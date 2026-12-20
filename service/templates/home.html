@@ -3,21 +3,44 @@
 {% block title %}{{titles[view]}}{% endblock %}
 {% block body %}
 <div class="management-page dashboard-page"><h1>{{titles[view]}}</h1>
+{% if view=='chats' %}
+<link rel="stylesheet" href="/static/chat-search.css">
+<form id="chat-search" method="get" role="search" action="{{url_for('home')}}">
+  <input type="hidden" name="view" value="chats">
+  <label class="chat-keywords"><span>{{tr('Search chats')}}<kbd id="chat-search-shortcut"></kbd></span>
+    <input type="search" id="chat-query" name="q" maxlength="200" placeholder="{{tr('Title, prompt or workspace')}}" value="{{search.q}}">
+  </label>
+  <label>{{tr('Search in')}}<select name="scope">
+    <option value="mine">{{tr('My chats')}}</option>
+    <option value="shared"{% if search.scope=='shared' %} selected{% endif %}>{{tr('Chats shared with me')}}</option>
+  </select></label>
+  <label>{{tr('Workspace')}}<select name="workspace">
+    <option value="">{{tr('All workspaces')}}</option>
+    {% for space in stores %}<option value="{{space.id}}"{% if search.workspace==space.id|string %} selected{% endif %}>{{space.name}}</option>{% endfor %}
+  </select></label>
+  <label>{{tr('Status')}}<select name="status">
+    {% for key,label in [('',tr('All statuses')),('running',tr('Running')),('pending',tr('Awaiting response')),('failed',tr('Failed')),('queued',tr('Queued')),('succeeded',tr('Completed')),('canceled',tr('Canceled'))] %}
+    <option value="{{key}}"{% if search.status==key %} selected{% endif %}>{{label}}</option>
+    {% endfor %}
+  </select></label>
+  <button type="submit">{{tr('Search')}}</button>
+</form>
+{% endif %}
 <div class="dashboard{% if view=='home' %} overview{% endif %}">
-{% if view in ('home','chats') %}<section id="pending-questions" class="spaces" {% if not questions %}hidden{% endif %}><h2>{{ tr('Needs my answer · ') }}{{questions|length}}</h2>
+{% if view in ('home','chats') %}<section id="pending-questions" class="spaces" {% if not questions or (search and search.filtered) %}hidden{% endif %}><h2>{{ tr('Needs my answer · ') }}{{questions|length}}</h2>
 {% for q in questions %}<a class="item" href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}"><span>{{q.question}}<small>{{q.name}}</small></span><span>{{ tr('Answer') }}</span></a>{% endfor %}</section>{% endif %}
 {% if view in ('home','files') %}
 {% for is_owner,title in [(true,tr('My workspaces')),(false,tr('Shared with me'))] %}
 {% set group = (stores|selectattr('role','equalto','owner') if is_owner else stores|rejectattr('role','equalto','owner'))|list %}
 {% if group %}<section class="workspace-list"><h2>{{ title }} <small>{{ group|length }}</small></h2>
-{% for s in group %}<div class="workspace-record"><a class="item" href="{{url_for('explore',sid=s.id)}}">
+{% for s in group %}<div class="workspace-record"><a class="item" href="{{url_for('files.explore',sid=s.id)}}">
 <svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#files"></use></svg>
 <span>{{ s.name }}{% if not is_owner %}<small>{{ tr('Owner') }} · {{ s.owner_id }}</small>{% endif %}<small>{{ tr('Last activity') }} · <time data-local-time datetime="{{ s.last_active_at.isoformat() }}">{{ s.last_active_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></small></span>
 {% if not is_owner %}<small>{{ role_name(s.role) }}</small>{% endif %}<span aria-hidden="true">›</span></a>
-{% if s.role in ('owner','admin') %}<a class="workspace-settings-link" href="{{ url_for('explore',sid=s.id,panel='settings') }}" aria-label="{{ tr('Workspace settings') }} · {{s.name}}" title="{{ tr('Workspace settings') }}">{{ icon('system') }}</a>{% endif %}</div>
+{% if s.role in ('owner','admin') %}<a class="workspace-settings-link" href="{{ url_for('files.explore',sid=s.id,panel='settings') }}" aria-label="{{ tr('Workspace settings') }} · {{s.name}}" title="{{ tr('Workspace settings') }}">{{ icon('system') }}</a>{% endif %}</div>
 {% endfor %}</section>{% endif %}
 {% endfor %}
-{% if pending_cleanup %}<section class="workspace-list"><h2>{{tr('Cleanup pending')}}</h2>{% for s in pending_cleanup %}<div class="workspace-record"><span>{{s.name}}</span><button type="button" class="workspace-remove" aria-haspopup="dialog" data-pending="1" data-url="{{url_for('delete_owned_storage',sid=s.id)}}" data-name="{{s.name}}" data-owner="{{g.owner}}">{{tr('Retry cleanup')}}</button></div>{% endfor %}</section>{% endif %}
+{% if pending_cleanup %}<section class="workspace-list"><h2>{{tr('Cleanup pending')}}</h2>{% for s in pending_cleanup %}<div class="workspace-record"><span>{{s.name}}</span><button type="button" class="workspace-remove" aria-haspopup="dialog" data-pending="1" data-url="{{url_for('admin.delete_owned_storage',sid=s.id)}}" data-name="{{s.name}}" data-owner="{{g.owner}}">{{tr('Retry cleanup')}}</button></div>{% endfor %}</section>{% endif %}
 <section class="workspace-create"><h2>{{ tr('Create workspace') }}</h2>
 <p>{{ tr('Create a space for your files. You can grant access to other users after creation.') }}</p>
 <form class="new-space" method="post" action="{{ url_for('storage') }}">
@@ -25,11 +48,33 @@
 <input id="workspace-name" name="name" required maxlength="100" pattern=".*\S.*" placeholder="{{ tr('e.g. Quarterly analysis') }}">
 <button>{{ tr('Create workspace') }}</button></form></section>
 {% include 'workspace_delete.html' %}{% endif %}
-{% if view in ('home','chats') %}<section id="session-list"><h2>{{tr('Recent chats') if view=='home' else tr('All chats')}}</h2>
-{% for s in sessions %}<a class="item" data-status="{{s.status}}" href="{{url_for('conversation',sid=s.id)}}"><span>{{s.topic or tr('New chat')}}<small>{{s.name}} · {% if s.expiring %}<strong class="expiring">{{ tr('Expires soon: {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}</strong>{% else %}{{ tr('Expires {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}{% endif %}</small></span><span class="job-state">{{tr('Needs my answer') if s.id in pending_sessions else {'running':tr('Running'),'queued':tr('Queued'),'succeeded':tr('Ready to review'),'failed':tr('Failed'),'canceled':tr('Canceled')}.get(s.status,tr('New chat'))}}</span></a>
-{% else %}<p>{{ tr('Chats started in storage will appear here.') }}</p>{% endfor %}</section>{% endif %}
+{% if view=='chats' %}
+<section id="session-list">
+  <div class="chat-list-head">
+    <h2>{{tr('Search results') if search.filtered else tr('My chats')}}</h2>
+    {% if search.filtered %}<a href="{{url_for('home',view='chats')}}">{{tr('Clear filters')}}</a>{% endif %}
+  </div>
+  {% for s in search.rows %}
+    {% set shared=search.scope=='shared' %}
+    {% set target=s.matched_id or (s.question_id if search.status=='pending' else none) %}
+    <a class="item" data-status="{{s.status}}" href="{{url_for('shared_conversation' if shared else 'conversation',sid=s.id,around=target,_anchor='run-'~target if target else none)}}">
+      <span>{{s.topic or tr('New chat')}}
+        {% if s.excerpt %}<small class="chat-excerpt">{{s.excerpt}}</small>{% endif %}
+        <small>{{s.name}} · {% if shared %}{{s.owner_id}} · {% endif %}
+        {% if s.expiring %}<strong class="expiring">{{ tr('Expires soon: {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}</strong>{% else %}{{ tr('Expires {date}').format(date=s.expires_at.strftime('%Y-%m-%d')) }}{% endif %}</small>
+      </span>
+      <span class="job-state">{{(tr('Awaiting response') if shared else tr('Needs my answer')) if s.question_id else {'running':tr('Running'),'queued':tr('Queued'),'succeeded':tr('Ready to review'),'failed':tr('Failed'),'canceled':tr('Canceled')}.get(s.status,tr('New chat'))}}</span>
+    </a>
+  {% else %}<p>{{tr('No matching chats.') if search.filtered else tr('Chats started in storage will appear here.')}}</p>{% endfor %}
+  {% if search.newer or search.older %}
+    <nav class="chat-pages" aria-label="{{tr('Chat pages')}}">
+      {% if search.newer %}<a rel="prev" href="{{search.newer}}">← {{tr('Newer chats')}}</a>{% endif %}
+      {% if search.older %}<a rel="next" href="{{search.older}}">{{tr('Older chats')}} →</a>{% endif %}
+    </nav>
+  {% endif %}
+</section>{% endif %}
 {% if view in ('home','reports') %}<section class="report-list"><h2>{{icon('reports')}} {{ tr('Published reports') }}</h2>
-{% for p in pubs %}<a class="item" href="{{url_for('published',pid=p.id)}}">{{p.title}}<span aria-hidden="true">›</span></a>
+{% for p in pubs %}<a class="item" href="{{url_for('reports.published',pid=p.id)}}">{{p.title}}<span aria-hidden="true">›</span></a>
 {% else %}<p>{{ tr('To publish a report, open a completed analysis in Chats, review the table and select Publish results.') }}</p>
 <a href="{{url_for('home', view='chats') if sessions else url_for('home')}}">{{ tr('Chats') if sessions else tr('New chat') }} →</a>{% endfor %}</section>{% endif %}
 </div></div>{% if view in ('home','chats') %}<script src="/static/activity.js" defer></script>{% endif %}{% endblock %}

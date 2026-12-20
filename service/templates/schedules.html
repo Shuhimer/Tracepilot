@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Scheduled runs') }}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/schedules.css">
+<div class="management-page schedules">
+<h1>{{ tr('Scheduled runs') }}</h1>
+{% if editing %}
+<section>
+<h2>{{ editing.title or tr('New chat') }}</h2>
+<p>{{ editing.name }} · {{ tr('Expires {date}').format(date=editing.expires_at.strftime('%Y-%m-%d')) }}</p>
+<form method="post" action="{{ url_for('change_schedule',sid=editing.id) }}">
+<label>{{ tr('Prompt') }}
+<textarea name="prompt" rows="4" maxlength="16000" required>{{ editing.prompt or '' }}</textarea></label>
+<div class="schedule-timing">
+<label>{{ tr('Repeat') }}<select name="weekday">
+{% for day in days %}<option value="{{loop.index0}}" {% if loop.index0==(editing.weekday or 0) %}selected{% endif %}>{{day}}</option>{% endfor %}
+</select></label>
+<label>{{ tr('Local time') }}<input type="time" name="local_time" required value="{{editing.local_time.strftime('%H:%M') if editing.local_time else '09:00'}}"></label>
+<label>{{ tr('Time zone') }}<select name="zone">
+{% for zone in zones %}<option {% if zone==(editing.zone or 'UTC') %}selected{% endif %}>{{zone}}</option>{% endfor %}
+</select></label>
+</div>
+{% if editing.published %}
+<label class="refresh-report"><input type="checkbox" name="publication_id" value="{{editing.published}}" {% if editing.refreshing %}checked{% endif %}> {{ tr('Update this published report for its current readers after successful runs.') }}</label>
+{% if editing.readers %}<small>{{ tr('Readers') }} · {{ editing.readers|join(', ') }}</small>{% endif %}
+{% endif %}
+<p>{{ tr('Uses the chat settings and workspace files at run time. Runs do not extend chat expiry. Losing analysis access removes the schedule.') }}</p>
+<div class="toolbar"><a href="{{url_for('schedules_page')}}">{{tr('Cancel')}}</a>
+<button name="action" value="save">{{tr('Save schedule')}}</button></div>
+</form>
+</section>
+{% else %}
+<p>{{ tr('Open a chat and choose Schedule to set up a recurring run.') }} <a href="{{url_for('home',view='chats')}}">{{ tr('Chats') }} →</a></p>
+{% endif %}
+{% for item in schedules if item.prompt and item!=editing %}
+<section>
+<h2><a href="{{url_for('conversation',sid=item.id)}}">{{ item.title or tr('New chat') }}</a></h2>
+<p>{{item.name}} · {{days[item.weekday or 0]}} · {{item.local_time.strftime('%H:%M')}} {{item.zone}}</p>
+{% if item.alert %}
+<form class="schedule-notice" role="alert" method="post" action="{{url_for('change_schedule',sid=item.id)}}">
+{{ notices[item.alert] }} <button name="action" value="dismiss">{{tr('Dismiss')}}</button>
+</form>
+{% endif %}
+{% if item.next_at and item.next_at < item.expires_at %}
+<p>{{ tr('Next run') }} · <time datetime="{{ item.next_at.isoformat() }}" data-local-time>{{item.next_at}}</time></p>
+{% elif item.next_at %}<p>{{tr('This chat expires before the next run.')}}</p>{% endif %}
+{% if item.last_run %}<p>{{ tr('Last run') }} · <a href="{{url_for('conversation',sid=item.id,around=item.last_run,_anchor='run-'~item.last_run)}}">{{ states[item.status] }}</a></p>{% endif %}
+<details><summary>{{tr('Prompt')}}</summary><p class="schedule-prompt">{{item.prompt}}</p></details>
+<form class="toolbar" method="post" action="{{url_for('change_schedule',sid=item.id)}}">
+{% if item.status not in ('queued','running') %}<a href="{{url_for('schedules_page',sid=item.id)}}">{{tr('Edit schedule')}}</a>
+{% else %}<small>{{ tr('Stopping a schedule leaves queued and running requests in the chat.') }}</small>{% endif %}
+<button name="action" value="stop">{{tr('Stop schedule')}}</button>
+</form>
+</section>
+{% endfor %}
+</div>
+{% endblock %}
