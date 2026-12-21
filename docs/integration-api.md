@@ -2,7 +2,7 @@
 
 English | [한국어](integration-api.ko.md)
 
-Both integrations are optional and disabled by default. Apply migration 043 before enabling webhook delivery.
+Both integrations are optional and disabled by default. Apply migration 054 before enabling webhook delivery.
 
 ## Personal, read-only API
 
@@ -24,12 +24,45 @@ For file and publication lists, use `limit` from 1 to 100 (default 50). URL-enco
 
 ### Personal access tokens
 
-1. Apply migration 045 and set `TRACEPILOT_PERSONAL_TOKENS=true` alongside the API flag in the web deployment. Configure the HTTPS gateway to forward the Authorization header to the API and redact it in logs. For SSO, ensure the directory provider can look up the requesting user and returns only active accounts. Token authentication replaces interactive login and checks the account and current workspace membership on each request.
+1. Apply migration 054 and set `TRACEPILOT_PERSONAL_TOKENS=true` alongside the API flag in the web deployment. Configure the HTTPS gateway to forward the Authorization header to the API and redact it in logs. With SSO, configure the account status provider. Without it the directory provider must allow active accounts to look themselves up. Token authentication replaces interactive login and checks the account and current workspace membership on each request.
 2. Open **Personal settings → Access tokens**. Choose a name, one workspace where you can run analyses, and a lifetime of 1–90 days. Each token reads workspace metadata and your run status. Grant output files and publications separately.
 3. Copy the token shown once into a secret manager. Use `Authorization: Bearer <token>` in the request header. Keep the token out of URLs and source files. The database stores only a digest.
 4. Review last use and choose **Revoke token** on the same page. Creation and manual revocation appear in access history. Removing membership or downgrading to viewer deletes credentials permanently, even after a regrant. Incoming workspace owners should issue new tokens because the ownership transfer replaces their membership.
 
-Tokens work only on the listed read routes. Expired and revoked tokens return 401. Insufficient result scopes return 403. Disabling the feature suspends token access without deleting existing credentials.
+By default tokens work only on read routes. Expired and revoked tokens return 401. Insufficient result scopes return 403. Disabling the feature suspends token access without deleting existing credentials.
+
+### Follow a run
+
+The single-run GET adds `wait_reason`, `cancel_requested` and stage flags. A queued request may be waiting for a workspace, runtime capacity or an individual, workspace or organization quota. Budget warnings alone do not block work.
+
+A personal token can also GET `/api/v1/runs/{run_id}/events`. Consume the `text/event-stream` response as status snapshots. The service sends a `status` event immediately and when a stage changes. No prompt, tool output or answer is sent. Streams end on completion or after about eight seconds. Reconnect after two seconds while the run is active. Stop on a terminal state or access error. For many simultaneous clients prefer periodic status GETs to occupying web workers.
+
+## Optional API actions
+
+Apply migrations through 054 and set **all three** web flags to `true` to enable actions. These are `TRACEPILOT_INTEGRATION_API`, `TRACEPILOT_PERSONAL_TOKENS` and `TRACEPILOT_API_WRITES`. Create a new personal token with only the required checkboxes. Existing tokens keep their original access. Disabling writes suspends these permissions. Revoke tokens to remove access permanently. Site login and read-only credentials cannot submit actions.
+
+| POST path | Permission | Body |
+|---|---|---|
+| `/api/v1/sessions/{session_id}/runs` | Submit and cancel runs | JSON containing `request_key` (UUID) and `prompt` (1–16,000 characters) |
+| `/api/v1/runs/{run_id}/cancel` | Submit and cancel runs | No body |
+| `/api/v1/workflows/{schedule_id}/runs` | Trigger workflows | JSON containing only `request_key` (UUID). Copy the schedule ID from Scheduled runs. |
+| `/api/v1/files` | Upload new files | One multipart `file` with a workspace-relative filename, up to 1 GiB |
+
+For example, POST a request to an existing chat you own in the token workspace.
+
+```json
+{"request_key":"54f0f884-49c7-44b4-b1d7-7a8b4fd79085","prompt":"Summarize the latest input file."}
+```
+
+Grant run access only to trusted callers. It allows agent execution with the chat's configured tools and connections, workspace reads and changes, and usage charges. The result download permission governs direct API downloads. API requests use normal agent mode, never an earlier web approval. Workflow triggers use the saved settings and manual run rules, including bypassing watched file checks. Both paths apply normal admission and organization limits.
+
+Successful submission returns 202 and the run ID. Reuse the same UUID only to retry a request on the same chat or schedule. A replay returns 200 and the original ID. A different prompt for a reused chat key returns 409. Workflow deduplication lasts while both the schedule and the original run exist. A paused or busy workflow returns 409. Cancel returns the run snapshot. A queued run stops immediately. For a running job, poll until the controller finishes stopping it. Repeated cancellations have no additional effect.
+
+Uploads create a fresh path and return 201. Existing paths and busy workspaces return 409. Check ingress upload limits and available temporary storage. Quotas apply. The access history records action IDs and token IDs. Prompts, credentials and upload contents are excluded.
+
+## Per-user webhook subscriptions
+
+For a single operator-approved destination with explicit consent, run `python -m service.integration_api enable-personal` in place of the site-wide enable command below. Use the same sender and credentials. Configure the same account status provider in the sender as in the web deployment if enabled. Users select **Notifications → Personal webhooks** and choose which terminal states to forward for their own runs across workspaces. Initially no user is subscribed. Clearing all boxes stops delivery. The service rechecks consent before sending. Changing the destination or switching modes clears pending events and subscriptions. Stop senders before changing modes. The two modes are mutually exclusive.
 
 ## Site-wide webhooks
 

@@ -1,0 +1,10 @@
+.accounts {max-width:70rem;margin:auto;overflow-wrap:anywhere}
+.accounts .toolbar {display:flex;align-items:end;flex-wrap:wrap;gap:.75rem;margin:.75rem 0}
+.accounts .toolbar>* {min-width:0;max-width:100%}
+.accounts :is(select,input,button) {max-width:100%;height:auto;white-space:normal}
+.accounts .skill-card {margin:.75rem 0}
+.accounts .skill-card label {display:block;line-height:2}
+.accounts section {border-top:1px solid var(--line);padding:.75rem 0}
+.accounts section summary {margin:.5rem 0}
+.accounts section small {margin-inline-start:.5rem}
+.accounts .skill-card p {margin:.4rem 0}

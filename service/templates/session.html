@@ -43,7 +43,7 @@
 <footer><button type="button" id="cancel-title">{{ tr('Cancel') }}</button><button>{{ tr('Save') }}</button></footer></form></dialog>{% endif %}
 <div id="mobile-views" hidden><button type="button" data-view="chat" aria-pressed="true">{{ tr('Chats') }}</button><button type="button" data-view="preview" aria-pressed="false">{{ tr('Preview') }}</button></div>
 <div id="chat-workbench" class="{{'session-chat' if session else 'new-chat'}}" data-owner="{{g.owner}}"><div class="terminal">
-{% if not runs %}<div class="welcome"><h2>{{ tr('What would you like to work on?') }}</h2><p>{{ tr('Find files and agents with @ or run commands with /.') }}</p></div>{% endif %}
+{% if not runs %}<div class="welcome"><h2>{{ tr('What would you like to work on?') }}</h2><p>{{ tr('Find files and agents with @ or run commands with /.') }}</p>{% if not sessions %}{% include 'first_analysis.html' %}{% endif %}</div>{% endif %}
 <div id="chat-scroll" role="region" tabindex="0" aria-label="{{ tr('Chat history') }}"><div id="turns" data-older="{{1 if more else 0}}" data-newer="{{1 if has_newer else 0}}">{% include 'turns.html' %}</div><p id="work-status" role="status" hidden></p><button type="button" id="notify-finish" hidden>{{ tr('Notify me when it finishes') }}</button></div>
 <div class="composer-dock"><button type="button" id="jump-latest" hidden>{{ tr('↓ Latest messages') }}</button>
 <form method="post" id="compose" action="{{url_for('submit',sid=session.id) if session else url_for('create_session')}}" data-space="{{current.id if current else ''}}">
@@ -51,6 +51,13 @@
 <div id="suggestions" role="listbox" hidden aria-label="{{ tr('Input suggestions') }}"></div><input type="hidden" name="key" value="{{key}}">
 {%- set reference = request.args.get("reference", "")[:1024] -%}
 <div class="message-entry">
+<div id="mode-hint" hidden>
+  <small id="plan-hint" hidden>{{tr('Plan using chat and file names only. No tools or file changes.')}}</small>
+  <div id="review-hint" hidden>
+    <small>{{tr('Creates and edits files. Removals require your approval.')}}</small>
+    <label><input type="checkbox" name="allow_connections" value="1" autocomplete="off"> {{tr('Allow selected packages, MCP and agents for this run')}}</label>
+  </div>
+</div>
 <textarea aria-label="{{ tr('Message') }}" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="compose-keys" rows="1" name="prompt" required placeholder="{{ tr('Message · / commands · @ mentions') }}" maxlength="16000">{% if draft %}{{draft}}{% elif not runs and reference %}{{ tr('Analyze this file: {file}').format(file='@"' ~ reference|replace('\\', '\\\\')|replace('"', '\\"') ~ '"') }}{% endif %}</textarea>
 <footer class="message-actions">
   <button type="button" id="show-upload" aria-haspopup="dialog" aria-label="{{ tr('Upload files') }}" title="{{ tr('Add to workspace') }}">
@@ -63,7 +70,12 @@
 <label class="composer-choice" title="{{ tr('Reasoning effort ')|trim }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17h4l3-10 4 13 3-9h4"/></svg><select aria-label="{{ tr('Reasoning effort ')|trim }}" name="reasoning_effort">{% for value,label in [('',tr('Model default')),('low',tr('Low')),('medium',tr('Medium')),('high',tr('High'))] %}<option value="{{value}}" {% if selected.reasoning_effort==value %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
 <label class="composer-choice" id="runtime-choice" hidden title="{{ tr('Runtime profile') }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><select aria-label="{{ tr('Runtime profile') }}" name="runtime_profile"><option value="">{{ tr('Default runtime') }}</option>{% if selected.runtime_profile %}<option value="{{ selected.runtime_profile }}" selected>{{ selected.runtime_profile }}</option>{% endif %}</select></label>
 </div>
-  <div class="message-delivery">
+  <select name="execution_mode" id="execution-mode" aria-label="{{tr('Run mode')}}" aria-describedby="mode-hint" autocomplete="off">
+  <option value="agent" title="{{tr('Run selected tools and apply file changes automatically.')}}">{{tr('Agent')}}</option>
+  <option value="plan">{{tr('Plan')}}</option>
+  <option value="review">{{tr('Review')}}</option>
+</select>
+<div class="message-delivery">
     <select id="live-mode" aria-describedby="live-hint" aria-label="{{ tr('Message delivery') }}" hidden>
       <option value="steer">{{ tr('Steer current run') }}</option>
       <option value="follow_up">{{ tr('Queue follow-up') }}</option>

@@ -1,4 +1,4 @@
-"""Read-only integration endpoints and an independent terminal-event dispatcher."""
+"""Scoped integration endpoints and an independent terminal-event dispatcher."""
 import argparse
 from hashlib import sha256
 import hmac
@@ -13,7 +13,7 @@ from uuid import UUID
 from flask import abort, g, jsonify, request
 
 from .authorization import accessible_storage, visible_stores
-from . import api_results, personal_tokens
+from . import api_actions, api_results, personal_tokens, account_status
 from .personal_tokens import authenticate_token
 from .db import db as connect
 
@@ -24,6 +24,7 @@ def init_app(app, db):
             abort(404)
 
     personal_tokens.init_app(app)
+    api_actions.init_app(app)
     api_results.init_app(app, db, enabled)
 
     @app.get("/api/v1/workspaces")
@@ -60,6 +61,8 @@ def init_app(app, db):
             params.append(before)
         with db() as c:
             rows = c.execute(sql + " ORDER BY created_at DESC,id DESC LIMIT %s", [*params, limit+1]).fetchall()
+            if rid and rows:
+                rows[0].update(api_actions.status(c,rid,g.get("token_storage")))
         for row in rows:
             for key in ("created_at", "started_at", "finished_at"):
                 if row[key]:
@@ -85,18 +88,18 @@ def configuration():
     return parts, secret, sha256(url.encode()).hexdigest()
 
 
-def configure(target):
+def configure(target, personal=False):
     """Rotate or disable without forwarding old events to the new receiver."""
     with connect() as c:
         c.execute("LOCK TABLE webhook_destination IN EXCLUSIVE MODE")
-        if target is None:
-            c.execute("DELETE FROM webhook_destination")
-            c.execute("DELETE FROM webhook_outbox")
-        else:
-            c.execute("""INSERT INTO webhook_destination(fingerprint) VALUES (%s)
-                ON CONFLICT(singleton) DO UPDATE SET fingerprint=excluded.fingerprint,heartbeat_at=NULL
-                WHERE webhook_destination.fingerprint<>excluded.fingerprint""", (target,))
-            c.execute("DELETE FROM webhook_outbox WHERE fingerprint<>%s", (target,))
+        previous = c.execute("SELECT fingerprint,personal FROM webhook_destination").fetchone()
+        if previous and (previous["fingerprint"],previous["personal"]) == (target,personal):
+            return
+        c.execute("DELETE FROM webhook_destination")
+        c.execute("DELETE FROM webhook_outbox")
+        c.execute("DELETE FROM webhook_subscription")
+        if target is not None:
+            c.execute("INSERT INTO webhook_destination(fingerprint,personal) VALUES (%s,%s)",(target,personal))
 
 
 def post(parts, secret, event):
@@ -140,11 +143,23 @@ def deliver_one(config):
             c.execute("DELETE FROM webhook_outbox WHERE event_id=%s", (row["event_id"],))
             c.execute("UPDATE webhook_delivery_totals SET exhausted=exhausted+1")
             return True
-        run = c.execute("""SELECT r.storage_id,r.session_id FROM analysis_run r
-            JOIN authorized_session a ON a.id=r.session_id
-            WHERE r.id=%s AND a.expires_at>now() AND NOT r.access_revoked""", (row["run_id"],)).fetchone()
+        run = c.execute("""SELECT r.storage_id,r.session_id,a.owner_id,d.personal FROM analysis_run r
+            JOIN authorized_session a ON a.id=r.session_id JOIN webhook_destination d ON d.fingerprint=%s
+            WHERE r.id=%s AND a.expires_at>now() AND NOT r.access_revoked
+                AND webhook_subscribed(r.id,%s,%s)""",
+            (target,row["run_id"],row["status"],row["created_at"])).fetchone()
         if not run:
             c.execute("DELETE FROM webhook_outbox WHERE event_id=%s", (row["event_id"],))
+            return True
+    if run["personal"] and account_status.configured():
+        state = account_status.status(run["owner_id"])
+        if state != account_status.ACTIVE:
+            with connect() as c:
+                if state == account_status.DISABLED:
+                    c.execute("DELETE FROM webhook_outbox WHERE event_id=%s", (row["event_id"],))
+                else:
+                    c.execute("""UPDATE webhook_outbox SET attempts=attempts-1
+                        WHERE event_id=%s AND attempts=%s""", (row["event_id"],row["attempts"]))
             return True
     event = dict(event_id=str(row["event_id"]), run_id=str(row["run_id"]), status=row["status"],
                  workspace_id=str(run["storage_id"]), session_id=str(run["session_id"]),
@@ -172,14 +187,14 @@ def deliver_one(config):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("enable","disable","deliver"), nargs="?", default="deliver")
+    parser.add_argument("action", choices=("enable","enable-personal","disable","deliver"), nargs="?", default="deliver")
     args = parser.parse_args()
     if args.action == "disable":
         configure(None)
     else:
         config = configuration()
-        if args.action == "enable":
-            configure(config[2])
+        if args.action in ("enable","enable-personal"):
+            configure(config[2], personal=args.action=="enable-personal")
         else:
             with connect() as c:
                 if not c.execute("SELECT 1 FROM webhook_destination WHERE fingerprint=%s", (config[2],)).fetchone():

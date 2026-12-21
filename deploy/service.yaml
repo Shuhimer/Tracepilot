@@ -50,6 +50,8 @@ spec:
         env:
         - name: DATABASE_URL
           valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
+        - name: TRACEPILOT_ACCOUNT_STATUS_PROVIDER
+          valueFrom: {secretKeyRef: {name: analysis-config, key: TRACEPILOT_ACCOUNT_STATUS_PROVIDER, optional: true}}
         - name: WORKER_SECRET
           valueFrom: {secretKeyRef: {name: analysis-config, key: WORKER_SECRET}}
         - name: INTERNAL_URL

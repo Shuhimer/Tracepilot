@@ -1,3 +1,4 @@
+from . import run_modes
 from .i18n import tr, get_language
 from . import blobs, branches, catalog, memory, run_rpc, system_settings, user_skills, turn_usage, run_files
 from .authorization import EDITORS, READABLE_SESSION, accessible_storage, readable_params, record_workspace_access, visible_stores
@@ -14,7 +15,7 @@ import psycopg
 
 def selected_tools(c, storage_id):
     c.execute("SELECT pg_advisory_xact_lock_shared(51983419)")
-    labels,defaults=catalog.available(c,g.owner)
+    labels,defaults=catalog.available(c,g.owner,storage_id)
     model=request.form.get("model","")
     if model and model not in labels["models"]: abort(400)
     effort=request.form.get("reasoning_effort","")
@@ -49,6 +50,7 @@ def set_submission_language(c, sid, key):
 
 
 def chat_prompt(c, sid=None):
+    run_modes.select_mode(c, request.form.get("execution_mode","agent"))
     prompt = request.form["prompt"]
     commands = []
     if sid and run_rpc.SLASH.match(prompt.strip()) and not prompt.strip().startswith("/skill:"):
@@ -177,7 +179,7 @@ def conversation(sid):
             boundary=f" AND (created_at,id) {order} (SELECT created_at,id FROM analysis_run WHERE session_id=%s AND id=%s)"
             params.extend((sid,cursor))
         ordering="ASC" if direction=="after" else "DESC"
-        runs=c.execute(f"""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
+        runs=c.execute(f"""SELECT id,created_at,request_key,execution_mode,external_approved,approved_plan,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
             started_at,worker_started_at,execution_started_at,finalizing_at,finished_at,statement_timestamp() AS observed_at,
             pending_transcript IS NOT NULL AS result_staged,
             status='queued' AND EXISTS(SELECT FROM analysis_run busy WHERE busy.storage_id=r.storage_id AND busy.status='running') AS workspace_busy,
@@ -193,7 +195,7 @@ def conversation(sid):
             has_newer=bool(c.execute("""SELECT 1 FROM analysis_run WHERE session_id=%s
                 AND (created_at,id)>(%s,%s) LIMIT 1""",(sid,runs[-1]["created_at"],cursor)).fetchone())
         if request.args.get("fragment")!="1":
-            labels,defaults=catalog.available(c,g.owner)
+            labels,defaults=catalog.available(c,g.owner,session["storage_id"])
             session.update(branches.lineage(c,session,g.owner))
             draft=None
             if request.args.get("draft"):
@@ -216,6 +218,7 @@ def conversation(sid):
             for event in c.execute("SELECT run_id,kind,body FROM chat_event WHERE run_id=ANY(%s::uuid[]) ORDER BY run_id,id",
                                    (run_ids,)):
                 events_by_run.setdefault(event["run_id"],[]).append(event)
+        run_modes.annotate(c,sid,runs)
         run_rpc.add_turn_state(c,runs)
         run_files.add_turn_outputs(c,runs,session["storage_id"])
         memory.saved_suggestions(c,runs,g.owner)
@@ -224,7 +227,7 @@ def conversation(sid):
             run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))
             run["events"]=[]
             for kind,group in groupby(events_by_run.get(run["id"],[]),key=lambda event:event["kind"]):
-                if kind in ("status","environment","activity"):
+                if kind in ("status","environment","activity","tool","output","tool_error"):
                     run["events"].extend(group)
                 else:
                     separator="" if kind=="text" else "\n"
@@ -249,7 +252,7 @@ def shared_conversation(sid):
         store=accessible_storage(c,session["storage_id"],read_lock=True)
         around=request.args.get("around",type=UUID)
         if "around" in request.args and not around: abort(400)
-        runs=c.execute("""SELECT id,created_at,request_key,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
+        runs=c.execute("""SELECT id,created_at,request_key,execution_mode,external_approved,approved_plan,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
             started_at,worker_started_at,execution_started_at,finalizing_at,finished_at,statement_timestamp() AS observed_at,
             pending_transcript IS NOT NULL AS result_staged,
             status='queued' AND EXISTS(SELECT FROM analysis_run busy WHERE busy.storage_id=r.storage_id AND busy.status='running') AS workspace_busy,
@@ -276,7 +279,7 @@ def shared_conversation(sid):
             run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))
             run["events"]=[]
             for kind,group in groupby(events_by_run.get(run["id"],[]),key=lambda event:event["kind"]):
-                if kind in ("status","environment","activity"):
+                if kind in ("status","environment","activity","tool","output","tool_error"):
                     run["events"].extend(group)
                 else:
                     separator="" if kind=="text" else "\n"
@@ -321,7 +324,7 @@ def submit(sid):
 
 def answer_question(sid,rid):
     with db() as c:
-        row=c.execute("""SELECT r.interaction FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
+        row=c.execute("""SELECT r.interaction,r.execution_mode FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
             WHERE a.id=%s AND a.owner_id=%s AND a.expires_at>now() AND r.id=%s AND r.status='succeeded'
             FOR UPDATE OF a""",(sid,g.owner,rid)).fetchone()
         if not row or not (row["interaction"] or {}).get("question"): abort(404)
@@ -330,6 +333,7 @@ def answer_question(sid,rid):
         if (choice and choice not in row["interaction"]["options"]) or len(note)>8000 or not (choice or note): abort(400)
         prompt=row["interaction"]["question"]+"\n"+"\n".join(filter(None,(choice,note)))
         try:
+            run_modes.select_mode(c,row["execution_mode"])
             set_submission_language(c,sid,rid)
             submit_analysis(c,sid,rid,prompt)
         except psycopg.errors.RaiseException: abort(409)
@@ -348,6 +352,7 @@ def chat_image(rid,index):
 
 
 def init_app(app):
+    run_modes.init_app(app)
     app.post("/sessions")(create_session)
     app.get("/sessions/<uuid:sid>")(conversation)
     app.get("/sessions/<uuid:sid>/shared")(shared_conversation)

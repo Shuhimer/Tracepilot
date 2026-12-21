@@ -41,6 +41,25 @@
 </tbody></table>
 </section>
 <section>
+<h2>{{tr('Prompt caching (24h)')}}</h2>
+<dl>
+<div><dt>{{tr('Cached share of measured input tokens')}}</dt><dd>{{'%.1f%%'|format(perf.ratio * 100) if perf.ratio is not none else '—'}}</dd></div>
+<div><dt>{{tr('Calls reporting cache usage')}}</dt><dd>{{perf.measured}} / {{perf.calls}}</dd></div>
+<div><dt>{{tr('First output (P95, ms)')}}</dt><dd>{{perf.p95 if perf.p95 is not none else '—'}}</dd></div>
+</dl>
+<p>{{tr('Only calls with both input and cached token counts contribute to the ratio.')}}</p>
+</section>
+<section>
+<h2>{{tr('Worker input plans (24h)')}}</h2>
+<dl>
+<div><dt>{{tr('Input snapshots')}}</dt><dd>{{perf.plans}}</dd></div>
+<div><dt>{{tr('Initial downloads')}}</dt><dd>{{perf.fetched|filesizeformat(true)}}</dd></div>
+<div><dt>{{tr('Reused from local copies')}}</dt><dd>{{perf.local|filesizeformat(true)}}</dd></div>
+<div><dt>{{tr('Deferred at startup')}}</dt><dd>{{perf.deferred|filesizeformat(true)}}</dd></div>
+</dl>
+<p>{{tr('Planned bytes exclude retries and later on-demand reads.')}}</p>
+</section>
+<section>
 <h2>{{tr('Webhook delivery')}}</h2>
 {% if not hooks.enabled %}<p>{{tr('Disabled')}}</p>
 {% elif not hooks.healthy %}<p class="ops-warning">{{tr('No sender heartbeat in the last 60 seconds. Check the delivery process.')}}</p>

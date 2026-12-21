@@ -1,12 +1,16 @@
 """The file versions supplied to a worker and the writes committed for its turn."""
 
+import os
+import re
+import json
+
 from flask import url_for
 
 
 OUTPUT_LIMIT = 8
 
 
-def capture_inputs(c, rid, storage, dataset, model, effort):
+def capture_inputs(c, rid, storage, dataset, model, effort, *, task=None):
     """Run under the run row lock so retries use the original manifest."""
     captured = c.execute("""UPDATE analysis_run SET input_manifest_captured=true,run_model_id=%s,run_reasoning_effort=%s
         WHERE id=%s AND NOT input_manifest_captured RETURNING id""", (model, effort, rid)).fetchone()
@@ -17,8 +21,48 @@ def capture_inputs(c, rid, storage, dataset, model, effort):
             c.execute("""INSERT INTO run_input_file(run_id,path,legacy_id,size_bytes,virtual)
                 SELECT %s,'input.csv',id,octet_length(csv_text),true FROM dataset WHERE id=%s AND storage_id=%s
                 ON CONFLICT DO NOTHING""", (rid, dataset, storage))
-    return c.execute("""SELECT path FROM run_input_file
+    rows = c.execute("""SELECT path, blob, size_bytes FROM run_input_file
         WHERE run_id=%s AND NOT virtual ORDER BY path""", (rid,)).fetchall()
+    if task is not None:
+        plan, sizes = input_plan(rows, task["prompt"])
+        task["input_plan"] = plan
+        c.execute("""INSERT INTO run_input_plan(run_id,download_bytes,copied_bytes,deferred_bytes)
+            VALUES (%s,%s,%s,%s) ON CONFLICT(run_id) DO UPDATE SET
+                download_bytes=excluded.download_bytes,copied_bytes=excluded.copied_bytes,
+                deferred_bytes=excluded.deferred_bytes,planned_at=now()""", (rid, *sizes))
+    return [{"path": row["path"]} for row in rows]
+
+
+def input_plan(rows, prompt):
+    """Only opt into selective loading for prompts with actual, matching references."""
+    raw = os.getenv("TRACEPILOT_DEFER_INPUT_MIB", "0")
+    threshold = int(raw) * 1024**2 if re.fullmatch(r"[0-9]{1,4}", raw) else 0
+    selected = set()
+    if threshold:
+        refs = set()
+        for match in re.finditer(r'(?:^|\s)@(?:("(?:[^"\\]|\\["\\])*")|([^\s"]+))', prompt):
+            if match[2] and match[2].startswith("agent:"):
+                continue
+            ref = json.loads(match[1], strict=False) if match[1] else match[2]
+            refs.add(ref.removeprefix("./").rstrip("/"))
+        for row in rows:
+            path = row["path"]
+            parts = path.split("/")
+            if any("/".join(parts[:i]) in refs for i in range(1,len(parts)+1)):
+                selected.add(path)
+    copies, deferred, first = {}, {}, {}
+    download = reused = 0
+    for row in rows:
+        path, key, size = row["path"], row["blob"], row["size_bytes"]
+        if key and selected and size >= threshold and path not in selected:
+            deferred[path] = size
+        elif key and key in first:
+            copies[path] = first[key]
+            reused += size
+        else:
+            first[key] = path
+            download += size
+    return {"copies": copies, "deferred": deferred}, (download, reused, sum(deferred.values()))
 
 
 def capture_outputs(c, rid, storage):

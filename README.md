@@ -25,7 +25,9 @@ The sample contains two sales channels over three months. A quick check on the r
 
 The interface supports English, Korean, and Japanese, with light, dark, and system themes.
 
-Press Ctrl/Cmd + K to find a previous analysis. Schedule daily or weekly runs, check results in the inbox and optionally refresh a published report after success. Administrators can inspect queue delays, export usage and set storage limits. [Organization quotas](docs/organization-quotas.md) · [Read API and webhooks](docs/integration-api.md)
+Press Ctrl/Cmd + Shift + P to find actions available to your role and Ctrl/Cmd + K to find earlier analyses. Ask for a plan, run the analysis directly or review proposed deletions. Set multiple schedules for one chat and refresh a published report after a successful run.
+
+[Accounts](docs/account-lifecycle.md) · [Execution modes](docs/execution-modes.md) · [Workflows](docs/workflows.md) · [API and webhooks](docs/integration-api.md) · [Worker inputs](docs/runtime-inputs.md) · [Project tools](docs/project-tools.md) · [Organization quotas](docs/organization-quotas.md)
 
 [Workflows and result history](docs/workflows.md) · [Instructions, skills and Git](docs/project-tools.md) · [External notifications](docs/external-notifications.md)
 

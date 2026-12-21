@@ -4,11 +4,30 @@
 <link rel="stylesheet" href="/static/schedules.css">
 <div class="management-page schedules">
 <h1>{{ tr('Scheduled runs') }}</h1>
+{% if templates %}
+<details class="schedule-library">
+<summary>{{tr('Workspace templates')}} · {{templates|length}}</summary>
+{% if not editing %}<p>{{tr('Open Schedule in a chat from the same workspace to use a template.')}}</p>{% endif %}
+{% for template in templates %}
+<article>
+<h2>{{template.name}}</h2>
+<p>{{template.workspace_name}} · {{template.owner_id}} · {{tr('Monthly on day {day}').format(day=template.month_day) if template.month_day else days[template.weekday or 0]}} · {{template.local_time.strftime('%H:%M')}} {{template.zone}}</p>
+<details><summary>{{tr('Prompt')}}</summary><p class="schedule-prompt">{{template.prompt}}</p></details>
+<div class="toolbar">
+{% if editing and editing.expires_at %}<a href="{{url_for('schedules_page',sid=editing.source,new=1,template=template.id)}}">{{tr('Use template')}}</a>{% endif %}
+{% if template.removable %}<form method="post" action="{{url_for('remove_template',template_id=template.id)}}"><button>{{tr('Remove template')}}</button></form>{% endif %}
+</div></article>
+{% endfor %}
+</details>
+{% endif %}
 {% if editing %}
 <section>
-<h2>{{ editing.title or tr('New chat') }}</h2>
+<header><h2>{{ editing.title or tr('New chat') }}</h2>
+{% if editing.prompt and editing.expires_at and not adding %}<a href="{{url_for('schedules_page',sid=editing.source,new=1)}}">{{tr('Add another schedule')}}</a>{% endif %}</header>
 <p>{{ editing.name }} · {{ tr('Expires {date}').format(date=editing.expires_at.strftime('%Y-%m-%d')) if editing.expires_at else tr('Independent workflow') }}</p>
 <form method="post" action="{{ url_for('change_schedule',sid=editing.id) }}">
+{% if adding %}<input type="hidden" name="new" value="1">{% endif %}
+<label>{{tr('Schedule name (optional)')}}<input name="label" value="{{editing.label or ''}}" maxlength="100"></label>
 <label>{{ tr('Prompt') }}
 <textarea name="prompt" rows="4" maxlength="16000" required>{{ editing.prompt or '' }}</textarea></label>
 <div class="schedule-timing">
@@ -50,7 +69,7 @@
 {% endif %}
 {% for item in schedules if item.prompt and item!=editing %}
 <section>
-<h2>{% if item.expires_at %}<a href="{{url_for('conversation',sid=item.id)}}">{{ item.title or tr('New chat') }}</a>{% else %}{{item.title or tr('Independent workflow')}}{% endif %}</h2>
+<h2>{% if item.label %}{{item.label}} · {% endif %}{% if item.expires_at %}<a href="{{url_for('conversation',sid=item.source)}}">{{ item.title or tr('New chat') }}</a>{% else %}{{item.title or tr('Independent workflow')}}{% endif %}</h2>
 <p>{{item.name}} · {% if item.independent %}{{tr('Independent workflow')}} · {% endif %}{{tr('Monthly on day {day}').format(day=item.month_day) if item.month_day else days[item.weekday or 0]}} · {{item.local_time.strftime('%H:%M')}} {{item.zone}}</p>
 {% if item.alert %}
 <form class="schedule-notice" role="alert" method="post" action="{{url_for('change_schedule',sid=item.id)}}">
@@ -63,8 +82,18 @@
 <p>{{ tr('Next run') }} · <time datetime="{{ item.next_at.isoformat() }}" data-local-time>{{item.next_at}}</time></p>
 {% elif item.next_at %}<p>{{tr('This chat expires before the next run.')}}</p>{% endif %}
 {% if item.run_chat %}<p>{{ tr('Last run') }} · <a href="{{url_for('conversation',sid=item.run_chat,around=item.last_run,_anchor='run-'~item.last_run)}}">{{ states[item.status] }}</a></p>{% endif %}
-<details><summary>{{tr('Prompt')}}</summary><p class="schedule-prompt">{{item.prompt}}</p></details>
+<details><summary>{{tr('Prompt')}}</summary><p class="schedule-prompt">{{item.prompt}}</p>
+<small>{{tr('Schedule ID')}} · <code>{{item.id}}</code></small></details>
+<details class="schedule-share"><summary>{{tr('Share as template')}}</summary>
+<p>{{tr('Workspace editors can copy the saved prompt and timing. Check the prompt for private information first.')}}</p>
+<form method="post" action="{{url_for('change_schedule',sid=item.id)}}">
+<p class="schedule-prompt">{{item.prompt}}</p>
+<input type="hidden" name="revision" value="{{item.revision}}">
+<label>{{tr('Template name')}}<input name="label" maxlength="100" required value="{{item.label or ''}}"></label>
+<button name="action" value="share">{{tr('Share as template')}}</button>
+</form></details>
 <form class="toolbar" method="post" action="{{url_for('change_schedule',sid=item.id)}}">
+{% if item.expires_at %}<a href="{{url_for('schedules_page',sid=item.source,new=1)}}">{{tr('Add another schedule')}}</a>{% endif %}
 {% if item.status not in ('queued','running') %}<a href="{{url_for('schedules_page',sid=item.id)}}">{{tr('Edit schedule')}}</a>
 {% if item.next_at and not item.retry_at %}<button name="action" value="run">{{tr('Run now')}}</button>{% endif %}
 {% else %}<small>{{ tr('Stopping a schedule leaves queued and running requests in the chat.') }}</small>{% endif %}

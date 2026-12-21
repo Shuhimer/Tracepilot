@@ -23,6 +23,12 @@
     <label>{{ tr('Lifetime in days (1–90)') }}<input name="days" type="number" min="1" max="90" required value="30"></label>
     <label class="confirm"><input type="checkbox" name="files">{{ tr('List and download output files') }}</label>
     <label class="confirm"><input type="checkbox" name="reports">{{ tr('Published reports') }}</label>
+    {% if writes %}
+    <label class="confirm"><input type="checkbox" name="run">{{tr('Submit and cancel runs')}}</label>
+    <label class="confirm"><input type="checkbox" name="workflow">{{tr('Trigger workflows')}}</label>
+    <label class="confirm"><input type="checkbox" name="upload">{{tr('Upload new files')}}</label>
+    <p>{{tr('Run access can use your configured tools, read and change workspace data, and incur charges.')}}</p>
+    {% endif %}
     <button>{{ tr('Create token') }}</button>
   </form>
 </section>
@@ -30,7 +36,7 @@
 {% for t in tokens %}
 <section>
   <h2>{{ t.label }}</h2>
-  <p>{{ t.name }} · {{ tr('Runs') }}{% if t.files %} · {{ tr('List and download output files') }}{% endif %}{% if t.reports %} · {{ tr('Published reports') }}{% endif %}</p>
+  <p>{{ t.name }} · {{ tr('Runs') }}{% if t.run %} · {{tr('Submit and cancel runs')}}{% endif %}{% if t.workflow %} · {{tr('Trigger workflows')}}{% endif %}{% if t.upload %} · {{tr('Upload new files')}}{% endif %}{% if t.files %} · {{ tr('List and download output files') }}{% endif %}{% if t.reports %} · {{ tr('Published reports') }}{% endif %}</p>
   <p>{{ tr('Expires {date}').format(date=t.expires_at.strftime('%Y-%m-%d %H:%M %Z')) }} · {{ tr('Last used') }} {{ t.last_used_at.strftime('%Y-%m-%d %H:%M %Z') if t.last_used_at else '—' }}</p>
   <form method="post" action="{{ url_for('revoke_personal_token',tid=t.id) }}">
     <button class="danger">{{ tr('Revoke token') }}</button>

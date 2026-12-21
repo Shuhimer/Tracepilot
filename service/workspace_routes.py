@@ -31,9 +31,9 @@ def home():
         pending_cleanup=c.execute("SELECT id,name FROM workspace_deletion WHERE owner_id=%s ORDER BY name,id",
                                   (g.owner,)).fetchall() if view=="files" else []
         if view=="home":
-            labels,defaults=catalog.available(c,g.owner)
             space = request.args.get("space")
             current = next((store for store in stores if str(store["id"]) == space or (not space and store["role"]=="owner" and store["is_personal_default"])), None)
+            labels,defaults=catalog.available(c,g.owner,current["id"] if current else None)
             if space and not current: abort(404)
             if current and current["role"]=="viewer": return redirect(url_for("files.explore",sid=current["id"]))
             if space:

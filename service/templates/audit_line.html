@@ -12,7 +12,15 @@
 {%- elif e.action == 'report_published' -%}{{ tr('{actor} published "{title}" to {count} readers').format(actor=e.actor, title=title, count=(d.readers or [])|length) }}
 {%- elif e.action == 'report_unpublished' -%}{{ tr('{actor} unpublished "{title}"').format(actor=e.actor, title=title) }}
 {%- elif e.action == 'files_restored' -%}{{ tr("{actor} undid a run's file changes ({restored} files)").format(actor=e.actor, restored=d.restored) }}
+{%- elif e.action == 'api_run' -%}{{ tr('{actor} submitted an API run').format(actor=e.actor) }} · {{e.target}}
+{%- elif e.action == 'api_cancel' -%}{{ tr('{actor} requested cancellation via API').format(actor=e.actor) }} · {{e.target}}
+{%- elif e.action == 'api_upload' -%}{{ tr('{actor} uploaded a file via API').format(actor=e.actor) }} · {{e.target}}
+{%- elif e.action == 'api_workflow' -%}{{ tr('{actor} triggered a workflow via API').format(actor=e.actor) }} · {{e.target}}
+{%- elif e.action == 'token_created' and (d.run or d.workflow or d.upload) -%}{{ tr('{actor} created a write-enabled token').format(actor=e.actor) }}
 {%- elif e.action == 'token_created' -%}{{ tr('{actor} created a read-only access token').format(actor=e.actor) }}
 {%- elif e.action == 'token_revoked' -%}{{ tr('{actor} revoked an access token').format(actor=e.actor) }}
-{%- else -%}{{ e.action }}{%- endif -%}
+{%- elif e.action == 'account_cleanup' -%}{{ tr('{actor} stopped automation for {target}').format(actor=e.actor,target=e.target) }}
+{%- else -%}
+{% set names={'git_proposed':tr('Proposed Git change'),'git_approved':tr('Approved Git change'),'git_rejected':tr('Rejected Git change'),'git_sent':tr('Branch created'),'report_restored':tr('Restored publication'),'project_role_added':tr('Added project agent'),'project_role_removed':tr('Removed project agent')} %}
+{{ e.actor }} · {{ names.get(e.action,e.action) }} · {{d.name or d.path or e.target}}{%- endif -%}
 {%- endmacro %}

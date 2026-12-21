@@ -17,6 +17,18 @@ python scripts/run-tests.py registry_integration runtime_pip
 
 To deliberately contact the public test services, run `python scripts/run-tests.py --allow-public public_mcp public_a2a live_registries`. For internal mirrors use the explicit endpoint options in the [installation guide](install-minio.md).
 
+## Automated rollback check with generated data
+
+Set `DATABASE_SERVER` to an isolated PostgreSQL test server. The test role needs `CREATEDB` and enough space for three small databases. Run from the repository root.
+
+```sh
+python scripts/rehearse-upgrade.py
+```
+
+This command accepts no source database or real storage paths. It creates a fresh 036 installation with a sample run, model usage, a viewer and one local file. PostgreSQL copies the idle fixture with `CREATE DATABASE ... TEMPLATE` and the script snapshots its temporary files separately. The original fixture then migrates through the latest numbered SQL file in one transaction. The release migration command runs again to check the ledger. The script verifies the backfill and tests rollback to another freshly created database and file tree. Both checks verify the saved run, read grant, file size and SHA-256 checksum. The script removes its three databases and temporary files on exit.
+
+The JSON summary reports snapshot time, individual SQL durations, total upgrade time through commit, and restore time including verification. An independent connection samples relation locks and blocking processes about every 10 ms while migrations run. A blocked sample means the upgrading connection was waiting for another process. Short waits can go unobserved. Zero blockers on an idle test schema says nothing about the wait experienced by live users. These same-cluster copies exercise rollback logic only. Use the archive and storage rehearsal below to measure the real maintenance window.
+
 ## Rehearse the release
 
 1. Record deployed image digests, config, secret references, schema version and PostgreSQL version. Stop new submissions and scheduling, drain active work, then quiesce application writers and senders. Take a consistent database and storage backup. Record the bucket snapshot or PVC snapshot ID. Preserve the encryption keys separately.

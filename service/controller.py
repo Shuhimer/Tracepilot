@@ -11,7 +11,7 @@ from .branches import checkpoint_id
 from .run_files import capture_outputs
 from .i18n import tr, set_language
 from .system_settings import RUNTIME_ADMISSION_LOCK, current_settings
-from . import runtime_metrics, schedules, storage_quota
+from . import account_status, runtime_metrics, schedules, storage_quota
 from .runtime_registries import registry_maps, RegistryError
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
@@ -195,12 +195,20 @@ def reconcile_cancellation(c, batch, rid, name, job):
 
 def reconcile(core, batch, rid, startup_pods=None):
     name = "run-" + str(rid)
+    state = account_status.check_running(rid)
     with db() as c:
         run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, cancel_requested,
             pending_transcript, pending_folders, tool_settings, runtime_profile_snapshot, worker_started_at, startup_reason
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
+        if not run["cancel_requested"]:
+            if state == account_status.UNKNOWN:
+                # Do not start a Job or commit output until the provider recovers.
+                return
+            if state == account_status.DISABLED:
+                c.execute("UPDATE analysis_run SET access_revoked=true,cancel_requested=true WHERE id=%s",(rid,))
+                run["access_revoked"] = run["cancel_requested"] = True
         set_language((run["tool_settings"] or {}).get("language", "en"))
         reason=tr("The running Kubernetes Job disappeared or was replaced.")
         job = None
@@ -397,6 +405,8 @@ def tick(core,batch):
         schedules.tick()
     except Exception:
         logging.exception("Could not process scheduled runs")
+    check_accounts = account_status.configured()
+    verified = account_status.verified_owner() if check_accounts else None
     with db() as c:
         c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
         running = c.execute("""SELECT id, worker_started_at IS NULL AND NOT cancel_requested
@@ -404,7 +414,10 @@ def tick(core,batch):
             FROM analysis_run WHERE status='running'""").fetchall()
         probing=c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running'").fetchone()["n"]
         if len(running) + probing < current_settings(c)["max_runtimes"]:
-            running += c.execute("SELECT id FROM claim_analysis()").fetchall()
+            if not check_accounts:
+                running += c.execute("SELECT id FROM claim_analysis()").fetchall()
+            elif verified:
+                running += c.execute("SELECT id FROM claim_checked_analysis(%s)", (verified,)).fetchall()
     startup_pods = observe_startup_pods(core) if any(run.get("observe_startup") for run in running) else None
     for run in running:
         try:
@@ -417,6 +430,10 @@ def tick(core,batch):
         logging.exception("Could not update runtime metrics")
     cleanup_jobs(batch)
     cleanup_workspace_pvcs(core)
+    try:
+        account_status.review_next()
+    except Exception:
+        logging.exception("Account review deferred")
     check_probes(core,batch)
     with db() as c:
         c.execute("SELECT prune_workspace_audit()")

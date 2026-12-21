@@ -1,0 +1,44 @@
+{% macro option(group, symbol, label, href='', action='') %}
+<div role="option" aria-selected="false" {% if href %}data-url="{{href}}"{% else %}data-action="{{action}}"{% endif %}>
+  {{icon(symbol)}}<span>{{label}}</span><small>{{group}}</small>
+</div>
+{% endmacro %}
+<dialog id="command-palette" aria-label="{{tr('Commands')}}">
+  <form method="dialog">
+    {{icon('search')}}
+    <input id="command-query" role="combobox" aria-expanded="true" aria-controls="command-options"
+      aria-autocomplete="list" autocomplete="off" spellcheck="false" autofocus
+      aria-label="{{tr('Search commands')}}" placeholder="{{tr('Search commands')}}">
+    <button type="submit" aria-label="{{tr('Close')}}">×</button>
+  </form>
+  <div id="command-options" role="listbox" aria-label="{{tr('Commands')}}">
+    {% for key,label,href in work_commands %}
+      {{option(tr('Workspace'), 'history' if key=='jobs' else key, label, href)}}
+    {% endfor %}
+    {% if request.endpoint=='conversation' or (request.endpoint=='home' and request.args.get('view','home')=='home') %}
+      {{option(tr('Chat'),'files',tr('Upload files'),action='show-upload')}}
+      {{option(tr('Chat'),'system',tr('Tool settings'),action='open-tools')}}
+    {% endif %}
+    {% set project = store if request.endpoint=='files.explore' else current %}
+    {% if project and project.role in ('owner','admin','editor') %}
+      {{option(tr('Project'),'files',tr('Workspace files'),url_for('files.explore',sid=project.id))}}
+      {{option(tr('Project'),'memory',tr('Workspace memory'),url_for('workspace_memory',sid=project.id))}}
+      {{option(tr('Project'),'people',tr('Project team'),url_for('project_team',sid=project.id))}}
+      {% if project.role in ('owner','admin') %}
+        {{option(tr('Project'),'system',tr('Workspace settings'),url_for('files.explore',sid=project.id,panel='settings'))}}
+        {{option(tr('Project'),'people',tr('Share workspace'),url_for('files.explore',sid=project.id,panel='sharing'))}}
+        {{option(tr('Project'),'skills',tr('Project instructions'),url_for('project_preferences',sid=project.id))}}
+      {% endif %}
+    {% endif %}
+    {% for endpoint, symbol, label, href in personal_commands %}
+      {{option(tr('Personal settings'),symbol,label,href)}}
+    {% endfor %}
+    {% if g.is_admin %}
+      {% for symbol,label,href,selected in admin_commands %}
+        {{option(tr('Admin console'),symbol,label,href)}}
+      {% endfor %}
+    {% endif %}
+  </div>
+  <p role="status" hidden>{{tr('No matching commands')}}</p>
+  <footer>{{tr('↑ ↓ to move · Enter to open · Esc to close')}}</footer>
+</dialog>

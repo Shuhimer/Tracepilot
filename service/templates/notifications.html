@@ -4,6 +4,22 @@
 <link rel="stylesheet" href="/static/notifications.css">
 <div class="management-page inbox">
   <h1>{{ tr('Notifications') }}</h1>
+  {% if webhook %}
+  <details class="inbox-delivery"{% if request.args.get("webhook") %} open{% endif %}>
+    <summary>{{tr('Personal webhooks')}}</summary>
+    <p>{{tr('Send the identifiers, time and status of my runs to the site webhook.')}}</p>
+    <form method="post" action="{{url_for('webhook_subscriptions')}}">
+      <input type="hidden" name="target" value="{{webhook.fingerprint}}">
+      <div class="inbox-channels">
+      {% for key,label in [('failed',tr('Failed')),('succeeded',tr('Completed')),('canceled',tr('Canceled'))] %}
+        <label><input type="checkbox" name="status" value="{{key}}"{% if key in webhook.statuses %} checked{% endif %}>{{label}}</label>
+      {% endfor %}
+      </div>
+      <button type="submit">{{tr('Save')}}</button>
+      {% if request.args.get("webhook") %}<span role="status">{{tr('Notification preferences saved.')}}</span>{% endif %}
+    </form>
+  </details>
+  {% endif %}
   {% if channels %}
   <details class="inbox-delivery"{% if saved %} open{% endif %}>
     <summary>{{tr('External notifications')}}</summary>

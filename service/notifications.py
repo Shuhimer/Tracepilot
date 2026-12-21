@@ -46,6 +46,22 @@ def notice_id(value):
 
 
 def init_app(app, db):
+    @app.post("/notifications/webhooks")
+    def webhook_subscriptions():
+        selected = set(request.form.getlist("status"))
+        if selected - {"failed","succeeded","canceled"}:
+            abort(400)
+        with db() as c:
+            if not c.execute("""SELECT 1 FROM webhook_destination
+                WHERE personal AND fingerprint=%s FOR SHARE""",(request.form["target"],)).fetchone():
+                abort(409)
+            c.execute("DELETE FROM webhook_subscription WHERE owner_id=%s AND NOT (status=ANY(%s))",
+                      (g.owner, list(selected)))
+            for status in selected:
+                c.execute("""INSERT INTO webhook_subscription(owner_id,status)
+                    VALUES (%s,%s) ON CONFLICT DO NOTHING""",(g.owner,status))
+        return redirect(url_for("notifications", webhook="1"), code=303)
+
     @app.post("/notifications/subscriptions")
     def save_subscriptions():
         channels = available_channels()
@@ -94,6 +110,10 @@ def init_app(app, db):
             params.append(notice_id(request.args["after" if newer else "before"]))
         query += " ORDER BY n.id ASC" if newer else " ORDER BY n.id DESC"
         with db() as c:
+            webhook = c.execute("SELECT fingerprint FROM webhook_destination WHERE personal").fetchone()
+            if webhook:
+                webhook["statuses"] = {r["status"] for r in c.execute(
+                    "SELECT status FROM webhook_subscription WHERE owner_id=%s",(g.owner,))}
             channels = available_channels()
             subscriptions = {row["channel"] + ":" + row["event"] for row in c.execute(
                 "SELECT channel,event FROM notification_subscription WHERE owner_id=%s", (g.owner,)
@@ -106,7 +126,7 @@ def init_app(app, db):
         if newer:
             notices.reverse()
         return render_template("notifications.html", notices=notices, unread=unread, summary=summary,
-                               channels=channels, events=EVENTS, subscriptions=subscriptions,
+                               channels=channels, webhook=webhook, events=EVENTS, subscriptions=subscriptions,
                                saved=request.args.get("saved") == "1",
                                has_newer=older or (newer and more), has_older=newer or more)
 

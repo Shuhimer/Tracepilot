@@ -15,3 +15,10 @@
 .schedules small {color:var(--muted);line-height:1.5}
 .schedules .refresh-report input {flex-shrink:0}
 .schedules .toolbar {flex-wrap:wrap}
+.schedules section > header,.schedule-share form {display:flex;align-items:baseline;flex-wrap:wrap;gap:.75rem;justify-content:space-between}
+.schedules section > header h2,.schedule-share label {min-width:0;flex:1 1 12rem}
+.schedule-share {margin-top:.7rem}
+.schedule-library {border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:1rem}
+.schedule-library article {border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
+.schedules section > form > label + label {margin-top:1rem}
+.schedule-share form {align-items:end}

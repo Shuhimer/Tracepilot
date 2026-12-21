@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Project team') }}{% endblock %}
+{% block body %}
+<div class="connections skills-page">
+<h1><a href="{{url_for('files.explore',sid=store.id)}}">{{store.name}}</a> / {{ tr('Project team') }}</h1>
+<p>{{tr('Mention one or more roles with @ in chat. Each role receives the request text and its own instructions.')}}</p>
+{% if manager %}
+<details class="skill-card"><summary>{{tr('Add a project agent')}}</summary>
+<form method="post" class="skill-editor">
+<label>{{tr('Role name')}}<input name="name" required maxlength="50"></label>
+<label>{{tr('Model')}}<select name="model"><option value="">{{tr('Deployment model')}}</option>
+{% for id,label in models.items() %}<option value="{{id}}">{{label}}</option>{% endfor %}</select></label>
+<label>{{tr('Instructions')}}<textarea name="instructions" required rows="5" maxlength="4000"></textarea></label>
+<button name="action" value="add">{{tr('Save changes')}}</button></form></details>
+{% endif %}
+{% for role in roles %}<details class="skill-card"><summary>{{role.name}} · {{models.get(role.model,role.model or tr('Deployment model'))}}</summary>
+<code>@agent:{{role.id}}</code><pre>{{role.instructions}}</pre>
+{% if manager %}<form method="post"><input type="hidden" name="id" value="{{role.id}}"><button name="action" value="remove">{{tr('Remove')}}</button></form>{% endif %}</details>{% endfor %}
+<h2>{{tr('Project skills')}}</h2>
+<p>{{tr('Install a private copy, then enable it in My skills.')}}</p>
+{% for skill in skills %}<details class="skill-card"><summary>{{skill.name}}{% if skill.pinned %} · {{tr('Pinned')}}{% endif %}</summary>
+<pre>{{skill.body}}</pre><form class="toolbar" method="post"><input type="hidden" name="id" value="{{skill.id}}">
+{% if skill.pinned %}<button name="action" value="install">{{tr('Install copy')}}</button>{% endif %}
+{% if manager %}<button name="action" value="{{'unpin' if skill.pinned else 'pin'}}">{{tr('Unpin') if skill.pinned else tr('Pin to project')}}</button>{% endif %}
+</form></details>{% else %}<p>{{tr('No skills available.')}}</p>{% endfor %}
+</div>{% endblock %}

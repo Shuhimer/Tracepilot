@@ -81,9 +81,14 @@ Measure the migration on a restored copy first. Migration 049 builds history ind
 
 [Workflows and result history](workflows.md) · [Instructions, skills and Git](project-tools.md) · [External notifications](external-notifications.md)
 
-**Upgrading through 038–052**. Back up PostgreSQL and files together. Pause new admissions on the old controller, confirm the web init container has applied migrations through 052 and use matching controller and worker versions. For MinIO, refresh ingress with `python3 scripts/launch.py deploy`. For manual ingress, add `/jobs`, `/notifications` and `/schedules` to existing routes. Keep `/internal` private.
+**Upgrading through 038–059**. Back up PostgreSQL and files together. Pause new admissions on the old controller, confirm the web init container has applied migrations through 059 and use matching controller and worker versions. For MinIO, refresh ingress with `python3 scripts/launch.py deploy`. For manual ingress, add `/jobs`, `/notifications` and `/schedules` to existing routes. Keep `/internal` private.
 
-New limits and automatic access history deletion default to off. Sync [organization quotas](organization-quotas.md) separately. [Read API and webhooks](integration-api.md) are optional. Enable `TRACEPILOT_INTEGRATION_API=true` in the web environment and route `/api/v1` only when using the read API. Webhook delivery requires a separate sender process.
+New limits and automatic access history deletion default to off. Sync [organization quotas](organization-quotas.md) separately. [API and webhooks](integration-api.md) are optional. Enable `TRACEPILOT_INTEGRATION_API=true` in the web environment and route `/api/v1` only when using the API. Webhook delivery requires a separate sender process.
+
+Account status integration, API writes, deferred inputs and Git proposals are separate opt-ins. Deploy with defaults first, then enable only the integrations you need.
+
+[Accounts](account-lifecycle.md) · [Execution modes](execution-modes.md) · [Workflows](workflows.md) · [API and webhooks](integration-api.md) · [Worker inputs](runtime-inputs.md) · [Project tools](project-tools.md)
+
 
 For MinIO installations, `python3 scripts/launch.py verify` authenticates a real user at the public HTTPS address, creates a new storage space, uploads and downloads the included `sales.csv`, and compares the bytes. It creates a new space every time. In the printed space, or one created for a PVC installation, select the file and choose **Chat about selected file** to request a monthly sales table and line chart. Check the result, refresh, and verify follow-up questions and publishing and opening a report. This calls the real model and may incur charges.
 

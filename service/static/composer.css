@@ -199,3 +199,34 @@
 #chat-upload .upload-message {font-size:var(--text-label)}
 #apply-tools {background:var(--button);color:var(--on-button)}
 #apply-tools:hover {background:var(--button-hover)}
+
+#execution-mode {
+  border:1px solid var(--line);
+  background:var(--panel);
+  color:var(--ink);
+  font-size:.85rem;
+  max-width:9rem;
+  flex:none;
+  padding:4px 5px;
+  min-height:32px;
+  border-radius:8px;
+}
+#mode-hint {padding:8px 12px 0}
+#mode-hint [hidden], #mode-hint[hidden] {display:none}
+#mode-hint small, .mode-approval small {color:var(--muted);display:block}
+#review-hint label,.mode-approval label {font-size:.88rem;overflow-wrap:anywhere}
+.mode-approval {display:grid;gap:8px;padding:12px;margin:8px 0;background:var(--soft);border:1px solid var(--line);border-radius:10px}
+.mode-approval form {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.mode-approval code {overflow-wrap:anywhere;flex:1 1 15rem}
+.run-mode-badge {display:block;text-align:end;color:var(--accent);font-weight:600}
+@container composer (max-width:36rem) {
+  #compose .message-actions {flex-wrap:wrap}
+  #compose .prompt-options {flex:1 1 9rem}
+  #compose #execution-mode {max-width:6rem}
+}
+@container composer (max-width:24rem) {
+  #compose .message-actions {display:grid;grid-template-columns:auto auto minmax(0,1fr) auto}
+  #compose .prompt-options {grid-row:1;grid-column:1/-1}
+  #compose .message-delivery:has(#live-mode:not([hidden])) {grid-column:3/-1}
+  #compose #execution-mode {max-width:100%;justify-self:end}
+}

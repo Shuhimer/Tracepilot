@@ -20,7 +20,9 @@ TracePilot은 팀이 웹에서 코딩 에이전트와 함께 파일을 분석하
 - **실행 상태** — 대화를 다시 열면 대기, 환경 준비, 실행, 사용자 응답 대기, 결과 저장 상태를 확인할 수 있습니다. 실패한 요청은 입력창으로 가져와 수정한 뒤 다시 보낼 수 있습니다.
 - **결과 파일** — 답변 아래에서 생성된 파일을 미리보거나 다운로드할 수 있습니다. 실행 상세에는 모델, 추론 수준, 워커에 전달된 입력 파일 버전이 표시됩니다. 이후 다른 사람이 결과 파일을 교체하면 이전 답변에 변경 사실이 표시됩니다. [실행 상태와 결과 파일](docs/user-guide.ko.md#실행-상태와-결과-파일)
 
-Ctrl/Cmd + K로 이전 분석을 찾아 이어가거나 일간·주간 반복 실행을 예약하세요. 알림에서 결과를 확인하고, 성공한 분석으로 기존 게시 보고서를 갱신할 수 있습니다. 관리자 콘솔에서 대기 원인, 사용량과 저장공간 한도를 관리합니다. [조직 한도](docs/organization-quotas.ko.md) · [조회 API와 웹훅](docs/integration-api.ko.md)
+Ctrl/Cmd + Shift + P로 권한에 맞는 명령을 찾고 Ctrl/Cmd + K로 지난 분석을 검색하세요. 채팅에서 계획만 작성하거나, 바로 실행하거나, 삭제 전에 검토할 수 있습니다. 대화 하나에 여러 예약을 등록하고 성공한 분석으로 게시 보고서를 갱신할 수 있습니다.
+
+[계정 관리](docs/account-lifecycle.ko.md) · [실행 모드](docs/execution-modes.ko.md) · [워크플로](docs/workflows.ko.md) · [API와 웹훅](docs/integration-api.ko.md) · [워커 입력](docs/runtime-inputs.ko.md) · [프로젝트 도구](docs/project-tools.ko.md) · [조직 한도](docs/organization-quotas.ko.md)
 
 [예약과 결과 비교](docs/workflows.ko.md) · [지침·스킬·Git](docs/project-tools.ko.md) · [외부 알림](docs/external-notifications.ko.md)
 

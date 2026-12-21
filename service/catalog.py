@@ -44,7 +44,7 @@ def organization_resources(c, owner):
     return row["allowed"] if row else {}
 
 
-def available(c,owner):
+def available(c,owner,storage=None):
     labels=choices()
     labels["agent_names"]=labels["agents"].copy()
     labels["skills"]=enabled_labels(c,owner)
@@ -59,6 +59,14 @@ def available(c,owner):
             if group=="models": defaults["model"]=row["label"]
             else: defaults[group].append(row["id"])
     allowed = organization_resources(c, owner)
+    if storage:
+        for role in c.execute("""SELECT p.id,p.name,p.model FROM project_agent p JOIN workspace_access w
+                ON w.storage_id=p.storage_id WHERE p.storage_id=%s AND w.member_id=%s
+                AND w.role IN ('owner','admin','editor') ORDER BY p.name""",(storage,owner)):
+            if "models" in allowed and (role["model"] or "@default") not in allowed["models"]:
+                continue
+            labels["agents"][role["id"]]=role["name"]+" · "+tr("Project team")
+            labels["agent_names"][role["id"]]=role["name"]
     for category in ("models", "servers", "agents", "packages"):
         if category not in allowed:
             continue
@@ -109,7 +117,14 @@ def worker_settings(settings, c=None):
         "name":"workspace-reports",
         "description":"Create downloadable HTML or Markdown reports and interactive report previews in the web workspace.",
     }])
+    selected_agents={}
+    for agent in settings.get("agents",[]):
+        role=settings.get("project_roles",{}).get(agent)
+        if role:
+            selected_agents[agent]=role["label"]
+        elif agent in agents or agent in settings.get("connections",{}):
+            selected_agents[agent]=entry(settings,agents,agent).get("label",agent)
     return {"model":model(settings)[0],"image_input":vision,"language":settings.get("language", "en"),
-            "agents":{key:entry(settings,agents,key).get("label",key) for key in settings.get("agents",[])},
+            "agents":selected_agents,
             "packages":[packages[key]["path"] for key in settings.get("packages",[])],"servers":mcp,
             "skills":skills}

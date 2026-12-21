@@ -3,6 +3,7 @@
   const input = form.elements.prompt;
   const menu = document.querySelector('#suggestions');
   const commands = {
+    plan: window.tpText("Plan"), agent: window.tpText("Agent"), review: window.tpText("Review"),
     model: window.tpText("Select model"), reasoning: window.tpText("Select reasoning level"), tools: window.tpText("MCP and agent settings"),
     skills: window.tpText("Skill settings"), new: window.tpText("New conversation"), help: window.tpText("Command list")
   };
@@ -103,6 +104,13 @@
     if (Object.hasOwn(controls, name)) {
       input.select();
       replace('/' + name + ' ');
+    } else if (['plan','agent','review'].includes(name)) {
+      const mode=form.elements.execution_mode;
+      if(mode.disabled) return;
+      mode.value=name;
+      mode.dispatchEvent(new Event('change'));
+      clear();
+      input.focus();
     } else if (name === 'help') {
       input.select();
       replace('/');

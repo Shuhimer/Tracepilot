@@ -52,6 +52,15 @@ def main():
         assert page.locator("#chat-upload").is_visible()
         page.keyboard.press("Escape")
         assert upload.evaluate("element => document.activeElement === element")
+        for mode in ("plan","review","agent"):
+            prompt.fill("/"+mode)
+            page.locator("#suggestions [role=option]").filter(has_text="/"+mode).first.click()
+            assert prompt.input_value()==""
+            assert page.locator("#execution-mode").input_value()==mode
+            assert page.locator("#mode-hint").is_visible()==(mode!="agent")
+            if mode=="review":
+                page.locator("#review-hint input").check()
+        assert not page.locator("#review-hint input").is_checked()
         prompt.fill("first line")
         prompt.press("Shift+Enter")
         prompt.type("second line")

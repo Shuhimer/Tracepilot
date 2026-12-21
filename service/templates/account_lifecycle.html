@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Account lifecycle') }}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/accounts.css">
+{% macro fields(owner,action) %}<input type="hidden" name="owner" value="{{owner}}"><input type="hidden" name="action" value="{{action}}">{% endmacro %}
+<div class="management-page accounts">
+<h1>{{ tr('Account lifecycle') }}</h1>
+{% if not configured %}<p role="status">{{tr('Account status provider not configured. Cleanup is unavailable.')}}</p>{% endif %}
+<form class="toolbar" method="get">
+<label>{{ tr('Account ID') }}<input type="search" name="q" value="{{query}}"></label>
+<label>{{tr('Inactive account days')}}<select name="idle"><option value="0">{{ tr('All') }}</option>
+{% for n in [30,90,180] %}<option value="{{n}}" {% if idle==n %}selected{% endif %}>{{n}}</option>{% endfor %}</select></label>
+<label>{{tr('Inactive workspace days')}}<select name="days"><option value="0">{{ tr('All') }}</option>
+{% for n in [30,90,180] %}<option value="{{n}}" {% if days==n %}selected{% endif %}>{{n}}</option>{% endfor %}</select></label>
+<label><input type="checkbox" name="disabled" value="1" {% if disabled %}checked{% endif %}> {{tr('Disabled at last check')}}</label>
+<button>{{ tr('Search') }}</button></form>
+{% set states={'ACTIVE':tr('Active'),'DISABLED':tr('Disabled'),'UNKNOWN':tr('Unknown')} %}
+{% for row in rows %}
+{% set actionable=row.state=='DISABLED' and row.owner_id!=g.owner %}
+<details class="skill-card" {% if actionable or rows|length==1 %}open{% endif %}>
+<summary>{{row.owner_id}} · {{states[row.state]}} · {{tr('Workspaces')}} {{row.owned|length}} · {{tr('Scheduled runs')}} {{row.jobs|length}} · {{tr('Reports')}} {{row.reports|length}}</summary>
+<div class="toolbar"><span>{{tr('Last account activity')}} · {{row.last_active_at.strftime('%Y-%m-%d %H:%M %Z') if row.last_active_at else tr('Unknown')}}</span><span>{{tr('Access tokens')}} {{row.tokens}} · {{tr('External notifications')}} {{row.subscriptions}}</span>
+{% if actionable %}<form method="post">{{fields(row.owner_id,'suspend')}}<button>{{tr('Pause schedules, cancel work and revoke tokens and subscriptions')}}</button></form>{% endif %}</div>
+{% for space in row.owned %}
+<section><strong><a href="{{url_for('files.explore',sid=space.id)}}">{{space.name}}</a></strong>
+<small>{{ tr('Last activity') }} · {{space.last_active_at.strftime('%Y-%m-%d %H:%M %Z')}}</small>
+{% if actionable %}
+<details><summary>{{tr('Manage workspace')}}</summary>
+{% if not space.is_personal_default and space.successors %}
+<form method="post" class="toolbar">{{fields(row.owner_id,'transfer')}}<input type="hidden" name="workspace" value="{{space.id}}">
+<label>{{tr('New owner')}}<select name="successor" required>{% for member in space.successors %}<option>{{member}}</option>{% endfor %}</select></label>
+<label>{{tr('Workspace name')}}<input name="confirm_name" autocomplete="off" required></label>
+<button>{{tr('Transfer and remove former owner')}}</button></form>
+{% endif %}
+<details><summary>{{tr('Delete workspace')}}</summary><p>{{tr('This permanently removes workspace files, chats, sharing permissions and linked published reports.')}}</p>
+<form method="post" class="toolbar">{{fields(row.owner_id,'delete')}}<input type="hidden" name="workspace" value="{{space.id}}">
+<label>{{tr('Workspace name')}}<input name="confirm_name" autocomplete="off" required></label><button>{{tr('Delete workspace')}}</button></form></details>
+</details>{% endif %}</section>
+{% endfor %}
+{% if row.shared %}<section><strong>{{tr('Workspace memberships')}}</strong><form method="post">{{fields(row.owner_id,'remove')}}
+{% for space in row.shared %}<label>{% if actionable %}<input type="checkbox" name="workspace" value="{{space.id}}">{% endif %} {{space.name}} · {{role_name(space.role)}}</label>{% endfor %}
+{% if actionable %}<button>{{tr('Remove selected memberships')}}</button>{% endif %}</form></section>{% endif %}
+{% if row.jobs %}<section><strong>{{tr('Scheduled runs')}}</strong>
+{% for job in row.jobs %}<p>{{job.name}} · {{job.next_at.strftime('%Y-%m-%d %H:%M %Z') if job.next_at else tr('Paused')}}</p>{% endfor %}</section>{% endif %}
+{% if row.reports %}<section><strong>{{tr('Reports')}}</strong>
+{% for item in row.reports %}<form method="post" class="toolbar">{{fields(row.owner_id,'unpublish')}}<input type="hidden" name="publication" value="{{item.id}}">
+<span>{{item.title or tr('Untitled')}}</span>
+{% if actionable and item.storage_id %}<label><input type="checkbox" required> {{tr('Confirm')}}</label><button>{{tr('Unpublish')}}</button>{% endif %}</form>{% endfor %}</section>{% endif %}
+</details>
+{% else %}<p>{{tr('No matching accounts.')}}</p>{% endfor %}
+<div class="toolbar">
+{% if page>1 %}<a href="{{url_for('account_lifecycle',q=query,idle=idle,days=days,disabled=1 if disabled else none,page=page-1)}}">{{tr('Previous')}}</a>{% endif %}
+{% if more %}<a href="{{url_for('account_lifecycle',q=query,idle=idle,days=days,disabled=1 if disabled else none,page=page+1)}}">{{tr('Next')}}</a>{% endif %}
+</div></div>
+{% endblock %}

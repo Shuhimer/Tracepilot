@@ -126,10 +126,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const key = 'tracepilot.return.' + document.querySelector('#account-open .account-id').textContent;
   const isWork = path => path === '/' || /^\/(sessions|storage)\/[a-f0-9-]{36}$/.test(path);
   if (document.body.dataset.area === 'work') {
-    document.addEventListener('click', event => {
-      if (!event.target.closest('#account-panel a, #admin-console')) return;
+    function rememberWork() {
       const destination = isWork(location.pathname) ? location.pathname + location.search : '/';
       try { sessionStorage.setItem(key, destination); } catch {}
+    }
+    document.addEventListener('command-navigation', rememberWork);
+    document.addEventListener('click', event => {
+      if (event.target.closest('#account-panel a, #admin-console')) rememberWork();
     });
     return;
   }

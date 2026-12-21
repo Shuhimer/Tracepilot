@@ -6,6 +6,21 @@ def _agent_state(events, index, run_status, label):
     # Explicit @agent dispatch records a labeled result. The Pi a2a_message
     # extension emits unstructured tool output, so only acknowledge a reply.
     following = events[index + 1] if index + 1 < len(events) else None
+    if label is not None:
+        # Parallel roles can finish in a different order. Only correlate a
+        # labelled response inside this batch of explicit delegations.
+        following = None
+        for offset in range(index+1,min(index+65,len(events))):
+            other=events[offset]
+            if other["kind"]=="tool" and other["body"].startswith("A2A · "):
+                if other["body"]=="A2A · "+label:
+                    return "unknown"
+                continue
+            if other["kind"] not in ("output","tool_error"):
+                break
+            if other["body"].startswith(label+" · "):
+                following=other
+                break
     if following and following["kind"] in ("output", "tool_error"):
         body = following["body"]
         if label is not None:

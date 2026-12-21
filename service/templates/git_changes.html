@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}{{tr('Change proposals')}}{% endblock %}
+{% block body %}
+<div class="connections skills-page">
+<h1><a href="{{url_for('git_files',sid=store.id)}}">Git</a> / {{tr('Change proposals')}}</h1>
+{% set states={'pending':tr('Awaiting review'),'approved':tr('Approved'),'rejected':tr('Rejected'),'sent':tr('Branch created')} %}
+{% for item in items %}
+<section class="skill-card">
+<a href="?review={{item.id}}">{{item.path}}</a> · {{item.author}} · {{states[item.state]}}
+<small>{{item.created_at.strftime('%Y-%m-%d %H:%M')}} · <code>{{item.id}}</code></small>
+{% if item.commit_id %}<code>{{item.commit_id}}</code>{% endif %}
+{% if request.args.get('review')==item.id|string %}
+{% if item.diff %}<pre style="overflow:auto;max-height:50vh">{{item.diff}}</pre>{% else %}<p>{{tr('Source or workspace version changed.')}}</p>{% endif %}
+{% if manager and g.owner!=item.author and item.state in ['pending','approved'] %}
+<form class="toolbar" method="post"><input type="hidden" name="id" value="{{item.id}}">
+{% if item.diff and item.state=='pending' %}<button name="action" value="approve">{{tr('Approve branch creation')}}</button>{% endif %}
+<button name="action" value="reject">{{tr('Reject')}}</button></form>{% endif %}
+{% endif %}</section>
+{% else %}<p>{{tr('No change proposals yet.')}}</p>{% endfor %}
+</div>{% endblock %}

@@ -38,15 +38,29 @@ def published(pid):
         row = c.execute("SELECT owner_id,report FROM publication p WHERE id=%s AND (owner_id=%s OR %s=ANY(readers)) AND "+PUBLISHER_ACTIVE, (pid,g.owner,g.owner)).fetchone()
         if not row:
             abort(404)
-        versions = c.execute("SELECT id,created_at FROM published_version WHERE publication_id=%s ORDER BY created_at DESC",(pid,)).fetchall() if row["owner_id"]==g.owner else []
-    return render_template("report.html", report=row["report"],versions=versions,pid=pid)
+        versions = c.execute("SELECT id,created_at,report->>'title' AS title FROM published_version WHERE publication_id=%s ORDER BY created_at DESC,id DESC",(pid,)).fetchall() if row["owner_id"]==g.owner else []
+        preview=request.args.get("version")
+        if preview:
+            if row["owner_id"]!=g.owner:
+                abort(404)
+            row=c.execute("SELECT report FROM published_version WHERE publication_id=%s AND id::text=%s",
+                          (pid,preview)).fetchone()
+            if not row:
+                abort(404)
+    return render_template("report.html", report=row["report"],versions=versions,pid=pid,preview=preview)
 
 
 @bp.post("/p/<uuid:pid>/restore/<uuid:vid>")
 def restore(pid,vid):
     with db() as c:
-        if not c.execute("UPDATE publication p SET report=v.report FROM published_version v WHERE "+PUBLISHER_ACTIVE+" AND p.id=%s AND p.owner_id=%s AND v.id=%s AND v.publication_id=p.id RETURNING p.id",(pid,g.owner,vid)).fetchone():
+        pub=c.execute("UPDATE publication p SET report=v.report FROM published_version v WHERE "+PUBLISHER_ACTIVE+
+                      " AND p.id=%s AND p.owner_id=%s AND v.id=%s AND v.publication_id=p.id RETURNING p.storage_id,p.report",
+                      (pid,g.owner,vid)).fetchone()
+        if not pub:
             abort(404)
+        c.execute("INSERT INTO published_version(publication_id,report) VALUES (%s,%s)",(pid,Jsonb(pub["report"])))
+        if pub["storage_id"]:
+            audit(c,pub["storage_id"],"report_restored",str(pid),version=str(vid))
     return redirect(url_for("reports.published",pid=pid))
 
 

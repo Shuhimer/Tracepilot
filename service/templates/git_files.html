@@ -4,8 +4,14 @@
 <div class="connections skills-page">
 <h1><a href="{{url_for('files.explore',sid=store.id)}}">{{store.name}}</a> / Git</h1>
 <p>HEAD · <code>{{revision[:12]}}</code> · {{tr('Import up to 20 new files into repo/. Existing files are never replaced.')}}</p>
+{% if git_review_enabled() %}<a href="{{url_for('git_changes',sid=store.id)}}">{{tr('Change proposals')}}</a>{% endif %}
 <form class="toolbar"><input name="q" value="{{query}}" aria-label="{{tr('Search')}}"><button>{{tr('Search')}}</button></form>
-{% if diff %}<h2>{{path}}</h2><pre class="skill-card" style="overflow:auto;max-height:40vh">{{diff}}</pre>{% endif %}
+{% if diff %}<h2>{{path}}</h2><pre class="skill-card" style="overflow:auto;max-height:40vh">{{diff}}</pre>
+{% if git_review_enabled() and diff.startswith('---') %}
+<form action="{{url_for('git_changes',sid=store.id)}}" method="post">
+<input type="hidden" name="revision" value="{{revision}}"><input type="hidden" name="blob" value="{{rows[path].blob}}">
+<input type="hidden" name="path" value="{{path}}"><button name="action" value="propose">{{tr('Propose change')}}</button>
+</form>{% endif %}{% endif %}
 <form method="post"><input type="hidden" name="revision" value="{{revision}}">
 <div class="skill-card">
 {% for name in paths %}<div class="toolbar">{% if name in rows %}<a href="{{ url_for('git_files',sid=store.id,page=page,q=query,path=name) }}">{{tr('Compare with HEAD')}} · {{name}}</a>

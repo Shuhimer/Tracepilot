@@ -1,3 +1,5 @@
+from . import git_review
+from . import account_status, project_team
 from . import library, git_mirror
 from .i18n import tr, init_app
 from . import (
@@ -35,8 +37,11 @@ branches.init_app(app, db, lambda c, storage: selected_tools(c, storage))
 system_settings.init_app(app, db)
 audit_history.init_app(app, db)
 active_jobs.init_app(app, db)
+account_status.init_app(app)
 library.init_app(app)
+project_team.init_app(app)
 git_mirror.init_app(app)
+git_review.init_app(app)
 operations.init_app(app, db)
 notifications.init_app(app, db)
 integration_api.init_app(app, db)
@@ -68,6 +73,7 @@ def authenticate():
         return tr("Login required"), 401
     if not valid_id(owner):
         raise ProviderUnavailable
+    account_status.enforce(owner)
     g.owner = owner
     g.is_admin = owner in administrators
     g.is_viewer = owner in viewers and not g.is_admin

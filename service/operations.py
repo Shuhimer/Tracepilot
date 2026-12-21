@@ -135,6 +135,28 @@ def outcomes(c):
         AND finished_at BETWEEN now()-interval '24 hours' AND now()""").fetchone()
 
 
+def efficiency(c):
+    """Use paired provider counts only. Never infer cache misses for unknowns."""
+    return c.execute("""
+        WITH recent AS (
+            SELECT prompt_tokens, least(cached_tokens,prompt_tokens) AS reused,
+                   prompt_tokens IS NOT NULL AND cached_tokens IS NOT NULL AS measured,
+                   first_output_ms FROM model_call_usage
+            WHERE started_at BETWEEN now()-interval '24 hours' AND now()
+        ), model AS (
+            SELECT count(*) AS calls, count(*) FILTER (WHERE measured) AS measured,
+                sum(reused) FILTER (WHERE measured) /
+                    nullif(sum(prompt_tokens) FILTER (WHERE measured),0) AS ratio,
+                round(percentile_cont(0.95) WITHIN GROUP (ORDER BY first_output_ms)::numeric) AS p95
+            FROM recent
+        ), files AS (
+            SELECT count(*) AS plans, coalesce(sum(download_bytes),0) AS fetched,
+                coalesce(sum(copied_bytes),0) AS local, coalesce(sum(deferred_bytes),0) AS deferred
+            FROM run_input_plan WHERE planned_at BETWEEN now()-interval '24 hours' AND now()
+        )
+        SELECT * FROM model CROSS JOIN files""").fetchone()
+
+
 def prometheus(c):
     # Do not export user-provided strings, URLs, identifiers or dynamic labels.
     limit = current_settings(c)["max_runtimes"]
@@ -150,6 +172,14 @@ def prometheus(c):
         name = "tracepilot_" + key
         lines.extend((f"# HELP {name} {help_text}", f"# TYPE {name} {kind}", f"{name} {value}"))
 
+    perf = efficiency(c)
+    emit("prompt_cache_ratio_24h", perf["ratio"], "Cached fraction of measured prompt tokens.")
+    emit("model_calls_24h", perf["calls"], "Calls started in the last 24 hours.")
+    emit("model_cache_samples_24h", perf["measured"], "Calls reporting both input and cached tokens.")
+    emit("first_output_p95_ms_24h", perf["p95"], "P95 time to first measured output in milliseconds.")
+    emit("input_download_bytes_24h", perf["fetched"], "Planned startup downloads in bytes.")
+    emit("input_reused_bytes_24h", perf["local"], "Planned local copies of identical run input versions in bytes.")
+    emit("input_deferred_bytes_24h", perf["deferred"], "Bytes deferred during startup, excluding later reads.")
     emit("runtime_slots", limit, "Configured concurrent runtime slots.")
     emit("runtime_occupied", queue["running"]+queue["probes"], "Slots occupied by runs and connection tests.")
     emit("queue_length", queue["queued"], "Eligible queued runs including quota waits.")
@@ -196,6 +226,7 @@ def init_app(app, db):
             limit = current_settings(c)["max_runtimes"]
             queue = queue_summary(c, limit)
             stages = timings(c)
+            perf = efficiency(c)
             startup = c.execute("""
                 SELECT coalesce(startup_reason,'unknown') AS reason,
                        count(*) FILTER (WHERE status='running') AS starting,
@@ -219,4 +250,4 @@ def init_app(app, db):
         return render_template("operations.html", limit=limit, queue=queue, stages=stages,
                                startup=startup, metrics=metrics, diagnostics=diagnostics,
                                checks=checks, unresolved=unresolved, probes=probes,
-                               hooks=hooks, storage=storage, runs=runs)
+                               hooks=hooks, storage=storage, runs=runs, perf=perf)

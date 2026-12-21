@@ -10,6 +10,7 @@ import ssl
 import time
 from urllib.parse import urlsplit
 
+from . import account_status
 from .db import db
 from .i18n import messages
 from .notifications import EVENTS, VISIBLE, available_channels
@@ -86,6 +87,18 @@ def deliver_one(config):
         if not row:
             return False
         key = row["event_id"], row["attempts"]
+    if account_status.configured():
+        state = account_status.status(row["owner_id"])
+        if state != account_status.ACTIVE:
+            with db() as c:
+                account_status.observe(c, row["owner_id"], state)
+                if state == account_status.DISABLED:
+                    c.execute("DELETE FROM notification_subscription WHERE owner_id=%s", (row["owner_id"],))
+                else:
+                    # Defer without consuming an attempt on a provider outage.
+                    c.execute("""UPDATE notification_outbox SET attempts=attempts-1,
+                                 available_at=now()+interval '1 minute' WHERE event_id=%s AND attempts=%s""", key)
+            return True
     # After committing the lease, recheck both the subscription and the inbox's
     # access / expiry / response conditions. Never hold locks during transport.
     with db() as c:

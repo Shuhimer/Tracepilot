@@ -2,6 +2,12 @@
 
 English | [한국어](user-guide.ko.md)
 
+Press Ctrl/Cmd + Shift + P to find actions available to your role and Ctrl/Cmd + K to find earlier analyses. Ask for a plan, run the analysis directly or review proposed deletions. Set multiple schedules for one chat and refresh a published report after a successful run.
+
+As the publisher, preview a previous version in report history before restoring it. A restore adds a new version at the same URL and records the action in the audit log.
+
+[Accounts](account-lifecycle.md) · [Execution modes](execution-modes.md) · [Workflows](workflows.md) · [API and webhooks](integration-api.md) · [Worker inputs](runtime-inputs.md) · [Project tools](project-tools.md)
+
 Upload files to a TracePilot workspace, analyze them in a conversation, and review and share the results. Available connections and features depend on your account permissions and administrator settings.
 
 You can also start a chat before choosing a workspace. If you upload files there, TracePilot creates or uses your personal chat-file workspace. The chat header shows the destination. Uploading a file makes it available in the workspace; select it with `@` when the question needs to refer to it explicitly.
@@ -65,7 +71,7 @@ Open **Chats** or press **Ctrl+K** (**⌘K** on Mac). Enter up to 200 characters
 2. To refresh an existing publication, check the update option and review the readers. A successful run with a report adds a version at the same URL for the current readers. Unpublishing prevents the schedule from recreating it.
 3. Select **Save schedule**. In **Scheduled runs**, check the next run, open the last result, or edit or stop the schedule. A count in the sidebar signals alerts. Review the chat before dismissing an alert. If the schedule paused, correct the chat settings and save it again.
 
-Each chat has one schedule. It uses the chat settings at submission and the workspace files available when the worker starts. Normal queue and usage limits apply. Missed occurrences are combined into one request. The next occurrence is skipped if a previous scheduled request is still queued or running. Stop future runs separately from canceling work already queued or running.
+Each chat can have multiple schedules. Each schedule uses the chat settings at submission and the workspace files available when the worker starts. Normal queue and usage limits apply. Missed occurrences are combined into one request. The next occurrence is skipped if a previous scheduled request is still queued or running. Stop future runs separately from canceling work already queued or running.
 
 Linked schedules end when the chat expires. To continue after expiry, choose an independent workflow before the chat expires. Losing analysis permission removes the schedule even if access is restored later.
 

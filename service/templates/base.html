@@ -3,26 +3,42 @@
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <meta name="color-scheme" content="light dark"><title>{% block title %}{{ tr('Workspace') }}{% endblock %} · TracePilot</title>
 {% if ui_lang != "en" %}<script src="/assets/locales/{{ ui_lang }}.js"></script>{% endif %}<script src="/static/locale.js"></script><script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/product-shell.css"><link rel="stylesheet" href="/static/file-workspace.css"><link rel="stylesheet" href="/static/management.css">
-<link rel="stylesheet" href="/static/user-picker.css"><script defer src="/static/setup-guide.js"></script><script defer src="/static/user-picker.js"></script><script defer src="/static/notification-badge.js"></script><script defer src="/static/chat-search.js"></script></head>
+<link rel="stylesheet" href="/static/user-picker.css"><script defer src="/static/setup-guide.js"></script><script defer src="/static/user-picker.js"></script><script defer src="/static/notification-badge.js"></script><script defer src="/static/chat-search.js"></script><link rel="stylesheet" href="/static/command-palette.css"><script defer src="/static/command-palette.js"></script></head>
 {% set shared_page = request.endpoint == 'manage_connections' and scope == 'shared' %}
-{% set console = g.is_admin and (shared_page or request.endpoint in ('admin.admin_storage','admin.delete_inactive_storage','system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin.delete_storage','review_skills','admin_audit') or (request.endpoint == 'files.explore' and not store.role)) %}
+{% set console = g.is_admin and (shared_page or request.endpoint in ('admin.admin_storage','admin.delete_inactive_storage','system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin.delete_storage','review_skills','account_lifecycle','admin_audit') or (request.endpoint == 'files.explore' and not store.role)) %}
 {% set personal = request.endpoint in ('manage_memory','manage_skills','personal_tokens','skill_library') or (request.endpoint == 'manage_connections' and scope == 'personal') %}
 {% macro icon(name) %}<svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{name}}"></use></svg>{% endmacro %}
-{% macro personal_links() %}
-{% for endpoint, symbol, label, href in [
+{% set personal_commands = [
   ('manage_connections','connections',tr('My connections'),url_for('manage_connections',scope='personal')),
   ('manage_skills','skills',tr('My skills'),url_for('manage_skills')),
   ('skill_library','skills',tr('Skill library'),url_for('skill_library')),
-  ('manage_memory','memory',tr('My memory'),url_for('manage_memory'))] %}
+  ('manage_memory','memory',tr('My memory'),url_for('manage_memory'))] + ([('personal_tokens','connections',tr('Access tokens'),url_for('personal_tokens'))] if personal_tokens_enabled else []) %}
+{% macro personal_links() %}
+{% for endpoint, symbol, label, href in personal_commands %}
 <a href="{{href}}"{% if personal and request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ icon(symbol) }}{{label}}</a>
 {% endfor %}
-{% if personal_tokens_enabled %}<a href="/settings/tokens"{% if request.endpoint=='personal_tokens' %} aria-current="page"{% endif %}>{{ icon('connections') }}{{ tr('Access tokens') }}</a>{% endif %}
 {% endmacro %}
+{% set work_commands = [('home',tr('New chat'),url_for('home')),('files',tr('Workspaces'),url_for('home',view='files')),('chats',tr('Chats'),url_for('home',view='chats')),('jobs',tr('My active jobs'),url_for('active_jobs')),('schedules',tr('Scheduled runs'),url_for('schedules_page')),('notifications',tr('Notifications'),url_for('notifications')),('reports',tr('Reports'),url_for('home',view='reports'))] %}
+{% if g.is_admin %}
+{% set admin_groups = {0:tr('Service'), 2:tr('Resources'), 5:tr('Access'), 7:tr('Shared tools')} %}
+{% set admin_commands = [
+ ('system',tr('System settings'),url_for('system_settings_page'),request.endpoint=='system_settings_page'),
+ ('history',tr('Operations'),url_for('admin_operations'),request.endpoint=='admin_operations'),
+ ('storage',tr('Manage all storage'),url_for('admin.admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_operations','admin_storage_quota','admin_usage','review_skills','account_lifecycle','admin_audit')),
+ ('storage',tr('Storage limits'),url_for('admin_storage_quota'),request.endpoint=='admin_storage_quota'),
+ ('reports',tr('Usage and limits'),url_for('admin_usage'),request.endpoint=='admin_usage'),
+ ('people',tr('Account lifecycle'),url_for('account_lifecycle'),request.endpoint=='account_lifecycle'),
+ ('history',tr('Access history'),url_for('admin_audit'),request.endpoint=='admin_audit'),
+ ('connections',tr('Manage shared connections'),url_for('manage_connections',scope='shared'),shared_page),
+ ('skills',tr('Skill library'),url_for('review_skills'),request.endpoint=='review_skills')] %}
+{% endif %}
 <body data-area="{{'admin' if console else 'personal' if personal else 'work'}}"><a class="skip" href="#content">{{ tr('Skip to content') }}</a>
 <header class="app-header"><div class="brand-group"><button id="nav-toggle" type="button" aria-haspopup="dialog" aria-controls="mobile-navigation" aria-expanded="false" aria-label="{{ tr('Open navigation menu') }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#menu"></use></svg></button><button id="sidebar-toggle" type="button" aria-controls="desktop-nav" aria-expanded="true" aria-label="{{ tr('Collapse navigation panel') }}" title="{{ tr('Collapse navigation panel') }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#side"></use></svg></button><a class="brand" href="{{url_for('home')}}"><i aria-hidden="true">›_</i>TracePilot</a></div>
 {% if console or personal %}<strong class="area-name">{{ tr('Admin console') if console else tr('Personal settings') }}</strong>{% endif %}
+<button id="command-open" type="button" aria-controls="command-palette" aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+p Meta+Shift+p" aria-label="{{tr('Commands')}}" title="{{tr('Commands')}}">{{icon('search')}}<span>{{tr('Commands')}}</span><kbd>Ctrl ⇧ P</kbd></button>
 <button id="account-open" aria-label="{{ tr('Personal settings') }} · {{g.owner}}" aria-haspopup="dialog" aria-controls="account-panel" type="button" title="{{ tr('Personal settings') }}">
 <span class="initial" aria-hidden="true">{{g.owner[:1]|upper}}</span><span class="account-id">{{g.owner}}</span>{{ icon('system') }}</button></header>
+{% include 'command_palette.html' %}
 <dialog id="account-panel" aria-labelledby="account-title">
   <form method="dialog"><h2 id="account-title">{{ tr('Personal settings') }}</h2>
     <button aria-label="{{ tr('Close') }}" autofocus>×</button></form>
@@ -36,16 +52,8 @@
 {% if console or personal %}
 <a class="return-work" href="{{url_for('home')}}"><span aria-hidden="true">←</span> {{ tr('Back to work') }}</a>
 {% if console %}
-<small class="nav-section">{{ tr('Admin console') }}</small>
-{% for symbol,label,href,selected in [
- ('system',tr('System settings'),url_for('system_settings_page'),request.endpoint=='system_settings_page'),
- ('history',tr('Operations'),url_for('admin_operations'),request.endpoint=='admin_operations'),
- ('skills',tr('Skill library'),url_for('review_skills'),request.endpoint=='review_skills'),
- ('connections',tr('Manage shared connections'),url_for('manage_connections',scope='shared'),shared_page),
- ('storage',tr('Manage all storage'),url_for('admin.admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_operations','admin_storage_quota','admin_usage','review_skills','admin_audit')),
- ('storage',tr('Storage limits'),url_for('admin_storage_quota'),request.endpoint=='admin_storage_quota'),
- ('reports',tr('Usage and limits'),url_for('admin_usage'),request.endpoint=='admin_usage'),
- ('history',tr('Access history'),url_for('admin_audit'),request.endpoint=='admin_audit')] %}
+{% for symbol,label,href,selected in admin_commands %}
+{% if loop.index0 in admin_groups %}<small class="nav-section">{{ admin_groups[loop.index0] }}</small>{% endif %}
 <a href="{{href}}"{% if selected %} aria-current="page"{% endif %}>{{icon(symbol)}}{{label}}</a>
 {% endfor %}
 {% else %}
@@ -60,7 +68,8 @@
 {% endif %}
 {% set active = view|default({'home':'home','files.explore':'files','conversation':'chats','notifications':'notifications','schedules_page':'schedules','active_jobs':'jobs','reports.published':'reports','admin.admin_storage':'admin','system_settings_page':'system'}.get(request.endpoint,'')) %}
 
-{% for key,label,href in [('home',tr('New chat'),url_for('home')),('files',tr('Workspaces'),url_for('home',view='files')),('chats',tr('Chats'),url_for('home',view='chats')),('jobs',tr('My active jobs'),url_for('active_jobs')),('schedules',tr('Scheduled runs'),url_for('schedules_page')),('notifications',tr('Notifications'),url_for('notifications')),('reports',tr('Reports'),url_for('home',view='reports'))] %}
+{% for key,label,href in work_commands %}
+{% if key=='jobs' %}<small class="nav-section">{{tr('Activity')}}</small>{% endif %}
 <a class="nav-item nav-{{key}}" href="{{href}}"{% if active==key %} aria-current="page"{% endif %}><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{'history' if key=='jobs' else key}}"></use></svg>{{label}}{% if key=='schedules' %}{% set alerts=schedule_alerts() %}{% if alerts %}<small class="count-badge">{{alerts}}</small>{% endif %}{% elif key=='notifications' %}<small class="count-badge" data-count-url="{{url_for('notification_count')}}" hidden></small>{% endif %}</a>{% endfor %}
 {% if sessions is defined %}<div class="history">{% for q in questions|default([]) %}<a class="needs-reply" href="{{url_for('conversation',sid=q.session_id,_anchor='question-'~q.id)}}">{{ tr('Answer needed · ') }}{{q.question}}</a>{% endfor %}
 <small>{{ tr('Recent chats') }}</small>

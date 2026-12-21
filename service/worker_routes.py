@@ -25,6 +25,11 @@ def worker_credential(handler):
         subject = kwargs["rid"] if "rid" in kwargs else "probe-" + str(kwargs["pid"])
         if not hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + token(subject)):
             abort(403)
+        if handler.__name__ in ("ask_agent","remote_mcp"):
+            with db() as c:
+                run = active_run(c, kwargs["rid"])
+                if run["execution_mode"]!="agent" and not run["external_approved"]:
+                    abort(403)
         return handler(**kwargs)
     return checked
 
@@ -44,7 +49,8 @@ def probe_config(pid):
 def stage_preview(rid):
     path=valid_path(request.args["path"])
     with db() as c:
-        active_run(c,rid,lock=True)
+        if active_run(c,rid,lock=True)["execution_mode"]=="plan":
+            abort(403)
         data=request.get_data()
         kind=None
         if request.method=="PUT":
@@ -77,7 +83,7 @@ def active_run(c, rid, *, lock=False, rpc=False, event=False):
     elif event:
         fields = "r.first_text_at,r.tool_settings->>'language' AS language"
     else:
-        fields = """r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid,
+        fields = """r.execution_mode,r.external_approved,r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid,
             jsonb_build_object('name',r.runtime_profile_snapshot->'name',
                 'cpu',r.runtime_profile_snapshot->'cpu_millis',
                 'memory',r.runtime_profile_snapshot->'memory_mib',
@@ -101,12 +107,16 @@ def job_input(rid):
             WHERE id=%s AND worker_started_at IS NULL""",(rid,))
         settings=row.pop("tool_settings")
         row["runtime"]=catalog.worker_settings(settings, c)
-        row["files"]=run_files.capture_inputs(c,rid,row["storage_id"],row["dataset_id"],row["runtime"]["model"],settings.get("reasoning_effort"))
+        if row["execution_mode"]=="plan":
+            row["files"]=c.execute("""SELECT path FROM workspace_file WHERE storage_id=%s
+                ORDER BY path LIMIT 80""",(row["storage_id"],)).fetchall()
+        else:
+            row["files"]=run_files.capture_inputs(c,rid,row["storage_id"],row["dataset_id"],row["runtime"]["model"],settings.get("reasoning_effort"),task=row)
         row["workspace_changes"]=run_files.changes_since_previous_turn(c,rid,row["sid"])
         row["memory"]=memory.for_run(c,row["sid"])
         row["instructions"]=library.instructions(c,row["sid"])
         row["folders"]=[r["path"] for r in c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s",(row["storage_id"],))]
-        if row["dataset_id"]:
+        if row["dataset_id"] and row["execution_mode"]!="plan":
             row["legacy_path"]=c.execute("SELECT csv_text FROM dataset WHERE id=%s",(row["dataset_id"],)).fetchone()["csv_text"]
         return jsonify(row)
 
@@ -173,14 +183,35 @@ def worker_rpc_close_dialog(rid):
 def worker_file(rid):
     path=valid_path(request.args["path"])
     with db() as c:
-        storage=active_run(c,rid)["storage_id"]
+        run=active_run(c,rid)
+        storage=run["storage_id"]
+        if run["execution_mode"]=="plan":
+            abort(403)
+        if run["execution_mode"]=="review" and request.method=="DELETE":
+            active_run(c,rid,lock=True)
+            c.execute("""INSERT INTO pending_file_removal(run_id,path)
+                SELECT run_id,path FROM run_input_file WHERE run_id=%s AND path=%s AND NOT virtual
+                ON CONFLICT DO NOTHING""",(rid,path))
+            return "",204
         if request.method=="GET":
             if not c.execute("SELECT id FROM personal_storage WHERE id=%s FOR KEY SHARE",(storage,)).fetchone(): abort(404)
             state=c.execute("SELECT input_manifest_captured FROM analysis_run WHERE id=%s",(rid,)).fetchone()
             if not state: abort(404)
             if state["input_manifest_captured"]:
-                row=c.execute("""SELECT f.blob,d.csv_text FROM run_input_file f LEFT JOIN dataset d ON d.id=f.legacy_id
+                row=c.execute("""SELECT f.blob,f.size_bytes,d.csv_text FROM run_input_file f LEFT JOIN dataset d ON d.id=f.legacy_id
                     WHERE f.run_id=%s AND f.path=%s AND NOT f.virtual""",(rid,path)).fetchone()
+                if row and "Range" in request.headers:
+                    interval = re.fullmatch(r"bytes=([0-9]{1,10})-([0-9]{1,10})", request.headers["Range"])
+                    if not interval or not row["blob"]:
+                        abort(416)
+                    start, stop = map(int, interval.groups())
+                    total = row["size_bytes"]
+                    if not 0 <= start <= stop < total:
+                        abort(416)
+                    response = file_response(blobs.open_slice(storage,row["blob"],start,stop,total))
+                    response.status_code = 206
+                    response.headers["Content-Range"] = f"bytes {start}-{stop}/{total}"
+                    return response
                 return file_response(open_manifest_file(storage,row))
             return file_response(open_workspace_file(c,storage,path))
         # A slow staging write can outlive the running status observed above.
@@ -283,7 +314,10 @@ def result(rid):
             abort(400)
         if not all(isinstance(body.get(k),str) and body[k] for k in ("answer","transcript")):
             abort(400)
-        if report is None and answer_preview.REQUEST.search(row["prompt"]) and len(body["answer"].encode())<=500000:
+        if row["execution_mode"]=="plan":
+            if report is not None or body.get("folders") or body.get("interaction"):
+                abort(403)
+        elif report is None and answer_preview.REQUEST.search(row["prompt"]) and len(body["answer"].encode())<=500000:
             report=answer_preview.answer_report(body["answer"],row["prompt"],valid_report)
             if not report and not c.execute("SELECT 1 FROM run_preview WHERE run_id=%s AND kind IN ('markdown','image','html')",(rid,)).fetchone():
                 c.execute("""INSERT INTO run_preview(run_id,path,kind,body) VALUES (%s,%s,'markdown',%s)
@@ -319,7 +353,7 @@ def remote_mcp(rid,server):
 
 @worker_credential
 def ask_agent(rid):
-    from . import a2a_client
+    from . import a2a_client, project_team
     body=request.get_json()
     if not isinstance(body,dict): abort(400)
     target=body.get("agent")
@@ -328,7 +362,14 @@ def ask_agent(rid):
         settings=active_run(c,rid,lock=True)["tool_settings"]
         if not isinstance(target,str) or target not in settings.get("agents",[]) : abort(403)
         if not isinstance(message,str) or not 0<len(message.strip())<=16000: abort(400)
-        if not c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING id",(rid,)).fetchone(): abort(429)
+        budget=c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING model_calls",(rid,)).fetchone()
+        if not budget: abort(429)
+        role=settings.get("project_roles",{}).get(target)
+        if role:
+            selected=project_team.prepare(c,rid,target,role,budget["model_calls"])
+    if role:
+        return jsonify(project_team.delegate(rid,budget["model_calls"],selected,role,message))
+    if target not in catalog.agents and target not in settings.get("connections",{}): abort(403)
     peer=catalog.entry(settings,catalog.agents,target)
     try: return jsonify(a2a_client.send(peer,message))
     except a2a_client.AgentError as error: return jsonify(message=str(error)),502

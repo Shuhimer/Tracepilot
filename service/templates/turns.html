@@ -1,4 +1,4 @@
-{% for r in runs %}<div class="turn" id="run-{{r.id}}" data-created="{{r.created_at.isoformat()}}" data-state="{{r.status}}" data-stopping="{{1 if r.cancel_requested else 0}}" data-request-key="{{r.request_key}}" data-live-ready="{{1 if r.live_ready else 0}}"><pre class="user">{{r.prompt}}</pre>
+{% for r in runs %}<div class="turn" id="run-{{r.id}}" data-created="{{r.created_at.isoformat()}}" data-state="{{r.status}}" data-stopping="{{1 if r.cancel_requested else 0}}" data-request-key="{{r.request_key}}" data-live-ready="{{1 if r.live_ready else 0}}">{% if r.execution_mode in ('plan','review') %}<small class="run-mode-badge">{{tr('Plan') if r.execution_mode=='plan' else tr('Review')}}{% if r.external_approved %} · {{tr('Connections allowed')}}{% endif %}</small>{% endif %}<pre class="user">{{r.prompt}}</pre>
 {% if r.events or r.answer %}<div class="response-label"><i aria-hidden="true">›_</i> TracePilot</div>{% endif %}
 {% for e in r.events %}{% if e.kind=='text' %}<div class="delta prose">{{e.body|chat_markdown(session.storage_id)}}</div>{% elif e.kind=='status' %}<p class="runtime-status" role="status">{{ {'retrying':tr('Retrying…'), 'compacting':tr('Compacting conversation…'), 'running':tr('Working')}.get(e.body, e.body) }}</p>{% elif e.kind=='environment' %}
 {% set startup=e.body.split('\n', 1) %}
@@ -18,6 +18,36 @@
 {% for option in r.interaction.options %}<label><input type="radio" name="choice" value="{{option}}"> {{option}}</label>{% endfor %}
 <label>{{ tr('Your answer or additional details') }}<textarea name="note" rows="2" maxlength="8000"></textarea></label>
 <button>{{ tr('Send answer') }}</button></fieldset></form>{% endif %}{% endif %}{% endif %}
+{% endif %}
+{% if not readonly and r.status=='succeeded' %}
+{% if r.tasks %}
+<details class="mode-approval" data-seq="tasks-{{r.id}}">
+<summary>{{tr('Tasks reported by the agent')}} · {{r.completed}} / {{r.tasks|length}}</summary>
+<ol>{% for done,title in r.tasks %}<li>{{tr('Completed') if done else tr('Pending')}} · {{title}}</li>{% endfor %}</ol>
+</details>
+{% endif %}
+{% if r.execution_mode=='plan' and r.can_approve %}
+<form class="mode-approval" method="post" action="{{url_for('approve_plan',sid=session.id,rid=r.id)}}">
+<strong>{{tr('Ready for your review')}}</strong>
+<small>{{tr('Creates and edits files. Removals require your approval.')}}</small>
+<label><input type="checkbox" name="allow_connections" value="1" autocomplete="off"> {{tr('Allow selected packages, MCP and agents for this run')}}</label>
+<div><button>{{tr('Approve and run')}}</button> <button type="button" class="revise-plan">{{tr('Revise plan')}}</button></div>
+</form>
+{% endif %}
+{% if r.removals %}
+<section class="mode-approval"><strong>{{tr('Review proposed file removals')}}</strong>
+{% for item in r.removals %}
+<form method="post" action="{{url_for('decide_removal',rid=r.id)}}">
+<code>{{item.path}}</code>
+{% if item.decision %}
+<small>{{ {'remove':tr('Removed'), 'keep':tr('Kept'), 'outdated':tr('Version changed. No file removed.')}[item.decision] }}</small>
+{% else %}
+<input type="hidden" name="path" value="{{item.path}}">
+<button name="decision" value="keep">{{tr('Keep file')}}</button>
+<button name="decision" value="remove">{{tr('Delete file')}}</button>
+{% endif %}
+</form>{% endfor %}</section>
+{% endif %}
 {% endif %}
 {% set phases={'queued':tr('Queued'), 'preparing':tr('Preparing'), 'executing':tr('Executing'), 'finalizing':tr('Finalizing'), 'waiting_question':tr('Waiting for your response'), 'complete':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled'), 'stopping':tr('Stopping…')} %}
 {% set waits={'organization_monthly':tr('Organization monthly limit reached'), 'organization_concurrency':tr('Waiting for an organization runtime slot'), 'user_monthly':tr('Your monthly limit has been reached'), 'workspace_monthly':tr('Workspace monthly limit reached'), 'user_concurrency':tr('Waiting for a personal runtime slot'), 'workspace_busy':tr('Waiting for the workspace'), 'runtimes_paused':tr('Runtimes are paused'), 'runtime_capacity':tr('Waiting for runtime capacity'), 'awaiting_admission':tr('Waiting for admission'), 'awaiting_worker':tr('Waiting for a worker'), 'response_requested':tr('Response requested')} %}

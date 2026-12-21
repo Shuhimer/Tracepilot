@@ -82,3 +82,29 @@ def remove_workspace(storage):
     """Remove live and unreferenced objects for a deleted workspace."""
     for blob, _, _ in inventory(storage):
         remove(storage, blob)
+
+
+def open_slice(storage, blob, start, stop, total):
+    """Read one closed interval of a frozen input. The caller checks bounds."""
+    length = stop - start + 1
+    key = f"spaces/{storage}/{blob}"
+    if os.getenv("S3_BUCKET"):
+        obj = s3().get_object(Bucket=os.environ["S3_BUCKET"], Key=key, Range=f"bytes={start}-{stop}")
+        if obj.get("ContentRange") != f"bytes {start}-{stop}/{total}" or obj["ContentLength"] != length:
+            obj["Body"].close()
+            raise OSError("Invalid range response from object storage")
+        return obj["Body"], length
+    # The normal response iterator reads until EOF, so give it a bounded stream.
+    from werkzeug.wsgi import LimitedStream
+    stream, actual = open_blob(storage, blob)
+    if actual != total:
+        stream.close()
+        raise OSError("Input size no longer matches the manifest")
+    stream.seek(start)
+
+    class Slice(LimitedStream):
+        def close(self):
+            stream.close()
+            super().close()
+
+    return Slice(stream, length), length

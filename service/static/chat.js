@@ -27,6 +27,22 @@ message.addEventListener('keydown', event => {
     form.requestSubmit();
   }
 });
+const executionMode=form.elements.execution_mode;
+function syncExecutionMode(){
+  const planning=executionMode.value==='plan', reviewing=executionMode.value==='review';
+  document.querySelector('#mode-hint').hidden=(!planning && !reviewing) || executionMode.disabled;
+  document.querySelector('#plan-hint').hidden=!planning;
+  document.querySelector('#review-hint').hidden=!reviewing;
+  if(!reviewing || executionMode.disabled) form.elements.allow_connections.checked=false;
+  form.elements.allow_connections.disabled=!reviewing || executionMode.disabled;
+}
+executionMode.addEventListener('change',syncExecutionMode);
+turns.addEventListener('click', event=>{
+  if(!event.target.closest('.revise-plan') || executionMode.disabled) return;
+  executionMode.value='plan';
+  syncExecutionMode();
+  message.focus();
+});
 const liveMode=document.querySelector('#live-mode');
 const liveSendStatus=document.querySelector('#live-send-status');
 const liveHint=document.querySelector('#live-hint');
@@ -56,6 +72,9 @@ function syncLiveMode(){
   if (!available && !liveMode.hidden) {
     if (document.activeElement === liveMode) message.focus();
   }
+  executionMode.disabled=available;
+  executionMode.hidden=available;
+  syncExecutionMode();
   liveMode.hidden = !available;
   liveHint.hidden = !available;
   document.querySelector('#compose-keys').hidden=available;
