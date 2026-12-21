@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Project instructions') }}{% endblock %}
+{% block body %}
+<div class="connections skills-page"><h1>{{ store.name }}</h1>
+<form method="post" class="skill-editor">
+<label>{{ tr('Project instructions') }}<textarea name="instructions" rows="9" maxlength="3000">{{ prefs.body or '' }}</textarea></label>
+<p>{{ tr('Applies to every new run in this workspace. Do not include secrets.') }}</p>
+<label>{{ tr('Default runtime profile') }}<select name="profile"><option value="">{{tr('Default')}}</option>
+{% for p in profiles %}<option value="{{p.id}}" {% if prefs.profile==p.id %}selected{% endif %}>{{p.name}}</option>{% endfor %}</select></label>
+<button>{{tr('Save changes')}}</button></form></div>
+{% endblock %}

@@ -163,6 +163,9 @@ def main():
         }""")
         delivery = page.get_by_role("combobox", name=compose_label("Message delivery"))
         assert delivery.is_visible()
+        live_hint = page.locator("#live-hint")
+        assert live_hint.is_visible()
+        steering_hint = live_hint.inner_text()
         dock = page.locator(".composer-dock")
         dock.evaluate("element => element.style.maxWidth = '320px'")
         assert page.locator("#compose").evaluate("element => element.scrollWidth <= element.clientWidth")
@@ -181,7 +184,17 @@ def main():
         page.wait_for_function("() => document.querySelector('[name=prompt]').value === ''")
         assert sent[0]["kind"]=="steer" and sent[0]["text"]=="hello live"
         assert sent[0]["key"]==sent[1]["key"]
+        page.evaluate("""id => {
+            const item = document.createElement('p');
+            item.className='live-input-status';
+            item.dataset.liveId=id;
+            item.dataset.delivery='accepted';
+            document.querySelector('#run-123').append(item);
+            updateWorkStatus();
+        }""",sent[1]["key"])
+        assert page.locator("#live-send-status").inner_text() == page.evaluate("tpText('Accepted')")
         delivery.select_option("follow_up")
+        assert steering_hint and live_hint.inner_text() != steering_hint
         prompt.fill("follow up")
         send.click()
         page.wait_for_function("() => document.querySelector('[name=prompt]').value === ''")
@@ -198,7 +211,7 @@ def main():
         assert sent[4]["text"] == "/example.chart_v2 this month" and sent[4]["kind"] == "follow_up"
         delivery.focus()
         page.locator("#run-123").evaluate("element => { element.remove(); updateWorkStatus(); }")
-        assert delivery.is_hidden()
+        assert delivery.is_hidden() and live_hint.is_hidden()
         assert prompt.evaluate("element => document.activeElement === element")
         prompt.fill("")
         page.emulate_media(color_scheme="dark")

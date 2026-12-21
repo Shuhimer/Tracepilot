@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block title %}{{tr('Version history')}}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/artifact-history.css">
+<div class="management-page artifact-history">
+<a href="{{url_for('run_file_details',rid=rid)}}">← {{tr('Run file details')}}</a>
+<h1>{{path}}</h1>
+<p>{{tr('Compare up to 60 versions in this chat. Text previews support UTF-8 files up to 256 KiB and diffs up to 2,000 lines.')}}</p>
+<form method="get">
+<input type="hidden" name="path" value="{{path}}">
+{% for field,label,selected in [('before',tr('Before'),before),('after',tr('After'),after)] %}
+<label>{{label}}
+<select name="{{field}}">
+{% for item in items %}
+<option value="{{item.key}}" {% if item==selected %}selected{% endif %}>{{item.created_at.strftime('%Y-%m-%d %H:%M:%S')}} UTC · {{kinds[item.kind]}} · {{item.id|string|truncate(8,true,'',0)}}</option>
+{% endfor %}
+</select></label>
+{% endfor %}
+<button>{{tr('Compare')}}</button>
+</form>
+{% if comparison %}
+<dl>{% for label,old,new,delta in comparison.changes %}<dt>{{label}}</dt><dd>{{old if old is not none else '—'}} → {{new if new is not none else '—'}}{% if delta %} ({{delta}}){% endif %}</dd>{% endfor %}</dl>
+{% if comparison.total>100 %}<small>{{tr('Showing the first 100 differences.')}}</small>{% endif %}
+{% endif %}
+{% if changes %}
+<pre tabindex="0">{% for line in changes %}<span class="{{'added' if line.startswith('+') else 'removed' if line.startswith('-') else ''}}">{{line.rstrip('\r\n')}}</span>{% endfor %}</pre>
+{% elif changes==[] %}<p>{{tr('Same version')}}</p>
+{% elif before %}<p>{{tr('Comparison unavailable for these versions.')}}</p>{% endif %}
+{% if text is not none %}
+<details {% if changes is none %}open{% endif %}><summary>{{tr('Preview')}}</summary><pre tabindex="0">{{text}}</pre></details>
+{% if can_save %}
+<form method="post" action="{{url_for('reuse_artifact',rid=rid)}}">
+<input type="hidden" name="path" value="{{path}}">
+<input type="hidden" name="version" value="{{after.key}}">
+<label>{{tr('New workspace path')}}<input name="destination" required maxlength="1024" placeholder="{{path}}"></label>
+<button>{{tr('Save selected result as a copy')}}</button>
+</form>
+{% endif %}
+{% else %}<p>{{tr('This file version is unavailable.')}}</p>{% endif %}
+</div>
+{% endblock %}

@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_test(server, test):
+    arguments = [f"tests/{test}.py"]
+    if test == "live_registries":
+        arguments.append("--public")
     database = "tracepilot_test_" + uuid4().hex
     identifier = sql.Identifier(database)
     print(f"Running {test}", flush=True)
@@ -31,8 +34,8 @@ def run_test(server, test):
                            PYTHONPATH=str(ROOT), BLOB_ROOT=str(Path(temp) / "blobs"), TMPDIR=temp)
                 # Keep local test writes out of any bucket configured in the caller's shell.
                 env.pop("S3_BUCKET", None)
-                for arguments in (["-m", "service.migrate"], [f"tests/{test}.py"]):
-                    subprocess.run([sys.executable, *arguments], check=True, cwd=ROOT, env=env)
+                for command in (["-m", "service.migrate"], arguments):
+                    subprocess.run([sys.executable, *command], check=True, cwd=ROOT, env=env)
         finally:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(identifier))
 
@@ -40,7 +43,11 @@ def run_test(server, test):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tests", nargs="+", choices=sorted(p.stem for p in (ROOT / "tests").glob("*.py")))
+    parser.add_argument("--allow-public", action="store_true",
+                        help="Permit explicitly selected public MCP, A2A and package registry checks")
     args = parser.parse_args()
+    if not args.allow_public and {"public_mcp", "public_a2a", "live_registries"}.intersection(args.tests):
+        parser.error("Public checks require --allow-public")
     server = os.getenv("DATABASE_SERVER")
     if not server:
         parser.error("DATABASE_SERVER must point to an isolated test server")

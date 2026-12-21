@@ -75,7 +75,13 @@ Do not run `launch.py deploy` later on a PVC installation: it validates MinIO se
 
 ## Verification and upgrades
 
-**Upgrading through 038–044**. Back up PostgreSQL and files together. Pause new admissions on the old controller, confirm the web init container has applied migrations through 044 and use matching controller and worker versions. For MinIO, refresh ingress with `python3 scripts/launch.py deploy`. For manual ingress, add `/jobs`, `/notifications` and `/schedules` to existing routes. Keep `/internal` private.
+Measure the migration on a restored copy first. Migration 049 builds history indexes and 051 backfills organization month boundaries. Writes can wait during the upgrade. Personal tokens, monitoring, outbound notifications and Git mirrors require explicit configuration. Run the notification and webhook senders as separate processes.
+
+[Monitoring](monitoring.md) · [Cost estimates](costs.md) · [Organization policies](organization-quotas.md) · [API and webhooks](integration-api.md) · [Checks and recovery](verification.md)
+
+[Workflows and result history](workflows.md) · [Instructions, skills and Git](project-tools.md) · [External notifications](external-notifications.md)
+
+**Upgrading through 038–052**. Back up PostgreSQL and files together. Pause new admissions on the old controller, confirm the web init container has applied migrations through 052 and use matching controller and worker versions. For MinIO, refresh ingress with `python3 scripts/launch.py deploy`. For manual ingress, add `/jobs`, `/notifications` and `/schedules` to existing routes. Keep `/internal` private.
 
 New limits and automatic access history deletion default to off. Sync [organization quotas](organization-quotas.md) separately. [Read API and webhooks](integration-api.md) are optional. Enable `TRACEPILOT_INTEGRATION_API=true` in the web environment and route `/api/v1` only when using the read API. Webhook delivery requires a separate sender process.
 

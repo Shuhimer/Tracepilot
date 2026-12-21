@@ -28,8 +28,9 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
+          python scripts/check-ci.py
           git ls-files -z 'service/static/*.js' | xargs -0 -r -n1 node --check
-          for test in dev_harness charts review agent_mentions guide_markdown locales launch offline_build endpoint_guard cache_workspace; do
+          for test in dev_harness charts review agent_mentions guide_markdown locales launch offline_build endpoint_guard cache_workspace runtime_config runtime_diagnostics runtime_environment site_identity; do
             python "tests/$test.py"
           done
 
@@ -42,15 +43,19 @@ jobs:
       matrix:
         include:
           - suite: Access and conversations
-            tests: workspace_access project_roles authorization shared_chats branches memory chat_search notifications integration_api site_integration
+            tests: workspace_access project_roles authorization shared_chats branches memory chat_search notifications integration_api site_integration skills personal_tokens external_notifications project_tools
           - suite: Files and storage
-            tests: workspace_archive upload_locking upload_conflicts run_files run_restore retained_storage storage_quota
+            tests: workspace_archive upload_locking upload_conflicts run_files run_restore retained_storage storage_quota artifact_history
           - suite: Controller and usage
-            tests: recovery runtime_capacity runtime_usage run_lifecycle active_jobs usage usage_admin schedules organization operations turn_usage roadmap_upgrade
+            tests: recovery runtime_capacity runtime_usage run_lifecycle active_jobs usage usage_admin schedules organization operations turn_usage roadmap_upgrade cancel_run system_settings runtime_profiles runtime_registry_admin monitoring schedule_workflows cost organization_policy
           - suite: Chromium
             tests: download_browser run_notice_browser tabs_browser composer_browser cancel_browser settings_navigation storage_cleanup system_settings_browser
           - suite: Pi worker
-            tests: smoke pi_recovery
+            tests: smoke pi_recovery live_rpc runtime_pip skill_workflow
+          - suite: Connections
+            tests: admin_connection_policy personal_http connection_drafts connection_help
+          - suite: Registries
+            tests: registry_browser registry_help registry_integration
     services:
       postgres:
         image: postgres:17
@@ -77,13 +82,19 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements-dev.txt
       - name: Install Chromium
-        if: matrix.suite == 'Chromium'
+        if: matrix.suite == 'Chromium' || matrix.suite == 'Connections' || matrix.suite == 'Registries'
         run: python -m playwright install --with-deps chromium --only-shell
       - name: Install the same pinned Pi release as the worker image
-        if: matrix.suite == 'Pi worker'
+        if: matrix.suite == 'Pi worker' || matrix.suite == 'Connections'
         env:
           PI_LICENSE_FILE: ${{ runner.temp }}/pi-LICENSE
         run: sh scripts/install-pi.sh
+      - name: Bind the private HTTP fixture to loopback only
+        if: matrix.suite == 'Connections'
+        run: |
+          sudo ip addr add 192.168.254.250/32 dev lo
+          echo "TEST_PRIVATE_IP=192.168.254.250" >> "$GITHUB_ENV"
+          echo "NO_PROXY=localhost,127.0.0.1,192.168.254.250" >> "$GITHUB_ENV"
       - name: Run each test on an isolated database
         env:
           DATABASE_SERVER: postgresql://tracepilot:tracepilot_test@127.0.0.1:5432/postgres

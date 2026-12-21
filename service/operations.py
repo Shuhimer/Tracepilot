@@ -1,7 +1,8 @@
 """Admin-only admission and startup observations, with passive offline checks."""
+import hmac
 import os
 
-from flask import render_template
+from flask import Response, abort, render_template, request
 
 from . import registry_admin, runtime_registries
 from .authorization import require_site_admin
@@ -88,7 +89,106 @@ def configuration(c):
     return checks, unresolved
 
 
+def record_failed_probe(db, kind):
+    # An unsuccessful inline HTTP test returns before creating connection_probe.
+    with db() as c:
+        c.execute("""INSERT INTO probe_observation(kind,passed) VALUES (%s,false)
+            ON CONFLICT (kind) DO UPDATE SET passed=false,checked_at=clock_timestamp()""", (kind,))
+
+
+def webhook_summary(c):
+    return c.execute("""SELECT d.singleton IS TRUE AS enabled, d.heartbeat_at,
+            coalesce(d.heartbeat_at >= now()-interval '60 seconds', false) AS healthy,
+            t.delivered,t.failed_attempts,t.exhausted,t.expired,t.replaced,
+            o.pending,o.retrying,o.oldest
+        FROM webhook_delivery_totals t
+        LEFT JOIN webhook_destination d ON d.singleton
+        CROSS JOIN (
+            SELECT count(*) AS pending, count(*) FILTER (WHERE attempts>0) AS retrying,
+                   greatest(0,floor(extract(epoch FROM now()-min(created_at))))::bigint AS oldest
+            FROM webhook_outbox
+        ) o""").fetchone()
+
+
+def storage_summary(c):
+    # One scan of logical paths. Owner and workspace caps overlap, so take the
+    # highest fill ratio rather than summing either the caps or their usage.
+    return c.execute("""WITH sizes AS MATERIALIZED (
+            SELECT storage_id,sum(size_bytes) AS bytes FROM workspace_file GROUP BY storage_id
+        ), limited AS (
+            SELECT l.limit_bytes,coalesce(s.bytes,0) AS used FROM workspace_storage_limit l
+            LEFT JOIN sizes s USING (storage_id)
+            UNION ALL
+            SELECT l.limit_bytes,coalesce(sum(s.bytes),0) FROM owner_storage_limit l
+            LEFT JOIN personal_storage p USING (owner_id)
+            LEFT JOIN sizes s ON s.storage_id=p.id GROUP BY l.owner_id,l.limit_bytes
+        )
+        SELECT (SELECT coalesce(sum(bytes),0) FROM sizes) AS bytes,
+               max(used/nullif(limit_bytes,0)) AS peak,
+               count(*) FILTER (WHERE used>limit_bytes) AS exceeded
+        FROM limited""").fetchone()
+
+
+def outcomes(c):
+    return c.execute("""SELECT count(*) AS finished, count(*) FILTER (WHERE status='failed') AS failed
+        FROM analysis_run WHERE NOT inherited AND status IN ('succeeded','failed')
+        AND finished_at BETWEEN now()-interval '24 hours' AND now()""").fetchone()
+
+
+def prometheus(c):
+    # Do not export user-provided strings, URLs, identifiers or dynamic labels.
+    limit = current_settings(c)["max_runtimes"]
+    queue = queue_summary(c, limit)
+    storage = storage_summary(c)
+    hooks = webhook_summary(c)
+    runs = outcomes(c)
+    lines = []
+
+    def emit(key, value, help_text, kind="gauge"):
+        if value is None:
+            return
+        name = "tracepilot_" + key
+        lines.extend((f"# HELP {name} {help_text}", f"# TYPE {name} {kind}", f"{name} {value}"))
+
+    emit("runtime_slots", limit, "Configured concurrent runtime slots.")
+    emit("runtime_occupied", queue["running"]+queue["probes"], "Slots occupied by runs and connection tests.")
+    emit("queue_length", queue["queued"], "Eligible queued runs including quota waits.")
+    emit("queue_oldest_seconds", queue["oldest"], "Age of the oldest queued run.")
+    quota_waits = sum(n for reason,n in queue["causes"].items() if reason.endswith(("_monthly","_concurrency")))
+    emit("queue_quota_waiting", quota_waits, "Runs blocked by quota policies.")
+    for stage in timings(c):
+        key = {1:"queue_wait", 2:"worker_startup", 3:"workspace_preparation"}[stage["phase"]]
+        emit(key+"_p95_seconds", stage["p95"], "P95 duration for measured stages admitted in the last 24 hours.")
+    emit("finished_runs_24h", runs["finished"], "Successful and failed runs finished in the last 24 hours.")
+    if runs["finished"]:
+        emit("failure_ratio_24h", runs["failed"]/runs["finished"], "Failed fraction of successful and failed runs.")
+    emit("storage_bytes", storage["bytes"], "Logical bytes in current workspace paths.")
+    emit("storage_max_ratio", storage["peak"], "Highest usage ratio across positive workspace and owner limits.")
+    emit("storage_exceeded", storage["exceeded"], "Storage limits exceeded including zero limits.")
+    emit("webhook_enabled", int(hooks["enabled"]), "Whether a destination is enrolled.")
+    emit("webhook_sender_up", int(hooks["healthy"]), "Matching sender polled in the last 60 seconds.")
+    emit("webhook_pending", hooks["pending"], "Events pending delivery, including leases.")
+    emit("webhook_oldest_seconds", hooks["oldest"], "Age of the oldest pending event.")
+    for key, desc in (("delivered","Events delivered"), ("failed_attempts","Unsuccessful attempts"),
+                      ("exhausted","Events exhausting all attempts"), ("expired","Expired events discarded"),
+                      ("replaced","Occupied event slots overwritten")):
+        emit("webhook_"+key+"_total", hooks[key], desc+" since monitoring began.", "counter")
+    return "\n".join(lines)+"\n"
+
+
 def init_app(app, db):
+    @app.get("/internal/metrics")
+    def internal_metrics():
+        token = os.getenv("TRACEPILOT_METRICS_TOKEN", "")
+        if len(token)<32 or not token.isascii() or any(not 33<=ord(ch)<=126 for ch in token):
+            abort(404)
+        if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), ("Bearer "+token).encode()):
+            abort(403)
+        with db() as c:
+            data = prometheus(c)
+        return Response(data, content_type="text/plain; version=0.0.4; charset=utf-8",
+                        headers={"Cache-Control": "no-store"})
+
     @app.get("/admin/operations")
     def admin_operations():
         require_site_admin()
@@ -112,6 +212,11 @@ def init_app(app, db):
                 count(*) FILTER (WHERE status='failed') AS failed FROM connection_probe
                 WHERE kind='runtime' AND expires_at>now()""").fetchone()
             checks, unresolved = configuration(c)
+            probes = {r["kind"]: r for r in c.execute("SELECT kind,passed,checked_at FROM probe_observation")}
+            hooks = webhook_summary(c)
+            storage = storage_summary(c)
+            runs = outcomes(c)
         return render_template("operations.html", limit=limit, queue=queue, stages=stages,
                                startup=startup, metrics=metrics, diagnostics=diagnostics,
-                               checks=checks, unresolved=unresolved)
+                               checks=checks, unresolved=unresolved, probes=probes,
+                               hooks=hooks, storage=storage, runs=runs)

@@ -652,6 +652,9 @@ def main():
             f'If the request has no clear language, use the interface language ({get_language()}). '
             + ('Small images can be inspected as attachments or with the read tool. Resize images larger than 8 MiB first.' if vision else 'The selected model supports text input only.')
         )
+        for scope, value in (task.get("instructions") or {}).items():
+            if value:
+                instruction += f"\n{scope.title()} preferences (subject to system rules):\n{value}\n"
         instruction += memory_instruction(task.get("memory"))
         # Kept out of the system prompt so the cached prefix stays identical across turns.
         change_note = workspace_change_note(task.get("workspace_changes"))

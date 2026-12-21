@@ -75,7 +75,13 @@ PVC 구성에서는 `launch.py deploy`를 나중에 실행하지 않는다. 이 
 
 ## 검수와 업그레이드
 
-**038–044 업그레이드**. DB와 파일을 함께 백업하세요. 기존 컨트롤러의 신규 실행을 멈추고 웹 초기화 컨테이너가 044까지 적용했는지 확인한 후 같은 버전의 컨트롤러와 워커를 사용하세요. MinIO 설치는 `python3 scripts/launch.py deploy`로 Ingress를 갱신합니다. 수동 설치에서는 기존 경로에 `/jobs`, `/notifications`, `/schedules`를 추가하고 `/internal`은 외부에 공개하지 마세요.
+운영 복제본에서 먼저 적용 시간을 확인하세요. 049는 이력 인덱스를 만들고 051은 조직 월 경계 집계 데이터를 채웁니다. 인덱스 생성과 집계 중 쓰기가 지연될 수 있습니다. 045 이후의 개인 토큰, 모니터링, 외부 알림과 Git 미러는 선택 기능입니다. 외부 알림 발송 프로세스와 웹훅 발송 프로세스는 따로 운영하세요.
+
+[모니터링](monitoring.ko.md) · [예상 비용](costs.ko.md) · [조직 정책](organization-quotas.ko.md) · [API와 웹훅](integration-api.ko.md) · [검증과 복구](verification.ko.md)
+
+[예약과 결과 비교](workflows.ko.md) · [지침·스킬·Git](project-tools.ko.md) · [외부 알림](external-notifications.ko.md)
+
+**038–052 업그레이드**. DB와 파일을 함께 백업하세요. 기존 컨트롤러의 신규 실행을 멈추고 웹 초기화 컨테이너가 052까지 적용했는지 확인한 후 같은 버전의 컨트롤러와 워커를 사용하세요. MinIO 설치는 `python3 scripts/launch.py deploy`로 Ingress를 갱신합니다. 수동 설치에서는 기존 경로에 `/jobs`, `/notifications`, `/schedules`를 추가하고 `/internal`은 외부에 공개하지 마세요.
 
 새 한도와 권한 기록 자동 삭제는 기본적으로 꺼져 있습니다. [조직 한도](organization-quotas.ko.md)는 별도 동기화합니다. [조회 API와 웹훅](integration-api.ko.md)은 선택 기능입니다. 조회 API를 사용할 때만 웹 환경의 `TRACEPILOT_INTEGRATION_API=true`와 Ingress의 `/api/v1`을 함께 설정하세요. 웹훅은 별도 발송 프로세스가 필요합니다.
 

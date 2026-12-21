@@ -61,15 +61,19 @@ Open **Chats** or press **Ctrl+K** (**⌘K** on Mac). Enter up to 200 characters
 
 ### Schedule a recurring run
 
-1. Open your own chat and select the clock icon (**Schedule**). Enter the recurring prompt, choose daily or a weekday, and set the local time and time zone. The initial zone is UTC.
+1. Open your own chat and select the clock icon (**Schedule**). Enter the recurring prompt, choose daily, weekly or monthly, and set the local time and time zone. The initial zone is UTC.
 2. To refresh an existing publication, check the update option and review the readers. A successful run with a report adds a version at the same URL for the current readers. Unpublishing prevents the schedule from recreating it.
 3. Select **Save schedule**. In **Scheduled runs**, check the next run, open the last result, or edit or stop the schedule. A count in the sidebar signals alerts. Review the chat before dismissing an alert. If the schedule paused, correct the chat settings and save it again.
 
 Each chat has one schedule. It uses the chat settings at submission and the workspace files available when the worker starts. Normal queue and usage limits apply. Missed occurrences are combined into one request. The next occurrence is skipped if a previous scheduled request is still queued or running. Stop future runs separately from canceling work already queued or running.
 
-Scheduled runs do not renew the chat. Keep it before expiry to continue the schedule. Losing analysis permission removes the schedule even if access is restored later.
+Linked schedules end when the chat expires. To continue after expiry, choose an independent workflow before the chat expires. Losing analysis permission removes the schedule even if access is restored later.
+
+[Workflows and result history](workflows.md) · [Instructions, skills and Git](project-tools.md) · [External notifications](external-notifications.md)
 
 ## While an analysis is running
+
+Expand run activity for elapsed times, recent tool calls and agent states. Context estimates and compaction outcomes appear when Pi supplies them. During a live run you can steer the current task or queue a follow-up and check delivery status.
 
 Open **Notifications** to review completed, failed or canceled runs and questions that need your response, even with browser notifications disabled. Select a notice to open its turn. Use **Unread**, **Mark as read** or **Mark all as read** to manage the list. Marking a question as read does not answer it. Notices disappear when their chat expires or you lose access.
 
@@ -230,3 +234,5 @@ For other metadata errors, check the registry URL, package name and network acce
 Enter a package available on the mirror, choose **Test connection**, then **Save**. Changes require another successful test. You can also add a registry while editing a profile. Unlink all profiles before deleting a registry. Operator-managed entries are read-only.
 
 Choose **Add profile**, enter a name and select the approved PyPI and npm registries independently. **System default** inherits the deployment setting for that package manager. **Disabled** sets pip to no-index mode or npm to offline mode. Installed packages remain available. Use cluster network policies to enforce isolation. Save and choose **Test** on the card to select this profile in diagnostics. The service assigns a UUID on creation. Open **Edit** to find the ID for an image mapping. Existing IDs stay valid.
+
+[Monitoring](monitoring.md) · [Cost estimates](costs.md) · [Organization policies](organization-quotas.md) · [API and webhooks](integration-api.md) · [Checks and recovery](verification.md)

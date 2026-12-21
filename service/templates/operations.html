@@ -1,6 +1,9 @@
 {% extends 'base.html' %}
 {% block title %}{{ tr('Operations') }}{% endblock %}
 {% block body %}
+{% macro stamp(at) -%}
+{% if at %}<time data-local-time datetime="{{at.isoformat()}}">{{at.strftime('%Y-%m-%d %H:%M %Z')}}</time>{% else %}—{% endif %}
+{%- endmacro %}
 <link rel="stylesheet" href="/static/operations.css">
 <div class="operations">
 <header><h1>{{ tr('Operations') }}</h1><a href="{{ url_for('admin_operations') }}">{{ tr('Refresh') }}</a></header>
@@ -36,6 +39,44 @@
 <tr><th scope="row">{{ labels[row.phase] }}</th><td>{{ row.samples }}</td><td>{{ row.median }}</td><td>{{ row.p95 }}</td></tr>
 {% else %}<tr><td colspan="4">{{tr('No timing samples.')}}</td></tr>{% endfor %}
 </tbody></table>
+</section>
+<section>
+<h2>{{tr('Webhook delivery')}}</h2>
+{% if not hooks.enabled %}<p>{{tr('Disabled')}}</p>
+{% elif not hooks.healthy %}<p class="ops-warning">{{tr('No sender heartbeat in the last 60 seconds. Check the delivery process.')}}</p>
+{% elif hooks.oldest > 300 %}<p class="ops-warning">{{tr('Events have been waiting for over five minutes. Check the receiver.')}}</p>
+{% endif %}
+<dl>
+{% if hooks.enabled %}
+<div><dt>{{tr('Sender heartbeat')}}</dt><dd>{{ stamp(hooks.heartbeat_at) }}</dd></div>
+<div><dt>{{tr('Pending')}}</dt><dd>{{hooks.pending}}</dd></div>
+<div><dt>{{tr('Longest wait (s)')}}</dt><dd>{{hooks.oldest if hooks.pending else '—'}}</dd></div>
+{% endif %}
+<div><dt>{{tr('Delivered')}}</dt><dd>{{hooks.delivered}}</dd></div>
+<div><dt>{{tr('Failed attempts')}}</dt><dd>{{hooks.failed_attempts}}</dd></div>
+<div><dt>{{tr('Attempts exhausted')}}</dt><dd>{{hooks.exhausted}}</dd></div>
+<div><dt>{{tr('Expired or overwritten')}}</dt><dd>{{hooks.expired + hooks.replaced}}</dd></div>
+</dl>
+<p>{{tr('Delivery totals include previous destinations. Failed attempts may succeed on retry.')}}</p>
+</section>
+<section>
+<h2>{{tr('Latest connection tests')}}</h2>
+<p>{{tr('Most recent test of each type across all accounts. These are historical results, not live checks.')}}</p>
+<table><thead><tr><th scope="col">{{tr('Connection')}}</th><th scope="col">{{tr('Status')}}</th><th scope="col">{{tr('Last check')}}</th></tr></thead>
+<tbody>
+{% for kind,name in [('models',tr('Model')),('servers','MCP'),('agents','A2A'),('runtime',tr('Package registries'))] %}
+{% set result = probes.get(kind) %}
+<tr><th scope="row">{{name}}</th><td class="{{'ops-warning' if result and not result.passed}}">{{(tr('Passed') if result.passed else tr('Failed')) if result else '—'}}</td>
+<td>{{ stamp(result.checked_at) if result else '—' }}</td></tr>
+{% endfor %}
+</tbody></table>
+<dl>
+<div><dt>{{tr('Run failure rate (24h)')}}</dt><dd>{{'%.1f%%'|format(100 * runs.failed / runs.finished) if runs.finished else '—'}}</dd></div>
+<div><dt>{{tr('Current workspace files')}}</dt><dd>{{storage.bytes|filesizeformat(true)}}</dd></div>
+<div><dt>{{tr('Highest storage usage against a positive limit')}}</dt><dd>{{'%.1f%%'|format(100 * storage.peak) if storage.peak is not none else '—'}}</dd></div>
+<div><dt>{{tr('Storage limits exceeded')}}</dt><dd class="{{'ops-warning' if storage.exceeded}}">{{storage.exceeded}}</dd></div>
+</dl>
+<a href="{{url_for('admin_storage_quota')}}">{{tr('Storage limits')}}</a>
 </section>
 <section>
 <h2>{{tr('Worker startup diagnostics')}}</h2>

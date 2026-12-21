@@ -7,7 +7,14 @@
    model_id=tr('Model ID'), runs=tr('Runs'), calls=tr('Model calls'), prompt_tokens=tr('Input tokens'),
    cached_tokens=tr('Cached tokens'), output_tokens=tr('Output tokens'), missing_usage=tr('Incomplete calls'),
    run_seconds=tr('Run seconds'), cpu_seconds=tr('CPU seconds'), memory_mib_seconds=tr('Memory (MiB·s)'),
-   sampled_seconds=tr('Sampled seconds')) %}
+   token_cost_usd=tr('Estimated token cost (USD)'), allowance_usd=tr('Allowance (USD)'),
+   unpriced_calls=tr('Unpriced calls'), sampled_seconds=tr('Sampled seconds')) %}
+{% macro money(amount) -%}
+  {%- if amount is none -%}—
+  {%- elif 0 < amount < 0.000001 -%}&lt;0.000001
+  {%- else -%}{{ "{:,.6f}".format(amount).rstrip('0').rstrip('.') }}
+  {%- endif -%}
+{%- endmacro %}
 {% macro revision() %}<input type="hidden" name="revision" value="{{ settings.revision }}">{% endmacro %}
 {% macro fields(scope, policy) %}
   {{ revision() }}
@@ -18,7 +25,7 @@
 {% endmacro %}
 <div class="usage-page">
 <h1>{{ tr('Usage and limits') }}</h1>
-<nav><a href="#limits">{{ tr('Monthly limits') }}</a><a href="#retention">{{ tr('Access history retention') }}</a></nav>
+<nav><a href="#costs">{{tr('Cost estimates and budgets')}}</a><a href="#limits">{{ tr('Monthly limits') }}</a><a href="#retention">{{ tr('Access history retention') }}</a></nav>
 <form method="get" role="search" class="usage-form">
   <label>{{ tr('From (UTC)') }}<input type="date" name="start" value="{{filters.start}}" required></label>
   <label>{{ tr('Through (UTC)') }}<input type="date" name="end" value="{{filters.end}}" required></label>
@@ -37,7 +44,8 @@
   <tbody>{% for row in rows %}
   <tr>{% for key in dimensions %}<td>{{row[key] or '—'}}</td>{% endfor %}
     {% for key in metrics %}<td class="number">
-      {%- if key in ('cpu_seconds','memory_mib_seconds') and not row.sampled_seconds %}—
+      {%- if key.endswith('_usd') %}{{money(row[key])}}
+      {%- elif key in ('cpu_seconds','memory_mib_seconds') and not row.sampled_seconds %}—
       {%- elif key.endswith('seconds') %}{{ "{:,.2f}".format(row[key]) }}
       {%- else %}{{ "{:,.0f}".format(row[key]) }}{% endif -%}
     </td>{% endfor %}
@@ -72,6 +80,45 @@
   <button name="action" value="update">{{ tr('Save') }}</button>
   <button name="action" value="remove" class="secondary" formnovalidate>{{ tr('Remove limit') }}</button>
 </form></details>
+{% endfor %}
+</section>
+
+{% macro price_form(price) %}
+<form method="post" class="usage-form">
+  {{ revision() }}
+  <label>{{ labels.model_id }}<input name="subject" maxlength="512" required value="{{price.model_id if price else ''}}" {% if price %}readonly{% endif %}></label>
+  {% for key,label in [('input_rate',tr('Uncached input')),('cached_rate',tr('Cached input')),('output_rate',tr('Output')),('allowance',tr('Extra USD per incomplete call'))] %}
+  <label>{{ label }}<input type="number" min="0" max="9999999999.999999" step="0.000001" name="{{key}}" required value="{{price[key] if price else ('0' if key=='allowance' else '')}}"></label>
+  {% endfor %}
+  <button name="action" value="price_save">{{tr('Save')}}</button>
+  {% if price %}<button name="action" value="price_remove" class="secondary" formnovalidate>{{tr('Remove')}}</button>{% endif %}
+</form>
+{% endmacro %}
+{% macro budget_form(budget) %}
+<form method="post" class="usage-form">
+  {{ revision() }}
+  {% if budget %}<input name="subject" type="hidden" value="{{budget.owner_id}}">{% else %}{{picker('subject')}}{% endif %}
+  <label>{{tr('Monthly budget (USD)')}}<input type="number" name="monthly_usd" min="0.000001" max="9999999999.999999" step="0.000001" required value="{{budget.monthly_usd if budget else ''}}"></label>
+  <button name="action" value="budget_save">{{tr('Save')}}</button>
+  {% if budget %}<button name="action" value="budget_remove" class="secondary" formnovalidate>{{tr('Remove')}}</button>{% endif %}
+</form>
+{% endmacro %}
+<section id="costs">
+<h2>{{tr('Cost estimates and budgets')}}</h2>
+{% if saved=='costs' %}<p role="status">{{tr('Saved')}}</p>{% endif %}
+<p>{{tr('Set prices in USD per million tokens for each exact model ID. Current prices apply to all dates. The optional allowance adds a fixed amount for missing counts, once per incomplete call. Set it to zero to use reported tokens only.')}}</p>
+<details><summary>{{tr('Set a model price')}}</summary>{{price_form(none)}}</details>
+{% for price in prices %}
+<details><summary>{{price.model_id}}</summary>{{price_form(price)}}</details>
+{% endfor %}
+<h3>{{tr('Current month (UTC)')}}</h3>
+<p>{{tr('Budget warnings use estimated token cost plus the allowance across all workspaces. They do not stop runs. Unpriced calls are excluded.')}}</p>
+<details><summary>{{tr('Set a user budget')}}</summary>{{budget_form(none)}}</details>
+{% for budget in budgets %}
+<details><summary>{{budget.owner_id}} · {{money(budget.estimated)}} / {{money(budget.monthly_usd)}} USD
+{% if budget.reached %} · <strong>{{tr('Budget reached')}}</strong>{% endif %}
+{% if budget.incomplete or budget.unpriced %} · {{tr('Partial usage')}}{% endif %}
+</summary>{{budget_form(budget)}}</details>
 {% endfor %}
 </section>
 

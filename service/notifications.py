@@ -1,9 +1,22 @@
 """Personal notifications with the same live access rules for counts, reads and links."""
 
+import os
+
 from flask import abort, g, redirect, render_template, request, url_for
+
+from .i18n import get_language
 
 
 PAGE_SIZE = 40
+CHANNELS = {"email": "Email", "messenger": "Company messenger"}
+EVENTS = {"failed": "Scheduled run failed", "question": "Needs my answer",
+          "completed": "Analysis finished after 10 minutes or more"}
+
+
+def available_channels():
+    configured = {name.strip() for name in os.environ.get("TRACEPILOT_NOTIFICATION_CHANNELS", "").split(",")}
+    return {key: label for key, label in CHANNELS.items() if key in configured}
+
 
 # A completed question stays actionable until the answer turn exists. Live
 # dialogs mirror run_rpc.add_turn_state, including in-flight responses.
@@ -33,6 +46,28 @@ def notice_id(value):
 
 
 def init_app(app, db):
+    @app.post("/notifications/subscriptions")
+    def save_subscriptions():
+        channels = available_channels()
+        if not channels:
+            abort(404)
+        options = {channel + ":" + event: (channel, event) for channel in channels for event in EVENTS}
+        selected = set(request.form.getlist("subscription"))
+        if selected - options.keys():
+            abort(400)
+        with db() as c:
+            # Preserve pending events for unchanged subscriptions.
+            for key, (channel, event) in options.items():
+                if key in selected:
+                    c.execute("""INSERT INTO notification_subscription(owner_id,channel,event,language)
+                                 VALUES (%s,%s,%s,%s)
+                                 ON CONFLICT(owner_id,channel,event) DO UPDATE SET language=excluded.language""",
+                              (g.owner, channel, event, get_language()))
+                else:
+                    c.execute("""DELETE FROM notification_subscription
+                                 WHERE owner_id=%s AND channel=%s AND event=%s""", (g.owner, channel, event))
+        return redirect(url_for("notifications", saved="1"), code=303)
+
     @app.get("/notifications/unread")
     def notification_count():
         with db() as c:
@@ -59,6 +94,10 @@ def init_app(app, db):
             params.append(notice_id(request.args["after" if newer else "before"]))
         query += " ORDER BY n.id ASC" if newer else " ORDER BY n.id DESC"
         with db() as c:
+            channels = available_channels()
+            subscriptions = {row["channel"] + ":" + row["event"] for row in c.execute(
+                "SELECT channel,event FROM notification_subscription WHERE owner_id=%s", (g.owner,)
+            )} if channels else set()
             summary = c.execute("SELECT count(*) AS unread,max(n.id) AS latest " + VISIBLE +
                                 " AND n.read_at IS NULL", (g.owner,)).fetchone()
             notices = c.execute(query + " LIMIT %s", [*params, PAGE_SIZE + 1]).fetchall()
@@ -67,6 +106,8 @@ def init_app(app, db):
         if newer:
             notices.reverse()
         return render_template("notifications.html", notices=notices, unread=unread, summary=summary,
+                               channels=channels, events=EVENTS, subscriptions=subscriptions,
+                               saved=request.args.get("saved") == "1",
                                has_newer=older or (newer and more), has_older=newer or more)
 
     @app.post("/notifications/read")

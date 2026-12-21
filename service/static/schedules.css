@@ -11,3 +11,7 @@
 .schedules button:not([value=save]) {color:var(--ink);background:var(--bg);border:1px solid var(--line)}
 .schedule-notice {display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.65rem;background:var(--selected)}
 .schedule-prompt {white-space:pre-wrap}
+.schedules .schedule-options {display:grid;gap:.6rem;margin-block:1rem}
+.schedules small {color:var(--muted);line-height:1.5}
+.schedules .refresh-report input {flex-shrink:0}
+.schedules .toolbar {flex-wrap:wrap}

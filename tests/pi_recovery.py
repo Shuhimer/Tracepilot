@@ -194,6 +194,9 @@ def main():
         assert len(requests_by_prompt["compact"]) == 2
         assert result["model_calls"] == 2 + len(requests_by_prompt["summary"])
         assert status_events(events) == ["compacting", "running"], events
+        markers = [event["body"] for event in events if event["kind"]=="activity"]
+        assert any(body.startswith("compact completed ") for body in markers), markers
+        assert SUMMARY not in str(markers)
         assert RETRIED in json.dumps(requests_by_prompt["summary"][0])
         retry_context = json.dumps(requests_by_prompt["compact"][1])
         assert SUMMARY in retry_context and RETRIED not in retry_context

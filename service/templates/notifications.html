@@ -4,6 +4,27 @@
 <link rel="stylesheet" href="/static/notifications.css">
 <div class="management-page inbox">
   <h1>{{ tr('Notifications') }}</h1>
+  {% if channels %}
+  <details class="inbox-delivery"{% if saved %} open{% endif %}>
+    <summary>{{tr('External notifications')}}</summary>
+    <p>{{tr('Send only the status and a link to your company account. Clear a checkbox to stop delivery.')}}</p>
+    <form method="post" action="{{url_for('save_subscriptions')}}">
+      <div class="inbox-channels">
+        {% for channel,label in channels.items() %}
+        <fieldset>
+          <legend>{{tr(label)}}</legend>
+          {% for event,description in events.items() %}
+          {% set key=channel ~ ':' ~ event %}
+          <label><input type="checkbox" name="subscription" value="{{key}}"{% if key in subscriptions %} checked{% endif %}>{{tr(description)}}</label>
+          {% endfor %}
+        </fieldset>
+        {% endfor %}
+      </div>
+      <button type="submit">{{tr('Save')}}</button>
+      {% if saved %}<span role="status">{{tr('Notification preferences saved.')}}</span>{% endif %}
+    </form>
+  </details>
+  {% endif %}
   <div class="inbox-actions">
     <nav aria-label="{{tr('Notifications')}}">
       <a href="{{url_for('notifications')}}"{% if not unread %} aria-current="page"{% endif %}>{{tr('All notifications')}}</a>

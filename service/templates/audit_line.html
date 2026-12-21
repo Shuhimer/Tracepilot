@@ -12,5 +12,7 @@
 {%- elif e.action == 'report_published' -%}{{ tr('{actor} published "{title}" to {count} readers').format(actor=e.actor, title=title, count=(d.readers or [])|length) }}
 {%- elif e.action == 'report_unpublished' -%}{{ tr('{actor} unpublished "{title}"').format(actor=e.actor, title=title) }}
 {%- elif e.action == 'files_restored' -%}{{ tr("{actor} undid a run's file changes ({restored} files)").format(actor=e.actor, restored=d.restored) }}
+{%- elif e.action == 'token_created' -%}{{ tr('{actor} created a read-only access token').format(actor=e.actor) }}
+{%- elif e.action == 'token_revoked' -%}{{ tr('{actor} revoked an access token').format(actor=e.actor) }}
 {%- else -%}{{ e.action }}{%- endif -%}
 {%- endmacro %}

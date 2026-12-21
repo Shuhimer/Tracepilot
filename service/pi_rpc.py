@@ -80,6 +80,8 @@ class PiRun:
         self.inputs = deque()
         self.dialogs = {}
         self.commands = {}
+        self.agent_labels = {}
+        self.stats_requested = False
         self.next_id = count()
         self.request = None
 
@@ -169,6 +171,7 @@ class PiRun:
         if item:
             # Pi queues these during a run and starts a turn if a live message arrives at idle.
             options["streamingBehavior"] = "steer" if item["kind"] == "steer" else "followUp"
+        self.stats_requested = False
         self.send("prompt", item, message=text, **options)
 
     def flush(self):
@@ -206,6 +209,13 @@ class PiRun:
         elif kind == "compaction_start":
             self.update_status("compacting")
         elif kind == "compaction_end":
+            # Never send summaries, retained messages or provider errors to the event log.
+            result = record.get("result")
+            state = ("aborted" if record.get("aborted") else
+                     "completed" if isinstance(result, dict) else "failed")
+            before = result.get("tokensBefore") if isinstance(result, dict) else None
+            count = str(before) if type(before) is int and 0 <= before < 10**12 else ""
+            self.emit("activity", f"compact {state} {count}")
             if record.get("willRetry"):
                 # Overflow recovery can supersede a response that ended with `length`
                 # and therefore looked complete when its message_end arrived.
@@ -241,7 +251,12 @@ class PiRun:
         elif kind == "tool_execution_start":
             self.flush()
             args = record.get("args") or {}
-            self.emit("tool", record["toolName"] + " " + str(args.get("command") or args.get("path") or ""))
+            if record["toolName"] == "a2a_message":
+                key = args.get("agent")
+                label = self.agent_labels.get(key) if isinstance(key, str) else None
+                self.emit("tool", "a2a_message" + (" · " + label if label else ""))
+            else:
+                self.emit("tool", record["toolName"] + " " + str(args.get("command") or args.get("path") or ""))
         elif kind == "tool_execution_end":
             self.sync_previews()
             self.emit("tool_error" if record.get("isError") else "output",
@@ -253,6 +268,17 @@ class PiRun:
             raise RunFailure(tr("The analysis agent exited unexpectedly. Check the worker CLI and extension settings."))
         self.request = None
         success = record["success"]
+        if command == "get_session_stats":
+            # This optional RPC is absent in some Pi versions. Keep only the
+            # context estimate, never the session file, identifier or cost.
+            data = record.get("data") if success else None
+            usage = data.get("contextUsage") if isinstance(data, dict) else None
+            if isinstance(usage, dict):
+                tokens, window = usage.get("tokens"), usage.get("contextWindow")
+                if (type(tokens) is int and 0 <= tokens < 10**12
+                        and type(window) is int and 0 < window < 10**12):
+                    self.emit("activity", f"context {tokens} {window}")
+            return None
         if item:
             self.ack(item, success)
         elif not success:
@@ -279,6 +305,7 @@ class PiRun:
         return None
 
     def run(self, command, cwd, env, initial_prompt, history):
+        self.agent_labels = json.loads(env.get("TRACEPILOT_AGENTS", "{}"))
         with pi_process(command, cwd, env) as (self.stdin, output):
             self.send("get_commands")
             next_poll = time.monotonic()
@@ -294,7 +321,10 @@ class PiRun:
                         item = self.inputs.popleft()
                         self.prompt(item["text"], item)
                     elif not self.running and not self.dialogs and output.empty():
-                        if state is None:
+                        if not self.stats_requested:
+                            self.stats_requested = True
+                            self.send("get_session_stats")
+                        elif state is None:
                             self.send("get_state")
                         elif json.loads(self.call("/rpc/input/settle", {}))["closed"]:
                             break

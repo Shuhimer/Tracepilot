@@ -6,15 +6,30 @@ Both integrations are optional and disabled by default. Apply migration 043 befo
 
 ## Personal, read-only API
 
-Set `TRACEPILOT_INTEGRATION_API=true` in the web deployment and restart it. Use the same HTTPS identity and authentication as the web UI, including your site's SSO requirements. This feature adds no accounts, API keys or write operations.
+Set `TRACEPILOT_INTEGRATION_API=true` in the web deployment and restart it. Use the same HTTPS identity and authentication as the web UI, including your site's SSO requirements. By default the API uses your site identity provider. The optional token flow below allows read-only access for scripts.
 
 | GET | Result |
 |---|---|
 | `/api/v1/workspaces` | `items` containing workspace ID, name and role from the signed-in user's workspace list |
 | `/api/v1/runs?limit=50` | Most recent own runs first, with `items` and `next_before`. Pass that UUID as `before` for the next page. The page size is 1–100. |
 | `/api/v1/runs/{run_id}` | One matching run, or HTTP 404 |
+| `/api/v1/runs/{run_id}/files` | Output paths, changes, sizes, current state and download URLs for a successful run you own |
+| `/api/v1/runs/{run_id}/files/download?path=...` | Binary attachment for an exact match to the current file version. A replaced or removed output returns 409. |
+| `/api/v1/publications` | IDs, workspace IDs and titles for workspace reports you published |
+| `/api/v1/publications/{id}` | Current report JSON for one of your publications. Reports shared with you by others are excluded. |
 
 Run fields are `id`, `workspace_id`, `session_id`, `status`, `created_at`, `started_at` and `finished_at`. Times are ISO 8601 or null. Run results omit inherited turns, expired chats, revoked access and other people's runs, including shared chats. Disabled routes return 404 after authentication.
+
+For file and publication lists, use `limit` from 1 to 100 (default 50). URL-encode any non-null `next_after` value and pass it as `after` to get the next page. Download using the relative `url` in each file item. This field is null when the version is unavailable.
+
+### Personal access tokens
+
+1. Apply migration 045 and set `TRACEPILOT_PERSONAL_TOKENS=true` alongside the API flag in the web deployment. Configure the HTTPS gateway to forward the Authorization header to the API and redact it in logs. For SSO, ensure the directory provider can look up the requesting user and returns only active accounts. Token authentication replaces interactive login and checks the account and current workspace membership on each request.
+2. Open **Personal settings → Access tokens**. Choose a name, one workspace where you can run analyses, and a lifetime of 1–90 days. Each token reads workspace metadata and your run status. Grant output files and publications separately.
+3. Copy the token shown once into a secret manager. Use `Authorization: Bearer <token>` in the request header. Keep the token out of URLs and source files. The database stores only a digest.
+4. Review last use and choose **Revoke token** on the same page. Creation and manual revocation appear in access history. Removing membership or downgrading to viewer deletes credentials permanently, even after a regrant. Incoming workspace owners should issue new tokens because the ownership transfer replaces their membership.
+
+Tokens work only on the listed read routes. Expired and revoked tokens return 401. Insufficient result scopes return 403. Disabling the feature suspends token access without deleting existing credentials.
 
 ## Site-wide webhooks
 

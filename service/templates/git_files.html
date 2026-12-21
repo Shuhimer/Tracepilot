@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Git · {{store.name}}{% endblock %}
+{% block body %}
+<div class="connections skills-page">
+<h1><a href="{{url_for('files.explore',sid=store.id)}}">{{store.name}}</a> / Git</h1>
+<p>HEAD · <code>{{revision[:12]}}</code> · {{tr('Import up to 20 new files into repo/. Existing files are never replaced.')}}</p>
+<form class="toolbar"><input name="q" value="{{query}}" aria-label="{{tr('Search')}}"><button>{{tr('Search')}}</button></form>
+{% if diff %}<h2>{{path}}</h2><pre class="skill-card" style="overflow:auto;max-height:40vh">{{diff}}</pre>{% endif %}
+<form method="post"><input type="hidden" name="revision" value="{{revision}}">
+<div class="skill-card">
+{% for name in paths %}<div class="toolbar">{% if name in rows %}<a href="{{ url_for('git_files',sid=store.id,page=page,q=query,path=name) }}">{{tr('Compare with HEAD')}} · {{name}}</a>
+{% else %}<label><input type="checkbox" name="path" value="{{name}}"> {{name}}</label>{% endif %}</div>{% endfor %}
+</div>
+<div class="toolbar"><button>{{tr('Import selected files')}}</button>
+{% if page>1 %}<a href="?page={{page-1}}&amp;q={{query|urlencode}}">{{tr('Previous')}}</a>{% endif %}
+{% if more %}<a href="?page={{page+1}}&amp;q={{query|urlencode}}">{{tr('Next')}}</a>{% endif %}</div>
+</form></div>{% endblock %}

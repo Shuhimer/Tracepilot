@@ -2,6 +2,8 @@
 ARG WEB_BASE_IMAGE=python:3.12-slim
 ARG WORKER_BASE_IMAGE=node:22-bookworm-slim
 FROM ${WEB_BASE_IMAGE} AS web
+ARG WITH_GIT_MIRRORS=false
+RUN if [ "$WITH_GIT_MIRRORS" = true ]; then apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*; fi
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY requirements.txt .

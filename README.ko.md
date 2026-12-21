@@ -22,6 +22,8 @@ TracePilot은 팀이 웹에서 코딩 에이전트와 함께 파일을 분석하
 
 Ctrl/Cmd + K로 이전 분석을 찾아 이어가거나 일간·주간 반복 실행을 예약하세요. 알림에서 결과를 확인하고, 성공한 분석으로 기존 게시 보고서를 갱신할 수 있습니다. 관리자 콘솔에서 대기 원인, 사용량과 저장공간 한도를 관리합니다. [조직 한도](docs/organization-quotas.ko.md) · [조회 API와 웹훅](docs/integration-api.ko.md)
 
+[예약과 결과 비교](docs/workflows.ko.md) · [지침·스킬·Git](docs/project-tools.ko.md) · [외부 알림](docs/external-notifications.ko.md)
+
 ## 동작 구조
 
 ```mermaid
@@ -54,6 +56,8 @@ python3 scripts/launch.py verify --run-analysis
 ```
 
 생성된 보고서를 다시 내려받아 월별 금액과 총액 4,300,000원을 검증합니다. 성공하면 검증용 워크스페이스를 삭제하고, 실패하면 원인을 확인할 수 있도록 남겨 둡니다. 관리자는 **시스템 설정**에서 워커 기동 상태와 최근 실행의 단계별 소요 시간을 확인할 수 있습니다.
+
+[모니터링](docs/monitoring.ko.md) · [예상 비용](docs/costs.ko.md) · [검증과 복구](docs/verification.ko.md)
 
 ## 저장소 안내
 

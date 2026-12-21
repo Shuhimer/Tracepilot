@@ -12,7 +12,9 @@ from uuid import UUID
 
 from flask import abort, g, jsonify, request
 
-from .authorization import visible_stores
+from .authorization import accessible_storage, visible_stores
+from . import api_results, personal_tokens
+from .personal_tokens import authenticate_token
 from .db import db as connect
 
 
@@ -21,11 +23,15 @@ def init_app(app, db):
         if os.getenv("TRACEPILOT_INTEGRATION_API", "").lower() not in ("true", "1"):
             abort(404)
 
+    personal_tokens.init_app(app)
+    api_results.init_app(app, db, enabled)
+
     @app.get("/api/v1/workspaces")
     def api_workspaces():
         enabled()
         with db() as c:
-            rows = visible_stores(c)
+            rows = ([accessible_storage(c, g.token_storage, analysis=True)]
+                    if g.get("token_storage") else visible_stores(c))
         return jsonify(items=[{k: row[k] for k in ("id", "name", "role")} for row in rows])
 
     @app.get("/api/v1/runs")
@@ -43,8 +49,9 @@ def init_app(app, db):
             SELECT r.id,r.storage_id AS workspace_id,r.session_id,r.status,r.created_at,r.started_at,r.finished_at
             FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
             WHERE a.owner_id=%s AND a.expires_at>now() AND NOT r.inherited AND NOT r.access_revoked
+                AND r.storage_id=coalesce(%s::uuid,r.storage_id)
         ) SELECT * FROM own"""
-        params = [g.owner]
+        params = [g.owner, g.get("token_storage")]
         if rid:
             sql += " WHERE id=%s"
             params.append(rid)
@@ -87,7 +94,8 @@ def configure(target):
             c.execute("DELETE FROM webhook_outbox")
         else:
             c.execute("""INSERT INTO webhook_destination(fingerprint) VALUES (%s)
-                ON CONFLICT(singleton) DO UPDATE SET fingerprint=excluded.fingerprint""", (target,))
+                ON CONFLICT(singleton) DO UPDATE SET fingerprint=excluded.fingerprint,heartbeat_at=NULL
+                WHERE webhook_destination.fingerprint<>excluded.fingerprint""", (target,))
             c.execute("DELETE FROM webhook_outbox WHERE fingerprint<>%s", (target,))
 
 
@@ -109,9 +117,17 @@ def post(parts, secret, event):
 def deliver_one(config):
     parts, secret, target = config
     with connect() as c:
+        # Refresh even when idle, without writing to the destination per event.
+        c.execute("""UPDATE webhook_destination SET heartbeat_at=now()
+            WHERE fingerprint=%s AND (heartbeat_at IS NULL OR heartbeat_at<now()-interval '10 seconds')""",
+                  (target,))
         # Commit a lease before network I/O. An interrupted sender can recover
         # after 60 seconds. Never send an expired or revoked session's data.
-        c.execute("DELETE FROM webhook_outbox WHERE created_at < now()-interval '24 hours'")
+        expired = c.execute("""DELETE FROM webhook_outbox
+            WHERE created_at < now()-interval '24 hours' AND fingerprint=%s""", (target,)).rowcount
+        if expired:
+            c.execute("UPDATE webhook_delivery_totals SET expired=expired+%s", (expired,))
+            return True
         row = c.execute("""WITH ready AS (
             SELECT slot FROM webhook_outbox WHERE fingerprint=%s AND available_at<=now()
             ORDER BY available_at LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -119,6 +135,11 @@ def deliver_one(config):
             FROM ready WHERE o.slot=ready.slot RETURNING o.*""", (target,)).fetchone()
         if not row:
             return False
+        if row["attempts"] > 8:
+            # The sender was interrupted during its last lease.
+            c.execute("DELETE FROM webhook_outbox WHERE event_id=%s", (row["event_id"],))
+            c.execute("UPDATE webhook_delivery_totals SET exhausted=exhausted+1")
+            return True
         run = c.execute("""SELECT r.storage_id,r.session_id FROM analysis_run r
             JOIN authorized_session a ON a.id=r.session_id
             WHERE r.id=%s AND a.expires_at>now() AND NOT r.access_revoked""", (row["run_id"],)).fetchone()
@@ -136,10 +157,16 @@ def deliver_one(config):
         if sent or row["attempts"]>=8:
             if not sent:
                 logging.warning("Webhook exhausted retries for event %s", row["event_id"])
-            c.execute("DELETE FROM webhook_outbox WHERE event_id=%s", (row["event_id"],))
+            changed = c.execute("DELETE FROM webhook_outbox WHERE event_id=%s AND attempts=%s",
+                                (row["event_id"],row["attempts"])).rowcount
         else:
-            c.execute("""UPDATE webhook_outbox SET available_at=now()+make_interval(secs=>%s)
-                WHERE event_id=%s AND attempts=%s""", (5 * 2**(row["attempts"]-1), row["event_id"], row["attempts"]))
+            changed = c.execute("""UPDATE webhook_outbox SET available_at=now()+make_interval(secs=>%s)
+                WHERE event_id=%s AND attempts=%s""",
+                (5 * 2**(row["attempts"]-1), row["event_id"], row["attempts"])).rowcount
+        if changed:
+            c.execute("""UPDATE webhook_delivery_totals SET delivered=delivered+%s,
+                failed_attempts=failed_attempts+%s, exhausted=exhausted+%s""",
+                (int(sent), int(not sent), int(not sent and row["attempts"]>=8)))
     return True
 
 

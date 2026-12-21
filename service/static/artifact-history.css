@@ -1,0 +1,8 @@
+.artifact-history {overflow-wrap:anywhere}
+.artifact-history form {display:flex;gap:.75rem;align-items:end;flex-wrap:wrap;margin:1rem 0}
+.artifact-history label {flex:1 1 18rem;min-width:0;display:grid;gap:.35rem}
+.artifact-history :is(select,input) {width:100%;min-width:0}
+.artifact-history pre {max-height:55vh;overflow:auto;background:var(--panel);border:1px solid var(--line);padding:.75rem;border-radius:.5rem}
+.artifact-history pre span {display:block;min-height:1.4em;min-width:100%;width:max-content}
+.artifact-history .added {background:color-mix(in srgb,#20aa62 20%,transparent)}
+.artifact-history .removed {background:color-mix(in srgb,#eb4657 20%,transparent)}

@@ -27,6 +27,8 @@ The interface supports English, Korean, and Japanese, with light, dark, and syst
 
 Press Ctrl/Cmd + K to find a previous analysis. Schedule daily or weekly runs, check results in the inbox and optionally refresh a published report after success. Administrators can inspect queue delays, export usage and set storage limits. [Organization quotas](docs/organization-quotas.md) · [Read API and webhooks](docs/integration-api.md)
 
+[Workflows and result history](docs/workflows.md) · [Instructions, skills and Git](docs/project-tools.md) · [External notifications](docs/external-notifications.md)
+
 ## Architecture
 
 ```mermaid
@@ -60,6 +62,8 @@ python3 scripts/launch.py verify --run-analysis
 ```
 
 The check uploads the fixture, downloads the generated report, and checks the monthly totals (KRW 4,300,000 overall). It removes its temporary workspace on success and leaves it available for diagnosis on failure. Administrators can inspect worker startup diagnostics and recent run timings in **System settings**.
+
+[Monitoring](docs/monitoring.md) · [Cost estimates](docs/costs.md) · [Checks and recovery](docs/verification.md)
 
 ## Repository
 

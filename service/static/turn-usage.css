@@ -11,3 +11,36 @@
 .turn-usage dd {margin:0;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .turn-usage p {margin:.25rem 0}
 .turn-usage ol {margin:.25rem 0;padding-inline-start:1.5rem}
+
+.turn .turn-timeline {
+  margin:4px 0;
+  color:var(--muted);
+  font:var(--text-label)/1.5 var(--font-ui);
+}
+.turn .turn-timeline summary {cursor:pointer;width:fit-content;padding:4px 0}
+.turn :is(.turn-usage,.turn-timeline)[open] {
+  padding:6px 12px 10px;
+  background:var(--soft);
+  border-radius:10px;
+}
+.turn :is(.turn-usage,.turn-timeline)[open] summary {color:var(--ink)}
+.turn ol.turn-milestones {
+  list-style:none;
+  display:flex;
+  gap:6px 18px;
+  flex-wrap:wrap;
+  margin:.5rem 0;
+  padding:0;
+}
+.turn-milestones li {border-inline-start:2px solid var(--line);padding-inline-start:8px}
+.turn-milestones li:last-child {border-color:var(--accent)}
+.turn-milestones span {color:var(--ink)}
+.turn-milestones small {display:block;font-size:inherit;font-variant-numeric:tabular-nums}
+.turn-context {display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:8px 0}
+.turn-context progress {accent-color:var(--accent);max-width:100%;height:.6rem}
+.turn .turn-steps {margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+.turn-steps :is(code,bdi) {color:var(--ink)}
+.turn .live-input-status {white-space:pre-wrap;overflow-wrap:anywhere}
+.turn .live-input-status[data-delivery=pending] {border-inline-start:2px solid var(--accent);padding-inline-start:8px}
+#compose #live-hint {overflow-wrap:anywhere}
+#compose #live-mode:not([hidden]) {color:var(--accent);background:var(--soft);border-radius:8px}

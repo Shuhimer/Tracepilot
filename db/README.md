@@ -17,6 +17,8 @@ Runtime resource profiles and workspace grants are introduced by migration 030. 
 
 Migration 032 stores the latest runtime metrics and collection status. Apply both 030 and 032 before starting the new controller, even when Metrics Server integration is disabled.
 
-Apply migrations 038–044 in order before starting the updated controller. They add usage accounting, schedules, access history retention, storage quotas, notifications, optional webhooks and organization limits. Daily totals remain after a source chat expires. See the [upgrade guide](../docs/install-minio.md) for deployment steps.
+Apply migrations 038–052 in order before starting the updated controller. They add usage accounting, schedules, access history retention, storage quotas, notifications, optional webhooks and organization limits. Daily totals remain after a source chat expires. See the [upgrade guide](../docs/install-minio.md) for deployment steps.
 
-To verify an upgrade from a populated 037 schema, set `DATABASE_SERVER` to an isolated PostgreSQL test server with permission to create databases. Run `python scripts/run-tests.py roadmap_upgrade`. The runner creates a disposable database per test and removes it on exit.
+To verify an upgrade from a populated 035 schema through 044 to the latest version, set `DATABASE_SERVER` to an isolated PostgreSQL test server with permission to create databases. Run `python scripts/run-tests.py roadmap_upgrade`. The runner creates a disposable database per test and removes it on exit.
+
+Migrations 045–052 add personal access tokens, delivery monitoring, independent workflows, external notification subscriptions, history indexes, project preferences, organization resource policy and cost estimates. Back up before upgrading and measure index creation and quota backfill on a restored copy. See [verification](../docs/verification.md).

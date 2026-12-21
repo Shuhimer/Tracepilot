@@ -1,5 +1,7 @@
 """Site-wide reporting, admission policy and opt-in audit retention."""
 import csv
+import re
+from decimal import Decimal
 from datetime import datetime, time, timezone
 from io import StringIO
 from uuid import UUID
@@ -14,8 +16,9 @@ from .system_settings import bounded_integer
 
 PAGE_SIZE = 100
 MAX_LIMIT = 2**53 - 1  # Exact in browser number controls.
+COST_ACTIONS = {"price_save", "price_remove", "budget_save", "budget_remove"}
 METRICS = ("runs", "calls", "prompt_tokens", "cached_tokens", "output_tokens", "missing_usage",
-           "run_seconds", "cpu_seconds", "memory_mib_seconds", "sampled_seconds")
+           "token_cost_usd", "allowance_usd", "unpriced_calls", "run_seconds", "cpu_seconds", "memory_mib_seconds", "sampled_seconds")
 DIMENSIONS = {
     "details": ("owner_id", "storage_id", "workspace_name", "model_id"),
     "user": ("owner_id",),
@@ -41,7 +44,7 @@ def report_query():
     totals = ", ".join(f"sum({metric}) AS {metric}" for metric in METRICS)
     sql = f"""WITH rows AS (
         SELECT d.*, s.name AS workspace_name
-        FROM usage_daily d LEFT JOIN personal_storage s ON s.id=d.storage_id
+        FROM usage_costs d LEFT JOIN personal_storage s ON s.id=d.storage_id
         WHERE day BETWEEN %s AND %s"""
     params = [start, end]
     if query:
@@ -72,6 +75,54 @@ def limit(key, maximum=MAX_LIMIT):
     return bounded_integer(key, 0, maximum)
 
 
+def usd(field):
+    values = request.form.getlist(field)
+    if len(values) != 1 or not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,6})?", values[0]):
+        abort(400, description=tr("Enter a nonnegative USD amount with up to six decimal places."))
+    return Decimal(values[0])
+
+
+def change_cost(c, action):
+    fields = request.form.getlist("subject")
+    if len(fields) != 1 or not valid_id(fields[0]) or len(fields[0].encode()) > 512:
+        abort(400)
+    subject = fields[0]
+    if action == "price_remove":
+        result = c.execute("DELETE FROM model_price WHERE model_id=%s", (subject,))
+    elif action == "budget_remove":
+        result = c.execute("DELETE FROM cost_budget WHERE owner_id=%s", (subject,))
+    elif action == "price_save":
+        result = c.execute("""INSERT INTO model_price(model_id,input_rate,cached_rate,output_rate,allowance)
+            VALUES (%s,%s,%s,%s,%s) ON CONFLICT(model_id) DO UPDATE SET
+            input_rate=excluded.input_rate,cached_rate=excluded.cached_rate,
+            output_rate=excluded.output_rate,allowance=excluded.allowance""",
+            (subject, usd("input_rate"), usd("cached_rate"), usd("output_rate"), usd("allowance")))
+    else:
+        budget = usd("monthly_usd")
+        if budget <= 0:
+            abort(400)
+        result = c.execute("""INSERT INTO cost_budget(owner_id,monthly_usd)
+            VALUES (%s,%s) ON CONFLICT(owner_id) DO UPDATE SET monthly_usd=excluded.monthly_usd""",
+            (subject, budget))
+    if not result.rowcount:
+        abort(404)
+
+
+def cost_budgets(c):
+    return c.execute("""WITH totals AS (
+            SELECT d.owner_id,sum(d.token_cost_usd+d.allowance_usd) AS estimated,
+                   sum(d.missing_usage) AS incomplete,sum(d.unpriced_calls) AS unpriced
+            FROM usage_costs d JOIN cost_budget b USING (owner_id)
+            WHERE d.day>=date_trunc('month',now() AT TIME ZONE 'UTC')::date
+              AND d.day<date_trunc('month',now() AT TIME ZONE 'UTC')+interval '1 month'
+            GROUP BY d.owner_id
+        )
+        SELECT b.*,t.estimated,t.incomplete,t.unpriced,
+               coalesce(t.estimated>=b.monthly_usd,false) AS reached
+        FROM cost_budget b LEFT JOIN totals t USING (owner_id)
+        ORDER BY reached DESC,b.owner_id""").fetchall()
+
+
 def change_policy(c):
     action = request.form.get("action")
     revision = bounded_integer("revision", 0, 2**63 - 1)
@@ -80,6 +131,9 @@ def change_policy(c):
     if not c.execute("""UPDATE usage_admin_settings SET revision=revision+1
                         WHERE singleton AND revision=%s""", (revision,)).rowcount:
         abort(409, description=tr("Another administrator updated these settings. Review the current values and try again."))
+    if action in COST_ACTIONS:
+        change_cost(c, action)
+        return
     if action == "retention":
         days = bounded_integer("days", 0, 36500)
         if days and request.form.get("confirm") != "1":
@@ -127,6 +181,8 @@ def init_app(app, db):
                 except ValueError:
                     abort(400)
             target = "retention" if request.form["action"] == "retention" else "limits"
+            if request.form["action"] in COST_ACTIONS:
+                target = "costs"
             options = {key: request.args[key] for key in ("start","end","q","group","page") if key in request.args}
             return redirect(url_for("admin_usage", saved=target, _anchor=target, **options), code=303)
 
@@ -143,7 +199,9 @@ def init_app(app, db):
             settings = c.execute("SELECT revision, retention_days FROM usage_admin_settings WHERE singleton").fetchone()
             policies = c.execute("""SELECT p.*,s.name FROM usage_policy p LEFT JOIN personal_storage s
                 ON p.scope='workspace' AND s.id::text=p.subject ORDER BY scope,subject""").fetchall()
+            prices = c.execute("SELECT * FROM model_price ORDER BY model_id").fetchall()
+            budgets = cost_budgets(c) if c.execute("SELECT 1 FROM cost_budget LIMIT 1").fetchone() else []
             spaces = c.execute("SELECT id,name,owner_id FROM personal_storage ORDER BY name,owner_id,id").fetchall()
         return render_template("usage_admin.html", filters=filters, dimensions=dimensions, metrics=METRICS,
                                rows=rows[:PAGE_SIZE], more=len(rows)>PAGE_SIZE, page=page, settings=settings,
-                               policies=policies, spaces=spaces, max_limit=MAX_LIMIT, saved=request.args.get("saved"))
+                               prices=prices, budgets=budgets, policies=policies, spaces=spaces, max_limit=MAX_LIMIT, saved=request.args.get("saved"))

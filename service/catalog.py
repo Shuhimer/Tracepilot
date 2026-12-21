@@ -37,6 +37,13 @@ def choices():
             for group,entries in (("models",models),("packages",packages),("servers",servers),("agents",agents))}
 
 
+def organization_resources(c, owner):
+    row = c.execute("""SELECT q.allowed FROM organization_member m
+                       JOIN organization_quota q ON q.id=m.organization_id
+                       WHERE m.owner_id=%s""", (owner,)).fetchone()
+    return row["allowed"] if row else {}
+
+
 def available(c,owner):
     labels=choices()
     labels["agent_names"]=labels["agents"].copy()
@@ -51,6 +58,20 @@ def available(c,owner):
         if row["is_default"]:
             if group=="models": defaults["model"]=row["label"]
             else: defaults[group].append(row["id"])
+    allowed = organization_resources(c, owner)
+    for category in ("models", "servers", "agents", "packages"):
+        if category not in allowed:
+            continue
+        permitted = set(allowed[category])
+        labels[category] = {key: label for key, label in labels[category].items() if key in permitted}
+        if category == "models":
+            default = next((r["id"] for r in rows if r["kind"] == "models" and r["is_default"]), "@default")
+            labels["default_allowed"] = default in permitted
+        elif category in ("servers", "agents"):
+            defaults[category] = [key for key in defaults[category] if key in permitted]
+            if category == "agents":
+                labels["agent_names"] = {key: label for key, label in labels["agent_names"].items()
+                                         if key in permitted}
     return labels,defaults
 
 

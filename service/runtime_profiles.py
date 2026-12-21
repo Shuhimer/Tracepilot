@@ -6,6 +6,7 @@ from psycopg.types.json import Jsonb
 
 from . import runtime_registries, registry_admin
 from .registry_admin import lock_profiles
+from .catalog import organization_resources
 
 FIELDS = ("id", "name", "cpu_millis", "memory_mib", "temporary_mib", "timeout_seconds", "is_default")
 BOUNDS = {"cpu_millis": (100, 64000), "memory_mib": (256, 262144),
@@ -61,7 +62,11 @@ def init_app(app, db):
                 try: storage_id = str(UUID(storage_id))
                 except ValueError: abort(400)
                 if not c.execute("SELECT 1 FROM workspace_access WHERE storage_id=%s AND member_id=%s AND role IN ('owner','admin','editor')", (storage_id,g.owner)).fetchone(): abort(404)
-            return jsonify(profiles=list_profiles(c, storage_id))
+            profiles = list_profiles(c, storage_id)
+            allowed = organization_resources(c, g.owner).get("profiles")
+            if allowed is not None:
+                profiles = [profile for profile in profiles if profile["id"] in allowed]
+            return jsonify(profiles=profiles)
 
     @app.put('/admin/runtime-bounds')
     def set_runtime_bounds():

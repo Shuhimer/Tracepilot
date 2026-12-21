@@ -12,6 +12,11 @@
   <dt>{{tr('Model')}}</dt><dd>{{run.model_id or tr('Unavailable')}}</dd>
   <dt>{{tr('Reasoning effort')}}</dt><dd>{{run.reasoning_effort or (tr('Default') if run.input_manifest_captured else tr('Unavailable'))}}</dd>
 </dl>
+{% if run.status=='succeeded' %}
+{% for item in previews if item.kind in ('markdown','html','report') %}
+<p><code>{{item.path}}</code> · <a href="{{url_for('artifact_history',rid=run.id,path=item.path)}}">{{tr('Version history')}}</a></p>
+{% endfor %}
+{% endif %}
 <section aria-labelledby="run-result-files">
   <h2 id="run-result-files">{{tr('Result files')}}</h2>
   {% if outputs %}<div class="scroll" role="region" aria-labelledby="run-result-files" tabindex="0"><table>
@@ -19,7 +24,7 @@
     <tbody>
     {% for file in outputs %}
       <tr><th scope="row">{{file.path}}</th><td>{{changes[file.action]}}</td><td>{{file.size_bytes|filesizeformat(true) if file.size_bytes is not none else '—'}}</td><td>{{workspace_state[file.state]}}</td>
-      <td>{% for item in previews if item.path==file.path %}<a href="{{item.url}}">{{tr('Preview')}}</a> {% endfor %}{% if file.url %}<a href="{{file.url}}" download>{{tr('Download')}}</a>{% endif %}</td></tr>
+      <td>{% for item in previews if item.path==file.path %}<a href="{{item.url}}">{{tr('Preview')}}</a> {% endfor %}{% if file.url %}<a href="{{file.url}}" download>{{tr('Download')}}</a> <a href="{{url_for('artifact_history',rid=run.id,path=file.path)}}">{{tr('Version history')}}</a>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table></div>{% else %}<p>{{tr('No recorded output file changes.')}}</p>{% endif %}

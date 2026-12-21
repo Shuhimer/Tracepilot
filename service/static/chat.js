@@ -29,22 +29,49 @@ message.addEventListener('keydown', event => {
 });
 const liveMode=document.querySelector('#live-mode');
 const liveSendStatus=document.querySelector('#live-send-status');
-let sendingLive=false;
+const liveHint=document.querySelector('#live-hint');
+let sendingLive=false, liveTarget=null, lastDelivery=null;
 const liveKeys=new Map();
 function liveRun(){return [...turns.querySelectorAll('.turn[data-state="running"][data-live-ready="1"]')].at(-1);}
 function syncLiveMode(){
-  const available = Boolean(liveRun());
+  const active = liveRun();
+  const available = Boolean(active);
+  if(active && liveTarget !== active.id){
+    liveTarget=active.id;
+    liveMode.value='steer';
+    lastDelivery=null;
+    liveSendStatus.textContent='';
+  }
+  if(lastDelivery){
+    const input = [...turns.querySelectorAll('.live-input-status')].find(node=>node.dataset.liveId===lastDelivery);
+    if(input && input.dataset.delivery!=='pending'){
+      liveSendStatus.textContent=({accepted:window.tpText('Accepted'),rejected:window.tpText('Rejected'),
+        undelivered:window.tpText('Not delivered')})[input.dataset.delivery] || '';
+      lastDelivery=null;
+    }else if(!active){
+      liveSendStatus.textContent='';
+      lastDelivery=null;
+    }
+  }
   if (!available && !liveMode.hidden) {
     if (document.activeElement === liveMode) message.focus();
   }
   liveMode.hidden = !available;
+  liveHint.hidden = !available;
+  document.querySelector('#compose-keys').hidden=available;
+  liveHint.textContent = !available ? '' : liveMode.value==='follow_up'
+    ? window.tpText('Send after the current work finishes.')
+    : window.tpText('Guide the running agent at the next opportunity.');
 }
+liveMode.addEventListener('change',syncLiveMode);
 async function postLive(run, payload){
   const signature=JSON.stringify([run,payload]);
   if(!liveKeys.has(signature)) liveKeys.set(signature,crypto.randomUUID());
   const response=await fetch('/runs/'+encodeURIComponent(run)+'/input', {method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({key:liveKeys.get(signature),...payload})});
   if(!response.ok) throw Error('input');
+  const key=liveKeys.get(signature);
   liveKeys.delete(signature);
+  return key;
 }
 form.addEventListener('submit', async event=>{
   const run=liveRun();
@@ -58,11 +85,12 @@ form.addEventListener('submit', async event=>{
   const creator=/^\/skill-creator(?=\s|$)/i;
   if (creator.test(text) && document.querySelector('#skills-settings [name=skills][value=skill-creator]:checked')) payloadText=text.replace(creator,'/skill:skill-creator');
   const kind=liveMode.value;
-  sendingLive=true; liveSendStatus.textContent=window.tpText('Sending…');
+  sendingLive=true; lastDelivery=null; liveSendStatus.textContent=window.tpText('Sending…');
   try{
-    await postLive(run.id.slice(4),{kind,text:payloadText});
+    lastDelivery=await postLive(run.id.slice(4),{kind,text:payloadText});
     if(message.value===text){message.value='';message.dispatchEvent(new Event('input',{bubbles:true}));}
     liveSendStatus.textContent=window.tpText('Pending');
+    syncLiveMode();
   }catch{liveSendStatus.textContent=window.tpText('Could not send. Try again.');}
   finally{sendingLive=false;}
 },true);
@@ -291,7 +319,10 @@ async function poll(){
         }
       }
       announce(turn,latest);
+      const summary=focused?.closest('details[data-seq] > summary');
+      const selected=summary && turn.contains(summary) ? summary.parentElement.dataset.seq : null;
       turn.replaceWith(latest);
+      if(selected) latest.querySelector('details[data-seq="'+CSS.escape(selected)+'"] > summary')?.focus({preventScroll:true});
       for(const node of latest.querySelectorAll('.live-ui')) if(node._restoreFocus){
         const {element,start,end}=node._restoreFocus;element.focus({preventScroll:true});
         if(start!==null && typeof element.setSelectionRange==='function') element.setSelectionRange(start,end);

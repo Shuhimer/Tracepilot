@@ -5,16 +5,18 @@
 {% if ui_lang != "en" %}<script src="/assets/locales/{{ ui_lang }}.js"></script>{% endif %}<script src="/static/locale.js"></script><script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/product-shell.css"><link rel="stylesheet" href="/static/file-workspace.css"><link rel="stylesheet" href="/static/management.css">
 <link rel="stylesheet" href="/static/user-picker.css"><script defer src="/static/setup-guide.js"></script><script defer src="/static/user-picker.js"></script><script defer src="/static/notification-badge.js"></script><script defer src="/static/chat-search.js"></script></head>
 {% set shared_page = request.endpoint == 'manage_connections' and scope == 'shared' %}
-{% set console = g.is_admin and (shared_page or request.endpoint in ('admin.admin_storage','admin.delete_inactive_storage','system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin.delete_storage','admin_audit') or (request.endpoint == 'files.explore' and not store.role)) %}
-{% set personal = request.endpoint in ('manage_memory','manage_skills') or (request.endpoint == 'manage_connections' and scope == 'personal') %}
+{% set console = g.is_admin and (shared_page or request.endpoint in ('admin.admin_storage','admin.delete_inactive_storage','system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin.delete_storage','review_skills','admin_audit') or (request.endpoint == 'files.explore' and not store.role)) %}
+{% set personal = request.endpoint in ('manage_memory','manage_skills','personal_tokens','skill_library') or (request.endpoint == 'manage_connections' and scope == 'personal') %}
 {% macro icon(name) %}<svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{name}}"></use></svg>{% endmacro %}
 {% macro personal_links() %}
 {% for endpoint, symbol, label, href in [
   ('manage_connections','connections',tr('My connections'),url_for('manage_connections',scope='personal')),
   ('manage_skills','skills',tr('My skills'),url_for('manage_skills')),
+  ('skill_library','skills',tr('Skill library'),url_for('skill_library')),
   ('manage_memory','memory',tr('My memory'),url_for('manage_memory'))] %}
 <a href="{{href}}"{% if personal and request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ icon(symbol) }}{{label}}</a>
 {% endfor %}
+{% if personal_tokens_enabled %}<a href="/settings/tokens"{% if request.endpoint=='personal_tokens' %} aria-current="page"{% endif %}>{{ icon('connections') }}{{ tr('Access tokens') }}</a>{% endif %}
 {% endmacro %}
 <body data-area="{{'admin' if console else 'personal' if personal else 'work'}}"><a class="skip" href="#content">{{ tr('Skip to content') }}</a>
 <header class="app-header"><div class="brand-group"><button id="nav-toggle" type="button" aria-haspopup="dialog" aria-controls="mobile-navigation" aria-expanded="false" aria-label="{{ tr('Open navigation menu') }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#menu"></use></svg></button><button id="sidebar-toggle" type="button" aria-controls="desktop-nav" aria-expanded="true" aria-label="{{ tr('Collapse navigation panel') }}" title="{{ tr('Collapse navigation panel') }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#side"></use></svg></button><a class="brand" href="{{url_for('home')}}"><i aria-hidden="true">›_</i>TracePilot</a></div>
@@ -38,8 +40,9 @@
 {% for symbol,label,href,selected in [
  ('system',tr('System settings'),url_for('system_settings_page'),request.endpoint=='system_settings_page'),
  ('history',tr('Operations'),url_for('admin_operations'),request.endpoint=='admin_operations'),
+ ('skills',tr('Skill library'),url_for('review_skills'),request.endpoint=='review_skills'),
  ('connections',tr('Manage shared connections'),url_for('manage_connections',scope='shared'),shared_page),
- ('storage',tr('Manage all storage'),url_for('admin.admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin_audit')),
+ ('storage',tr('Manage all storage'),url_for('admin.admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_operations','admin_storage_quota','admin_usage','review_skills','admin_audit')),
  ('storage',tr('Storage limits'),url_for('admin_storage_quota'),request.endpoint=='admin_storage_quota'),
  ('reports',tr('Usage and limits'),url_for('admin_usage'),request.endpoint=='admin_usage'),
  ('history',tr('Access history'),url_for('admin_audit'),request.endpoint=='admin_audit')] %}

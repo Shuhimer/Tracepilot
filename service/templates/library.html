@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Skill library') }}{% endblock %}
+{% block body %}
+<div class="connections skills-page"><h1>{{ tr('Skill library') }}</h1>
+{% if not reviewing %}
+<details class="skill-card"><summary>{{ tr('Personal instructions') }}</summary>
+<form method="post" class="skill-editor"><textarea aria-label="{{ tr('Personal instructions') }}" name="instructions" rows="6" maxlength="3000">{{prefs.body or ''}}</textarea><button name="action" value="instructions">{{ tr('Save changes') }}</button></form></details>
+{% if skills %}<details class="skill-card"><summary>{{tr('Submit for review')}}</summary>
+<p>{{ tr('Approved instructions become visible to all users. Remove private data before submitting.') }}</p>
+<form method="post" class="toolbar"><select aria-label="{{tr('Skill name')}}" name="name">{% for s in skills %}<option>{{s.name}}</option>{% endfor %}</select><button name="action" value="propose">{{tr('Submit for review')}}</button></form></details>{% endif %}
+<p>{{tr('Install a private copy, then enable it in My skills.')}}</p>
+{% endif %}
+{% for item in releases %}
+<details class="skill-card"><summary>{{item.name}} · {{item.author}} · {{tr('Awaiting review') if item.state=='pending' else tr('Approved')}}</summary>
+<p>{{item.description}}</p><pre>{{item.body}}</pre>
+<form class="toolbar" method="post"><input type="hidden" name="release" value="{{item.id}}">
+{% if reviewing %}
+{% if item.state=='pending' and item.author!=g.owner %}<button name="action" value="approve">{{tr('Approve release')}}</button>{% endif %}
+<button name="action" value="close">{{tr('Remove from library')}}</button>
+{% elif item.state=='approved' and not item.installed %}<button name="action" value="install">{{tr('Install copy')}}</button>{% endif %}
+</form></details>{% else %}<p>{{tr('No skills available.')}}</p>{% endfor %}
+</div>{% endblock %}

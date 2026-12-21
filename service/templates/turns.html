@@ -22,13 +22,27 @@
 {% set phases={'queued':tr('Queued'), 'preparing':tr('Preparing'), 'executing':tr('Executing'), 'finalizing':tr('Finalizing'), 'waiting_question':tr('Waiting for your response'), 'complete':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled'), 'stopping':tr('Stopping…')} %}
 {% set waits={'organization_monthly':tr('Organization monthly limit reached'), 'organization_concurrency':tr('Waiting for an organization runtime slot'), 'user_monthly':tr('Your monthly limit has been reached'), 'workspace_monthly':tr('Workspace monthly limit reached'), 'user_concurrency':tr('Waiting for a personal runtime slot'), 'workspace_busy':tr('Waiting for the workspace'), 'runtimes_paused':tr('Runtimes are paused'), 'runtime_capacity':tr('Waiting for runtime capacity'), 'awaiting_admission':tr('Waiting for admission'), 'awaiting_worker':tr('Waiting for a worker'), 'response_requested':tr('Response requested')} %}
 <div class="run-status"><small role="status">{{ phases.get(r.phase, {'queued':tr('Queued'), 'running':tr('Analyzing…'), 'succeeded':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled')}.get(r.status, r.status)) }}{% if r.wait_reason and r.phase!='waiting_question' %} · {{ waits.get(r.wait_reason, r.wait_reason) }}{% endif %}{% if r.ahead %} · {{ tr('{count} ahead').format(count=r.ahead) }}{% endif %}{% if r.elapsed_seconds is defined and r.elapsed_seconds is not none %} · {{tr('Elapsed')}} {{r.elapsed_seconds|int // 60}}:{{'%02d' % (r.elapsed_seconds|int % 60)}}{% endif %}{% if r.status=='failed' and r.failure_reason %} · {{r.failure_reason}}{% endif %}</small>{% if not readonly and r.status in ('queued','running') and not r.cancel_requested %}<form class="stop-run" method="post" action="/runs/{{r.id}}/cancel"><button type="submit">{{ tr('Stop') }}</button></form>{% endif %}{% if not readonly and r.status=='failed' %}<button type="button" class="reuse-prompt">{{tr('Reuse prompt')}}</button><small class="reuse-status" role="status"></small>{% endif %}</div>
-{% if r.token_usage or r.compaction_starts or r.agent_states %}
-<details class="turn-usage" data-seq="usage-{{r.id}}">
+{% set activity = r.token_usage or r.compaction_starts or r.activity_steps or r.context_usage %}
+{% if activity or r.timeline|length > 1 %}
+<details class="{{ 'turn-usage' if activity else 'turn-timeline' }}" data-seq="usage-{{r.id}}">
   <summary>{{ tr('Turn activity') }}
     {% if r.token_usage %} · {{ tr('Model calls') }} {{ r.token_usage.calls }}{% endif %}
     {% if r.compaction_starts %} · {{ tr('Compaction starts') }} {{ r.compaction_starts }}{% endif %}
     {% if r.agent_states %} · A2A {{ r.agent_states|length }}{% endif %}
   </summary>
+  {% if r.timeline %}
+  {% set milestones = {'queued':tr('Queued'),'preparing':tr('Preparing'),'worker':tr('Worker ready'),
+    'executing':tr('Executing'),'finalizing':tr('Finalizing'),'succeeded':tr('Completed'),'failed':tr('Run failed'),'canceled':tr('Canceled')} %}
+  <ol class="turn-milestones" aria-label="{{tr('Run timeline')}}">
+    {% for key,offset in r.timeline %}<li><span>{{milestones[key]}}</span> <small>+{{offset}}</small></li>{% endfor %}
+  </ol>
+  {% endif %}
+  {% if r.context_usage %}
+  {% set context = r.context_usage %}
+  <div class="turn-context"><span>{{tr('Estimated context')}} · {{ "{:,}".format(context.tokens) }} / {{ "{:,}".format(context.window) }} ({{context.percent}}%)</span>
+    <progress aria-label="{{tr('Estimated context')}}" value="{{[context.tokens,context.window]|min}}" max="{{context.window}}"></progress>
+  </div>
+  {% endif %}
   {% if r.token_usage %}
   <dl>
     {% for key,label in [('prompt_tokens',tr('Input tokens')), ('cached_tokens',tr('Cached tokens')), ('output_tokens',tr('Output tokens'))] if r.token_usage[key] is not none %}
@@ -37,16 +51,25 @@
   </dl>
   {% if r.token_usage.partial %}<p>{{tr('Some calls did not report every token count. Only available values are included.')}}</p>{% endif %}
   {% endif %}
-  {% if r.compaction_starts %}<p>{{tr('Conversation compaction was requested during this turn.')}}</p>{% endif %}
-  {% if r.agent_states %}
+  {% if r.compaction_starts and not r.compact_results %}<p>{{tr('Conversation compaction was requested during this turn.')}}</p>{% endif %}
+  {% if r.activity_steps %}
   {% set agent_labels = {'pending':tr('Pending'),'submitted':tr('Queued'),'working':tr('Working'),
     'completed':tr('Completed'),'received':tr('Response received'),'auth-required':tr('The remote agent requires additional authentication.'),
     'input-required':tr('Waiting for your response'),'failed':tr('Failed'),'unknown':tr('Unknown')} %}
-  <ol>{% for state in r.agent_states %}<li>{{ tr('A2A agent') }} · {{ agent_labels[state] }}</li>{% endfor %}</ol>
+  {% set step_labels = {'tool':tr('Tool call'), 'compacting':tr('Compacting conversation…'), 'retrying':tr('Retrying…'),
+    'compact_completed':tr('Compaction complete'), 'compact_aborted':tr('Compaction canceled'), 'compact_failed':tr('Compaction failed')} %}
+  {% if r.earlier_steps %}<p>{{tr('Showing the last 30 steps.')}}</p>{% endif %}
+  <ol class="turn-steps" start="{{r.earlier_steps+1}}">
+    {% for key,value in r.activity_steps %}
+    {% if key=='agent' %}<li>{{tr('A2A agent')}}{% if r.agent_labels[value] %} · <bdi>{{r.agent_labels[value]}}</bdi>{% endif %} · {{agent_labels[r.agent_states[value]]}}</li>
+    {% elif key.startswith('compact_') %}<li>{{step_labels[key]}}{% if value %} · {{tr('Tokens before compaction')}} {{ "{:,}".format(value) }}{% endif %}</li>
+    {% else %}<li>{{step_labels[key]}}{% if value %} · <code>{{value}}</code>{% endif %}</li>{% endif %}
+    {% endfor %}
+  </ol>
   {% endif %}
 </details>
 {% endif %}
-{% for item in r.live_inputs or [] %}<p class="live-input-status">{{ {'steer':tr('Steering'), 'follow_up':tr('Follow-up'), 'command':tr('Command')}.get(item.kind, tr('Message')) }}{% if item.text %}: {{item.text}}{% endif %} · {{ {'pending':tr('Pending'), 'accepted':tr('Accepted'), 'rejected':tr('Rejected'), 'undelivered':tr('Not delivered')}.get(item.status, item.status) }}</p>{% endfor %}
+{% for item in r.live_inputs or [] %}<p class="live-input-status" data-live-id="{{item.id}}" data-delivery="{{item.status}}">{{ {'steer':tr('Steering'), 'follow_up':tr('Follow-up'), 'command':tr('Command')}.get(item.kind, tr('Message')) }}{% if item.text %}: {{item.text}}{% endif %} · {{ {'pending':tr('Pending'), 'accepted':tr('Accepted'), 'rejected':tr('Rejected'), 'undelivered':tr('Not delivered')}.get(item.status, item.status) }}</p>{% endfor %}
 {% for ui in (r.live_ui or []) if not readonly %}<form class="live-ui question" data-run="{{r.id}}" data-ui-id="{{ui.id}}" data-method="{{ui.method}}"><fieldset><legend>{{ui.title or tr('Response requested')}}</legend>{% if ui.message %}<p>{{ui.message}}</p>{% endif %}
 {% if ui.method == 'select' %}{% for option in ui.options or [] %}<label><input type="radio" name="value" value="{{option}}" required> {{option}}</label>{% endfor %}
 {% elif ui.method == 'confirm' %}<label><input type="radio" name="value" value="true" required> {{tr('Yes')}}</label><label><input type="radio" name="value" value="false"> {{tr('No')}}</label>

@@ -1,0 +1,64 @@
+name: Extended TracePilot checks
+
+on:
+  schedule:
+    - cron: '27 2 * * *'
+  workflow_dispatch:
+    inputs:
+      public_checks:
+        type: boolean
+        description: Contact public MCP, A2A, PyPI and npm services
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  extended:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(((github.event_name == 'schedule' && vars.TRACEPILOT_PUBLIC_CHECKS == 'true') || inputs.public_checks) && '["large_file","public_mcp","public_a2a","live_registries"]' || '["large_file"]') }}
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: tracepilot
+          POSTGRES_PASSWORD: tracepilot_test
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tracepilot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Install Chromium
+        if: matrix.test == 'public_a2a' || matrix.test == 'live_registries'
+        run: python -m playwright install --with-deps chromium --only-shell
+      - name: Install Pi
+        if: matrix.test == 'public_a2a' || matrix.test == 'large_file'
+        env:
+          PI_LICENSE_FILE: ${{ runner.temp }}/pi-LICENSE
+        run: sh scripts/install-pi.sh
+      - name: Check space for the 1 GiB round trip
+        if: matrix.test == 'large_file'
+        run: python -c 'import shutil,tempfile; assert shutil.disk_usage(tempfile.gettempdir()).free >= 6 * 1024**3'
+      - name: Run the selected extended check
+        env:
+          DATABASE_SERVER: postgresql://tracepilot:tracepilot_test@127.0.0.1:5432/postgres
+          TEST_NAME: ${{ matrix.test }}
+        run: python scripts/run-tests.py --allow-public "$TEST_NAME"

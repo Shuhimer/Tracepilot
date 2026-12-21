@@ -1,0 +1,44 @@
+groups:
+  - name: tracepilot
+    rules:
+      - alert: TracePilotScrapeDown
+        expr: up{job="tracepilot"} == 0 or absent(up{job="tracepilot"})
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: Check the private route, TLS, scrape credentials and web deployment.
+      - alert: TracePilotWebhookSenderStopped
+        expr: tracepilot_webhook_enabled == 1 and tracepilot_webhook_sender_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Check sender availability and the enrolled destination.
+      - alert: TracePilotWebhookBacklog
+        expr: tracepilot_webhook_oldest_seconds > 300 or tracepilot_webhook_pending > 8000
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Check receiver health before events expire or the outbox fills.
+      - alert: TracePilotWebhookLoss
+        expr: increase(tracepilot_webhook_exhausted_total[10m]) + increase(tracepilot_webhook_expired_total[10m]) + increase(tracepilot_webhook_replaced_total[10m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: Inspect failed deliveries and reconcile the receiver with source records.
+      - alert: TracePilotRunFailures
+        expr: tracepilot_failure_ratio_24h > 0.1 and tracepilot_finished_runs_24h >= 20
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Review runtime startup and connection tests in Operations.
+      - alert: TracePilotStoragePressure
+        expr: tracepilot_storage_max_ratio >= 0.9 or tracepilot_storage_exceeded > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Review the affected storage quotas before raising limits or cleaning files.
+      - alert: TracePilotQueueDelay
+        expr: tracepilot_queue_oldest_seconds > 600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Review queue reasons and quota waits in Operations.

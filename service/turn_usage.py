@@ -1,4 +1,5 @@
 """Expose reported turn totals and structured activity without copying credentials."""
+import re
 
 
 def _agent_state(events, index, run_status, label):
@@ -25,24 +26,58 @@ def _agent_state(events, index, run_status, label):
 def _activity(run):
     events = run.get("events") or []
     agents = []
+    labels = []
     compactions = 0
+    compact_results = []
+    context = None
+    # Keep raw commands and arbitrary outputs in the existing transcript. The
+    # activity panel exposes a bounded summary with no command arguments.
+    steps = []
     for index, event in enumerate(events):
         body = event["body"]
-        if event["kind"] == "status" and body == "compacting":
-            compactions += 1
+        kind = event["kind"]
+        if kind == "activity":
+            match = re.fullmatch(r"context ([0-9]{1,12}) ([1-9][0-9]{0,11})", body)
+            if match:
+                tokens, window = map(int, match.groups())
+                context = dict(tokens=tokens, window=window, percent=round(tokens * 100 / window, 1))
+            match = re.fullmatch(r"compact (completed|failed|aborted) ([0-9]{0,12})", body)
+            if match:
+                compact_results.append((match[1], int(match[2]) if match[2] else None))
+                steps.append(("compact_" + match[1], compact_results[-1][1]))
+            continue
+        if kind == "status" and body in ("compacting", "retrying"):
+            if body == "compacting":
+                compactions += 1
+            steps.append((body, ""))
+        if kind != "tool":
+            continue
+        tool = re.match(r"[a-zA-Z0-9_.:-]{1,64}(?:\s|$)", body)
+        name = tool[0].strip() if tool else ""
         # Adjacent tool events may be merged for rendering. Do not attribute
         # results when concurrent tools make the association ambiguous.
-        if event["kind"] != "tool" or "\n" in body:
-            continue
-        if body.startswith("A2A · "):
-            label = body[len("A2A · "):]
-        elif body.strip() == "a2a_message":
-            label = None
+        if "\n" not in body and (body.startswith("A2A · ") or body.strip() == "a2a_message"
+                                 or body.startswith("a2a_message · ")):
+            label = body.partition(" · ")[2][:128]
+            agents.append(_agent_state(events, index, run["status"], label if name == "A2A" else None))
+            labels.append(label)
+            steps.append(("agent", len(agents)-1))
         else:
-            continue
-        agents.append(_agent_state(events, index, run["status"], label))
-    run["agent_states"] = agents
-    run["compaction_starts"] = compactions
+            steps.append(("tool", name))
+    run.update(agent_states=agents, agent_labels=labels, compaction_starts=compactions,
+               compact_results=compact_results, context_usage=context,
+               activity_steps=steps[-30:], earlier_steps=max(len(steps)-30, 0))
+    if any(e["kind"] == "activity" for e in events):
+        run["events"] = [e for e in events if e["kind"] != "activity"]
+    start = run.get("created_at")
+    run["timeline"] = []
+    if start and not run.get("inherited"):
+        for key, name in (("created_at","queued"), ("started_at","preparing"),
+                          ("worker_started_at","worker"), ("execution_started_at","executing"),
+                          ("finalizing_at","finalizing"), ("finished_at",run["status"])):
+            if run.get(key):
+                elapsed = max(0, int((run[key]-start).total_seconds()))
+                run["timeline"].append((name, f"{elapsed // 60}:{elapsed % 60:02d}"))
 
 
 def add_turn_usage(c, runs):

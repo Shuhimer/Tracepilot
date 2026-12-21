@@ -6,10 +6,20 @@ from branches import run, session
 from cancel_run import auth
 from smoke import app, db
 from service.turn_usage import add_turn_usage
+from service.pi_rpc import PiRun
 
 
 def main():
     os.environ.setdefault("MODEL_URL", "http://unused.invalid/model")
+    captured = []
+    worker = PiRun(None, lambda kind, body: captured.append((kind,body)), None, None)
+    worker.handle_event({"type":"compaction_end","result":{"tokensBefore":12345, "summary":"private-summary"}})
+    worker.request = ("1", "get_session_stats", None)
+    worker.response({"id":"1", "success":True, "data":{"sessionFile":"private-file",
+                     "contextUsage":{"tokens":4096,"contextWindow":16384}}}, None)
+    worker.request = ("2", "get_session_stats", None)
+    worker.response({"id":"2", "success":False}, None)
+    assert captured == [("activity","compact completed 12345"),("activity","context 4096 16384")]
     client = app.test_client()
     with db() as c:
         storage = c.execute("INSERT INTO personal_storage(owner_id,name) VALUES ('alice','Usage') RETURNING id").fetchone()["id"]
@@ -26,6 +36,8 @@ def main():
         events = [('status','compacting'), ('status','running'), ('tool','A2A · Analyst'),
                   ('output','Analyst · completed'), ('tool','A2A · Reviewer'),
                   ('tool_error','Reviewer · HTTP 500'), ('tool','a2a_message '), ('output','tool reply')]
+        events.extend(captured)
+        events.append(("activity","invalid private-event"))
         for kind, body in events:
             c.execute("INSERT INTO chat_event(run_id,kind,body) VALUES (%s,%s,%s)",(first,kind,body))
         turns = [dict(id=first,events=[dict(kind=k,body=v) for k,v in events],status='succeeded'),
@@ -35,6 +47,9 @@ def main():
         assert conn.execute.call_count == 1
         assert turns[0]["agent_states"] == ["completed", "failed", "received"]
         assert turns[0]["compaction_starts"] == 1
+        assert turns[0]["context_usage"]["percent"] == 25
+        assert turns[0]["agent_labels"] == ["Analyst", "Reviewer", ""]
+        assert not any(event["kind"] == "activity" for event in turns[0]["events"])
         assert turns[0]["token_usage"]["partial"] and turns[0]["token_usage"]["output_tokens"] == 25
         assert turns[1]["token_usage"] is None
         turns[1]["events"] = [dict(kind="tool",body="A2A · Test")]
@@ -49,6 +64,9 @@ def main():
         assert '2,500' in details and '800' in details and '>25<' in details
         assert "private-connection" not in page.text and "private-id" not in page.text
         assert 'Compaction starts' in details and 'A2A agent' in details
+        assert "25.0%" in details and "12,345" in details and "Run timeline" in details
+        assert "Analyst" in details and "Reviewer" in details
+        assert "private-event" not in page.text
         assert "HTTP 500" not in details and "tool reply" not in details
     assert client.get(f"/sessions/{sid}",headers=auth("bob")).status_code == 404
     print("Batched turn usage, absent metrics, agent status, compaction and shared chat passed.")
