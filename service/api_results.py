@@ -34,6 +34,24 @@ def result_workspace(c, rid):
 
 
 def init_app(app, db, enabled):
+    @app.get("/api/v1/runs/<uuid:rid>/answer")
+    def api_answer(rid):
+        enabled()
+        with db() as c:
+            row = c.execute("""SELECT r.id,r.session_id,r.status,r.answer,r.failure_reason,r.interaction,r.finished_at
+                FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
+                WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now() AND NOT r.inherited AND NOT r.access_revoked
+                    AND r.storage_id=coalesce(%s::uuid,r.storage_id)""", (rid, g.owner, g.get("token_storage"))).fetchone()
+        if not row:
+            abort(404)
+        asked = row.pop("interaction") or {}
+        finished = row["status"] not in ("queued", "running")
+        row["answer"] = row["answer"] if finished else None
+        row["question"] = ({"text": asked["question"], "options": asked.get("options") or []}
+                           if finished and asked.get("question") else None)
+        row["finished_at"] = row["finished_at"].isoformat() if row["finished_at"] else None
+        return jsonify(row)
+
     @app.get("/api/v1/runs/<uuid:rid>/files")
     def api_files(rid):
         enabled()

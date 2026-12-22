@@ -66,6 +66,9 @@ def validate(config):
     pi_version = config.get("pi_version", "")
     if not isinstance(pi_version, str) or (pi_version not in ("", "latest") and not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", pi_version)):
         raise ValueError("pi_version must be latest or an exact npm version (for example, 1.10.0).")
+    replicas = config.get("web_replicas", 1)
+    if type(replicas) is not int or not 1 <= replicas <= 20:
+        raise ValueError("web_replicas must be a whole number from 1 to 20.")
     identity_provider = env.get("TRACEPILOT_IDENTITY_PROVIDER", "")
     external_identity = isinstance(identity_provider, str) and bool(identity_provider.strip())
     database_secret = config.get("database_secret")
@@ -299,6 +302,29 @@ def verify(config, run_timeout=None):
         print("Verification workspace removed.")
 
 
+def service_manifests(config):
+    """Render deploy/service.yaml for this configuration."""
+    env = config["env"]
+    manifests = (DEPLOY / "service.yaml").read_text()
+    manifests = manifests.replace("image: analysis-web:release", "image: " + json.dumps(config["web_image"]))
+    reference = config.get("database_secret", {"name": "analysis-config", "key": "DATABASE_URL"})
+    old_ref = "{name: analysis-config, key: DATABASE_URL}"
+    new_ref = "{name: " + json.dumps(reference["name"]) + ", key: " + json.dumps(reference["key"]) + "}"
+    if manifests.count(old_ref) != 3:
+        raise ValueError("Expected three DATABASE_URL Secret references in service manifest.")
+    manifests = manifests.replace(old_ref, new_ref)
+    revision = hashlib.sha256(json.dumps({"env": env, "database_secret": reference}, sort_keys=True).encode()).hexdigest()
+    manifests = manifests.replace("    metadata: {labels:", '    metadata: {annotations: {tracepilot-config: "' + revision + '"}, labels:')
+    replicas = config.get("web_replicas", 1)
+    web = "metadata: {name: web, namespace: analysis}\nspec:\n  replicas: "
+    if manifests.count(web + "1\n") != 1:
+        raise ValueError("Expected one web replica count in service manifest.")
+    manifests = manifests.replace(web + "1\n", web + str(replicas) + "\n")
+    if replicas > 1:
+        manifests += "---\n" + (DEPLOY / "web-availability.yaml").read_text()
+    return manifests
+
+
 def launch(action, config, run_timeout=None):
     env = config["env"]
     if action == "check":
@@ -322,16 +348,7 @@ def launch(action, config, run_timeout=None):
     def k(*args, **kwargs):
         return subprocess.run([*kubectl, *args], check=True, **kwargs)
     if action == "deploy":
-        manifests = (DEPLOY / "service.yaml").read_text()
-        manifests = manifests.replace("image: analysis-web:release", "image: " + json.dumps(config["web_image"]))
-        reference = config.get("database_secret", {"name": "analysis-config", "key": "DATABASE_URL"})
-        old_ref = "{name: analysis-config, key: DATABASE_URL}"
-        new_ref = "{name: " + json.dumps(reference["name"]) + ", key: " + json.dumps(reference["key"]) + "}"
-        if manifests.count(old_ref) != 3:
-            raise ValueError("Expected three DATABASE_URL Secret references in service manifest.")
-        manifests = manifests.replace(old_ref, new_ref)
-        revision = hashlib.sha256(json.dumps({"env": env, "database_secret": reference}, sort_keys=True).encode()).hexdigest()
-        manifests = manifests.replace("    metadata: {labels:", '    metadata: {annotations: {tracepilot-config: "' + revision + '"}, labels:')
+        manifests = service_manifests(config)
         k("get", "runtimeclass", env["RUNTIME_CLASS"], "-o", "name")
         k("get", "ingressclass", config["ingress_class"], "-o", "name")
         k("apply", "-f", str(DEPLOY / "platform.yaml"))

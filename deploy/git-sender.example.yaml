@@ -1,0 +1,34 @@
+# Optional: creates tracepilot/* branches for approved proposals. This pod alone holds the Git credentials.
+# Use a web image built with WITH_GIT_MIRRORS=true and an SSH client, or HTTPS with a credential helper.
+# Secret git-sender: GIT_DESTINATIONS ({"<workspace UUID>": "ssh://git@host/team/repo.git"}), id_ed25519, known_hosts.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: git-sender, namespace: analysis}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: analysis-git-sender}}
+  template:
+    metadata: {labels: {app: analysis-git-sender}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+      - name: git-sender
+        image: analysis-web:release
+        command: [python, -m, service.git_sender]
+        envFrom: [{secretRef: {name: analysis-config}}]
+        env:
+        - {name: TRACEPILOT_GIT_REVIEW, value: "true"}
+        # Use the same mapping as the web deployment.
+        - {name: TRACEPILOT_GIT_MIRRORS, value: '{"<workspace UUID>": "/mnt/git/repo.git"}'}
+        - {name: GIT_SSH_COMMAND, value: "ssh -i /git-secret/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/git-secret/known_hosts"}
+        - name: TRACEPILOT_GIT_DESTINATIONS
+          valueFrom: {secretKeyRef: {name: git-sender, key: GIT_DESTINATIONS}}
+        resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+        securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        volumeMounts:
+        - {name: secret, mountPath: /git-secret, readOnly: true}
+        - {name: mirror, mountPath: /mnt/git, readOnly: true}
+      volumes:
+      - {name: secret, secret: {secretName: git-sender, defaultMode: 0440}}
+      - {name: mirror, persistentVolumeClaim: {claimName: git-mirror, readOnly: true}}

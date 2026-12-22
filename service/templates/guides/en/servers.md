@@ -8,6 +8,12 @@ Use **HTTPS** when possible. HTTP traffic is unencrypted. Personal connections t
 
 > Enter **credentials** outside JSON. With `Authorization`, the app adds `Bearer` automatically.
 
+#### Tool permissions
+
+A successful test saves the server's tool list. Choose **Allow**, **Ask first** or **Block** for each tool. A read-only label sent by the server is only a hint. New or changed tools ask until you save the list again.
+
+For servers that require sign-in, choose **OAuth**. Each person signs in with their own account, and calls use only that account's access.
+
 #### Context7 example
 
 Use **Streamable HTTP**, then ask “Find the Flask app.route documentation using Context7.”

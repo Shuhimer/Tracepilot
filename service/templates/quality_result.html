@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}{{evaluation.name}} · {{ tr('Analysis quality') }}{% endblock %}
+{% block body %}<div class="connections skills-page quality-page">{% if waiting %}<meta http-equiv="refresh" content="10">{% endif %}
+<h1>{{evaluation.name}}</h1><p><a href="{{url_for('admin_quality')}}">{{ tr('Analysis quality') }}</a></p>
+{% if waiting %}<p role="status">{{ tr('{count} runs remaining. This page refreshes until they finish.').format(count=waiting) }}</p>{% endif %}
+<table><thead><tr><th></th>{% for side in evaluation.sides %}<th scope="col">{{'AB'[loop.index0]}}</th>{% endfor %}</tr></thead><tbody>
+{% for key,label in [('model_label',tr('Model')),('effort',tr('Reasoning effort')),('profile_label',tr('Runtime profile')),('skill_label',tr('Approved skill')),('instructions',tr('Project instructions'))] %}{% if evaluation.sides[0][key] or evaluation.sides[1][key] %}<tr><th scope="row">{{label}}</th>{% for side in evaluation.sides %}<td>{{ side[key]|truncate(200) or tr('Default') }}</td>{% endfor %}</tr>{% endif %}{% endfor %}
+<tr><th scope="row">{{ tr('Correct answers') }}</th>{% for t in totals %}<td><strong>{{t.correct}} / {{t.done}}</strong></td>{% endfor %}</tr>
+<tr><th scope="row">{{ tr('Failed runs') }}</th>{% for t in totals %}<td>{{t.failed}}</td>{% endfor %}</tr>
+<tr><th scope="row">{{ tr('Median time') }}</th>{% for t in totals %}<td>{{ tr('{seconds} s').format(seconds=t.seconds) if t.seconds is not none else '—' }}</td>{% endfor %}</tr>
+<tr><th scope="row">{{ tr('Estimated cost') }}</th>{% for t in totals %}<td>{{ '$%.4f'|format(t.cost) if t.cost is not none else tr('No price set') }}</td>{% endfor %}</tr></tbody></table>
+{% if pairs|length<20 %}<p>{{ tr('With few samples, a difference of one or two answers can be chance. Repeat the comparison before deciding.') }}</p>{% endif %}
+{% set states={'queued':tr('Queued'),'running':tr('Analyzing…'),'failed':tr('Run failed'),'canceled':tr('Canceled'),'missing':tr('This chat is no longer available.')} %}
+{% for pair in pairs %}<section class="skill-card"><h2>{{pair.name}}</h2><p>{{ tr('Expected in the answer') }}: <code>{{pair.expected.split('\n')|join(' · ')}}</code></p>
+<div class="trial-sides">{% for item in pair.sides %}<section><h3>{{'AB'[loop.index0]}} · {% if item.status=='succeeded' %}{{ tr('Correct') if item.correct else tr('Not found: {values}').format(values=item.missing|join(', ')) }}{% else %}{{states[item.status]}}{% endif %}</h3>
+{% if item.failure_reason %}<p>{{item.failure_reason}}</p>{% endif %}{% if item.answer %}<pre tabindex="0">{{item.answer}}</pre>{% endif %}</section>{% endfor %}</div></section>{% endfor %}
+</div>{% endblock %}

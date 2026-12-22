@@ -13,6 +13,8 @@ Set `TRACEPILOT_INTEGRATION_API=true` in the web deployment and restart it. Use 
 | `/api/v1/workspaces` | `items` containing workspace ID, name and role from the signed-in user's workspace list |
 | `/api/v1/runs?limit=50` | Most recent own runs first, with `items` and `next_before`. Pass that UUID as `before` for the next page. The page size is 1–100. |
 | `/api/v1/runs/{run_id}` | One matching run, or HTTP 404 |
+| `/api/v1/runs/{run_id}/answer` | Markdown answer, failure reason and any question the run asked. `answer` is null until the run finishes. Tokens need the answer permission. |
+| `/api/v1/openapi.json` | OpenAPI 3.1 description of every path and field |
 | `/api/v1/runs/{run_id}/files` | Output paths, changes, sizes, current state and download URLs for a successful run you own |
 | `/api/v1/runs/{run_id}/files/download?path=...` | Binary attachment for an exact match to the current file version. A replaced or removed output returns 409. |
 | `/api/v1/publications` | IDs, workspace IDs and titles for workspace reports you published |
@@ -43,6 +45,7 @@ Apply migrations through 054 and set **all three** web flags to `true` to enable
 
 | POST path | Permission | Body |
 |---|---|---|
+| `/api/v1/sessions` | Create chats | JSON containing `request_key` (UUID) and an optional `title` (1–100 characters). Returns the chat's `id` with 201, or 200 for a retry |
 | `/api/v1/sessions/{session_id}/runs` | Submit and cancel runs | JSON containing `request_key` (UUID) and `prompt` (1–16,000 characters) |
 | `/api/v1/runs/{run_id}/cancel` | Submit and cancel runs | No body |
 | `/api/v1/workflows/{schedule_id}/runs` | Trigger workflows | JSON containing only `request_key` (UUID). Copy the schedule ID from Scheduled runs. |
@@ -59,6 +62,18 @@ Grant run access only to trusted callers. It allows agent execution with the cha
 Successful submission returns 202 and the run ID. Reuse the same UUID only to retry a request on the same chat or schedule. A replay returns 200 and the original ID. A different prompt for a reused chat key returns 409. Workflow deduplication lasts while both the schedule and the original run exist. A paused or busy workflow returns 409. Cancel returns the run snapshot. A queued run stops immediately. For a running job, poll until the controller finishes stopping it. Repeated cancellations have no additional effect.
 
 Uploads create a fresh path and return 201. Existing paths and busy workspaces return 409. Check ingress upload limits and available temporary storage. Quotas apply. The access history records action IDs and token IDs. Prompts, credentials and upload contents are excluded.
+
+### From request to answer
+
+One token with the create chats, run and answer permissions covers the whole exchange. Only newly issued tokens can have the new permissions.
+
+1. Create a chat with `POST /api/v1/sessions`. It starts with the same default connections and skills as a new chat in the browser.
+2. Submit with `POST /api/v1/sessions/{id}/runs`. If a selected MCP server requires sign-in, the response is 409 with `sign_in_required`. Sign in once in the browser.
+3. Poll the status, then read `GET /api/v1/runs/{id}/answer`. If `question` is set, send the reply to the same chat.
+
+### Request limits
+
+Each token can make 120 requests a minute. Beyond that the API returns 429 with `Retry-After`. Change the limit with `TRACEPILOT_API_REQUESTS_PER_MINUTE` in the web environment. A token can hold two event streams and each web process `TRACEPILOT_API_STREAMS` (default 3). Further streams return 429, so poll the status instead.
 
 ## Per-user webhook subscriptions
 

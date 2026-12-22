@@ -103,6 +103,9 @@ def create_session():
 
 def add_run_lifecycle(c, runs):
     turn_usage.add_turn_usage(c, runs)
+    ratings = {row["run_id"]: row for row in c.execute("SELECT * FROM answer_rating WHERE run_id=ANY(%s)", ([run["id"] for run in runs],))}
+    for run in runs:
+        run["rating"] = ratings.get(run["id"])
     queue_reason = None
     if any(run["status"] == "queued" and not run["workspace_busy"] for run in runs):
         capacity = system_settings.current_settings(c)["max_runtimes"]

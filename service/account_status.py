@@ -3,16 +3,23 @@
 Directory searches are requester-scoped and are never evidence of deactivation.
 Status providers must apply their own connection and request deadlines.
 """
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from functools import lru_cache
 import logging
 import os
+from threading import Lock
+import time
 
 from flask import abort
 
 from .db import db
 from .site_identity import load_provider, ProviderUnavailable
 
+_pool = ThreadPoolExecutor(max_workers=32, thread_name_prefix="account-status")
+_lock = Lock()
+_pending = {}
+_recent = {}
 ACTIVE, DISABLED, UNKNOWN = "ACTIVE", "DISABLED", "UNKNOWN"
 VARIABLE = "TRACEPILOT_ACCOUNT_STATUS_PROVIDER"
 
@@ -41,6 +48,45 @@ def status(owner):
     return UNKNOWN
 
 
+def statuses(owners, max_age=0, timeout=10):
+    """Look up several owners at once for the controller, never while holding a lock.
+
+    A lookup that misses the deadline counts as UNKNOWN now. Its late answer is kept for the
+    next loop. Only ACTIVE answers are reused, and only for max_age seconds."""
+    if not configured():
+        return {owner: ACTIVE for owner in owners}
+    result, waiting = {}, {}
+    now = time.monotonic()
+    with _lock:
+        for owner in owners:
+            at, state = _recent.get(owner, (0, None))
+            if state == ACTIVE and now-at < max_age:
+                result[owner] = state
+                continue
+            if owner not in _pending:
+                _pending[owner] = _pool.submit(_lookup, owner)
+            waiting[owner] = _pending[owner]
+    wait(waiting.values(), timeout=timeout)
+    for owner, future in waiting.items():
+        result[owner] = future.result() if future.done() and not future.cancelled() else UNKNOWN
+        if not future.done() and future.cancel():
+            with _lock:
+                _pending.pop(owner, None)
+    return result
+
+
+def _lookup(owner):
+    started = time.monotonic()
+    state = status(owner)
+    with _lock:
+        _pending.pop(owner, None)
+        if len(_recent) > 10000:
+            _recent.clear()
+        # Count the age from the question, not from a late answer.
+        _recent[owner] = (started, state)
+    return state
+
+
 def enforce(owner):
     if not configured():
         return
@@ -58,10 +104,9 @@ def observe(c, owner, state):
             checked_at=now(), retry_after=excluded.retry_after""", (owner,state,state))
 
 
-def schedule_ready(c, row):
+def schedule_ready(c, row, state):
     if not configured():
         return True
-    state = status(row["owner_id"])
     if state == DISABLED:
         c.execute("""UPDATE chat_schedule SET next_at=NULL,retry_at=NULL,alert='disabled'
                      WHERE session_id=%s""", (row["session_id"],))
@@ -82,38 +127,39 @@ def stop_runs(c, owner, storage=None):
               (owner,storage,storage))
 
 
-def verified_owner():
-    """Find an eligible owner before claiming. An outage cannot consume a slot."""
+REUSE_SECONDS = 15
+
+
+def verified_owners(limit):
+    """Eligible owners before claiming, oldest request first. An outage cannot consume a slot."""
     with db() as c:
-        row=c.execute("""SELECT a.owner_id FROM analysis_run r
+        rows = c.execute("""SELECT a.owner_id,min(r.created_at) AS first FROM analysis_run r
             JOIN authorized_session a ON a.id=r.session_id
             WHERE r.status='queued' AND NOT r.cancel_requested AND NOT r.access_revoked
                 AND a.expires_at>now() AND account_status_due(a.owner_id)
                 AND NOT EXISTS (SELECT FROM analysis_run busy
                                 WHERE busy.status='running' AND busy.storage_id=r.storage_id)
                 AND usage_block_reason(a.owner_id,r.storage_id) IS NULL
-            ORDER BY r.created_at,r.id LIMIT 1""").fetchone()
-    if not row:
-        return None
-    owner = row["owner_id"]
-    state = status(owner)
+            GROUP BY a.owner_id ORDER BY first,a.owner_id LIMIT %s""", (limit,)).fetchall()
+    owners = [row["owner_id"] for row in rows]
+    states = statuses(owners, REUSE_SECONDS)
     with db() as c:
-        observe(c,owner,state)
-        if state == DISABLED:
-            stop_runs(c,owner)
-    return owner if state == ACTIVE else None
+        for owner, state in states.items():
+            observe(c,owner,state)
+            if state == DISABLED:
+                stop_runs(c,owner)
+    return [owner for owner in owners if states[owner] == ACTIVE]
 
 
-def check_running(rid):
+def check_running(runs):
     """Recheck on recovery too, including claims without a Kubernetes Job yet."""
-    if not configured():
-        return ACTIVE
+    if not configured() or not runs:
+        return {}
     with db() as c:
-        row=c.execute("""SELECT a.owner_id FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
-            WHERE r.id=%s AND r.status='running' AND NOT r.cancel_requested""",(rid,)).fetchone()
-    if not row:
-        return ACTIVE
-    return status(row["owner_id"])
+        rows=c.execute("""SELECT r.id,a.owner_id FROM analysis_run r JOIN analysis_session a ON a.id=r.session_id
+            WHERE r.id=ANY(%s) AND r.status='running' AND NOT r.cancel_requested""",(list(runs),)).fetchall()
+    states = statuses({row["owner_id"] for row in rows}, REUSE_SECONDS)
+    return {row["id"]: states[row["owner_id"]] for row in rows}
 
 
 def init_app(app):

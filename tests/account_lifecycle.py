@@ -63,7 +63,7 @@ def main():
         assert notification_sender.deliver_one(config)
         messenger.send.assert_not_called()
         schedules.tick()
-        assert accounts.verified_owner() is None
+        assert accounts.verified_owners(4) == []
         with db() as c:
             assert c.execute("SELECT next_at,alert FROM chat_schedule").fetchone()=={"next_at":None,"alert":"disabled"}
             assert c.execute("SELECT status FROM analysis_run WHERE id=%s",(second,)).fetchone()["status"]=="canceled"

@@ -1,6 +1,7 @@
-"""Propose changes to tracked text files. No pushing credentials in the web app."""
+"""Propose changes to files of a mirrored repository. No pushing credentials in the web app."""
 from contextlib import closing
 from difflib import unified_diff
+import hashlib
 import os
 
 from flask import abort, g, redirect, render_template, request, url_for
@@ -9,29 +10,156 @@ from . import blobs
 from .authorization import accessible_storage, audit, permits
 from .db import db
 from .git_mirror import git, mirror, tree
+from .i18n import tr
+
+MAX_FILES = 20
+MAX_BYTES = 65536
 
 
 def enabled():
     return os.getenv("TRACEPILOT_GIT_REVIEW","").lower() in ("true","1")
 
 
-def change(repo, sid, path, revision, blob):
-    if git(repo,"rev-parse","--verify","HEAD^{commit}").decode().strip()!=revision:
-        raise ValueError
-    entry=tree(repo,revision).get(path)
-    if not entry or entry[1]>65536 or not blob or path.lower().startswith("repo/.github/"):
-        raise ValueError
-    original=git(repo,"cat-file","blob",entry[0])
+def head(repo):
+    return git(repo,"rev-parse","--verify","HEAD^{commit}").decode().strip()
+
+
+def allowed(path):
+    return path.startswith("repo/") and not path.lower().startswith("repo/.github/") and ".git" not in path.casefold().split("/")
+
+
+def workspace_bytes(sid, blob):
     with closing(blobs.open_blob(sid,blob)[0]) as stream:
-        data=stream.read(65537)
-    if len(data)>65536 or b"\x00" in original+data or original==data:
+        data=stream.read(MAX_BYTES+1)
+    if len(data)>MAX_BYTES:
         raise ValueError
-    # Include line endings in the review so a CRLF-only edit is visible.
-    lines=[[repr(s) for s in x.decode().splitlines(keepends=True)] for x in (original,data)]
-    if max(map(len,lines))>2000:
+    return data
+
+
+def candidates(c, sid, entries):
+    """Workspace files under repo/ that differ from HEAD, and imported files that were removed."""
+    rows={r["path"]:r for r in c.execute("""SELECT path,blob,size_bytes FROM workspace_file
+        WHERE storage_id=%s AND starts_with(path,'repo/') ORDER BY path""",(sid,))}
+    imported={r["path"] for r in c.execute("""SELECT DISTINCT path FROM workspace_blob_name
+        WHERE storage_id=%s AND starts_with(path,'repo/')""",(sid,))}
+    found, read=[], 0
+    for path,row in rows.items():
+        if not row["blob"] or row["size_bytes"]>MAX_BYTES or not allowed(path):
+            continue
+        entry=entries.get(path)
+        if entry and entry[1]==row["size_bytes"]:
+            read+=1
+            if read>200:
+                break
+            data=workspace_bytes(sid,row["blob"])
+            digest=hashlib.new("sha256" if len(entry[0])==64 else "sha1",b"blob %d\0"%len(data)+data).hexdigest()
+            if digest==entry[0]:
+                continue
+        found.append({"path":path,"action":"updated" if entry else "created","blob":row["blob"]})
+    # A file that was never imported is not a deletion.
+    found+=[{"path":path,"action":"deleted","blob":None} for path in sorted(imported & entries.keys() - rows.keys()) if allowed(path)]
+    return found[:200]
+
+
+def change(repo, sid, files, revision):
+    """Return new contents and a combined diff, or ValueError when a reviewed file moved on in the mirror."""
+    current=head(repo)
+    base=tree(repo,revision)
+    latest=base if current==revision else tree(repo,current)
+    # The commit starts from the reviewed revision, so that revision must be part of the branch.
+    if current!=revision and git(repo,"merge-base",revision,current).decode().strip()!=revision:
         raise ValueError
-    diff="\n".join(unified_diff(*lines,fromfile="HEAD",tofile=path,lineterm=""))
-    return data,diff
+    contents, diff={}, []
+    for item in files:
+        path, entry=item["path"], base.get(item["path"])
+        if not allowed(path) or entry!=latest.get(path) or (entry is None)!=(item["action"]=="created") or entry and entry[1]>MAX_BYTES:
+            raise ValueError
+        original=git(repo,"cat-file","blob",entry[0]) if entry else b""
+        data=workspace_bytes(sid,item["blob"]) if item["blob"] else None
+        after=data or b""
+        if b"\x00" in original+after or entry and data==original:
+            raise ValueError
+        # Include line endings in the review so a CRLF-only edit is visible.
+        lines=[[repr(s) for s in x.decode().splitlines(keepends=True)] for x in (original,after)]
+        if max(map(len,lines))>2000:
+            raise ValueError
+        names=("/dev/null" if entry is None else "HEAD:"+path, "/dev/null" if data is None else path)
+        diff.extend(unified_diff(*lines,fromfile=names[0],tofile=names[1],lineterm=""))
+        if not after and entry is None or not original and data is None:
+            diff.append(f"{path}: "+(tr("Empty file")))
+        contents[path]=data
+    # Git cannot hold a file and a folder with the same name.
+    final=(latest.keys()|{p for p,d in contents.items() if d is not None})-{p for p,d in contents.items() if d is None}
+    folders={"/".join(p.split("/")[:n]) for p in final for n in range(1,p.count("/")+1)}
+    if folders & final:
+        raise ValueError
+    return contents,"\n".join(diff)
+
+
+def files_of(c, proposal):
+    return c.execute("SELECT path,action,blob FROM git_proposal_file WHERE proposal_id=%s ORDER BY path",(proposal,)).fetchall()
+
+
+def current(c, sid, files):
+    """The workspace still holds what was proposed."""
+    rows={r["path"]:r["blob"] for r in c.execute("SELECT path,blob FROM workspace_file WHERE storage_id=%s AND path=ANY(%s)",
+                                                 (sid,[item["path"] for item in files]))}
+    return all(rows.get(item["path"])==item["blob"] if item["blob"] else item["path"] not in rows for item in files)
+
+
+def propose(c, sid, repo):
+    title=request.form.get("title","").strip()
+    revision=request.form["revision"]
+    if len(title)>200 or not title.isprintable():
+        abort(400)
+    if head(repo)!=revision:
+        abort(409,description=tr("Source or workspace version changed."))
+    found={f"{item['blob'] or 'deleted'}:{item['path']}":item for item in candidates(c,sid,tree(repo,revision))}
+    chosen=[found.get(key) for key in dict.fromkeys(request.form.getlist("change"))]
+    if not 1<=len(chosen)<=MAX_FILES:
+        abort(400,description=tr("Select 1 to {count} files.").format(count=MAX_FILES))
+    if None in chosen:
+        abort(409,description=tr("Source or workspace version changed."))
+    try:
+        change(repo,sid,chosen,revision)
+    except ValueError:
+        abort(409,description=tr("Only UTF-8 text up to 64 KiB and 2,000 lines can be proposed."))
+    paths=sorted(item["path"] for item in chosen)
+    if c.execute("""SELECT 1 FROM git_proposal p JOIN git_proposal_file f ON f.proposal_id=p.id
+            WHERE p.storage_id=%s AND p.state IN ('pending','approved') AND f.path=ANY(%s)""",(sid,paths)).fetchone():
+        abort(409,description=tr("An open proposal already contains one of these files."))
+    pid=c.execute("INSERT INTO git_proposal(storage_id,revision,author,title) VALUES (%s,%s,%s,%s) RETURNING id",
+                  (sid,revision,g.owner,title or paths[0].removeprefix("repo/")[:200])).fetchone()["id"]
+    for item in chosen:
+        c.execute("INSERT INTO git_proposal_file VALUES (%s,%s,%s,%s)",(pid,item["path"],item["action"],item["blob"]))
+    audit(c,sid,"git_proposed",str(pid),files=len(chosen))
+
+
+def decide(c, sid, repo, action, manager):
+    item=c.execute("""SELECT * FROM git_proposal WHERE storage_id=%s AND id::text=%s
+        AND state IN ('pending','approved','failed') FOR UPDATE""",(sid,request.form["id"])).fetchone()
+    if not item:
+        abort(404)
+    if not manager or g.owner==item["author"]:
+        abort(403)
+    if action=="reject":
+        if c.execute("SELECT %s::timestamptz>now() AS busy",(item["sending_until"],)).fetchone()["busy"]:
+            abort(409,description=tr("The branch is being created. Try again in a few minutes."))
+        state="rejected"
+    else:
+        if item["state"]!={"approve":"pending","retry":"failed"}[action]:
+            abort(409)
+        files=files_of(c,item["id"])
+        try:
+            if action=="approve" and not current(c,sid,files):
+                raise ValueError
+            change(repo,sid,files,item["revision"])
+        except (ValueError,FileNotFoundError):
+            abort(409,description=tr("Source or workspace version changed."))
+        state="approved"
+    c.execute("""UPDATE git_proposal SET reviewer=%s,state=%s,attempts=0,available_at=now(),problem=NULL WHERE id=%s""",
+              (g.owner,state,item["id"]))
+    audit(c,sid,"git_"+state,str(item["id"]))
 
 
 def init_app(app):
@@ -48,49 +176,21 @@ def init_app(app):
             if request.method=="POST":
                 action=request.form["action"]
                 if action=="propose":
-                    path=request.form["path"]
-                    revision=request.form["revision"]
-                    row=c.execute("SELECT blob FROM workspace_file WHERE storage_id=%s AND path=%s",
-                                  (sid,path)).fetchone()
-                    if not row or str(row["blob"])!=request.form.get("blob"):
-                        abort(409)
-                    try:
-                        change(repo,sid,path,revision,row["blob"])
-                    except ValueError:
-                        abort(409)
-                    item=c.execute("""INSERT INTO git_proposal(storage_id,path,revision,blob,author)
-                        VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
-                        (sid,path,revision,row["blob"],g.owner)).fetchone()
-                    if not item:
-                        abort(409)
-                    audit(c,sid,"git_proposed",str(item["id"]),path=path)
-                elif action in ("approve","reject"):
-                    item=c.execute("""SELECT p.*,f.blob AS current_blob FROM git_proposal p LEFT JOIN workspace_file f
-                        USING(storage_id,path) WHERE p.storage_id=%s AND p.id::text=%s AND p.state IN ('pending','approved')
-                        FOR UPDATE OF p""",(sid,request.form["id"])).fetchone()
-                    if not item:
-                        abort(404)
-                    if not manager or g.owner==item["author"]:
-                        abort(403)
-                    if action=="approve":
-                        if item["state"]!="pending" or item["current_blob"]!=item["blob"]:
-                            abort(409)
-                        try:
-                            change(repo,sid,item["path"],item["revision"],item["blob"])
-                        except ValueError:
-                            abort(409)
-                    state="approved" if action=="approve" else "rejected"
-                    c.execute("UPDATE git_proposal SET reviewer=%s,state=%s WHERE id=%s",(g.owner,state,item["id"]))
-                    audit(c,sid,"git_"+state,str(item["id"]),path=item["path"])
+                    propose(c,sid,repo)
+                elif action in ("approve","reject","retry"):
+                    decide(c,sid,repo,action,manager)
                 else:
                     abort(400)
                 return redirect(url_for("git_changes",sid=sid),303)
-            items=c.execute("""SELECT p.*,f.blob AS current_blob FROM git_proposal p LEFT JOIN workspace_file f
-                USING(storage_id,path) WHERE p.storage_id=%s ORDER BY created_at DESC LIMIT 100""",(sid,)).fetchall()
+            revision=head(repo)
+            open_changes=candidates(c,sid,tree(repo,revision))
+            items=c.execute("SELECT * FROM git_proposal WHERE storage_id=%s ORDER BY created_at DESC LIMIT 100",(sid,)).fetchall()
             for item in items:
-                if str(item["id"])==request.args.get("review") and item["current_blob"]==item["blob"]:
+                item["files"]=files_of(c,item["id"])
+                if str(item["id"])==request.args.get("review"):
                     try:
-                        _,item["diff"]=change(repo,sid,item["path"],item["revision"],item["blob"])
-                    except ValueError:
+                        if item["state"]=="failed" or current(c,sid,item["files"]):
+                            _,item["diff"]=change(repo,sid,item["files"],item["revision"])
+                    except (ValueError,FileNotFoundError):
                         pass
-        return render_template("git_changes.html",items=items,store=store,manager=manager)
+        return render_template("git_changes.html",items=items,store=store,manager=manager,revision=revision,changes=open_changes)

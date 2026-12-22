@@ -83,6 +83,10 @@ Measure the migration on a restored copy first. Migration 049 builds history ind
 
 **Upgrading through 038–059**. Back up PostgreSQL and files together. Pause new admissions on the old controller, confirm the web init container has applied migrations through 059 and use matching controller and worker versions. For MinIO, refresh ingress with `python3 scripts/launch.py deploy`. For manual ingress, add `/jobs`, `/notifications` and `/schedules` to existing routes. Keep `/internal` private.
 
+**Upgrading through 068**. Follow the same procedure and update the web, controller and worker together. Migration 068 moves the files of Git proposals to a new table, so the change proposals page of the old web version can fail briefly during the rollout. If the API is enabled, only newly issued tokens can have the new permissions.
+
+**Web replicas**. Add `"web_replicas": 2` at the top level of the configuration and run `python3 scripts/launch.py deploy` (default 1, maximum 20). With two or more, it also applies a PodDisruptionBudget so that node maintenance leaves a web pod running. During a rollout the new pod becomes ready before the old one stops, and requests in progress have 60 seconds to finish. Longer downloads or uploads can be interrupted. Keep one replica if files are on a ReadWriteOnce PVC. CPU and memory in [service.yaml](../deploy/service.yaml) are starting values, so adjust them to your load.
+
 New limits and automatic access history deletion default to off. Sync [organization quotas](organization-quotas.md) separately. [API and webhooks](integration-api.md) are optional. Enable `TRACEPILOT_INTEGRATION_API=true` in the web environment and route `/api/v1` only when using the API. Webhook delivery requires a separate sender process.
 
 Account status integration, API writes, deferred inputs and Git proposals are separate opt-ins. Deploy with defaults first, then enable only the integrations you need.

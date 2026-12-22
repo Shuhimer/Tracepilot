@@ -3,11 +3,17 @@ kind: Deployment
 metadata: {name: web, namespace: analysis}
 spec:
   replicas: 1
+  # Start and check the new pod before the old one stops.
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
   selector: {matchLabels: {app: analysis-web}}
   template:
     metadata: {labels: {app: analysis-web}}
     spec:
       automountServiceAccountToken: false
+      # Longer than preStop plus the gunicorn --graceful-timeout.
+      terminationGracePeriodSeconds: 90
+      topologySpreadConstraints:
+      - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: analysis-web}}}
       initContainers:
       - name: migrate
         image: analysis-web:release
@@ -23,7 +29,14 @@ spec:
         - name: DATABASE_URL
           valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
         ports: [{containerPort: 8080}]
-        readinessProbe: {httpGet: {path: /health, port: 8080}}
+        startupProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 3, failureThreshold: 40}
+        readinessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 5, timeoutSeconds: 5}
+        livenessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+        # Requests stop arriving before the server starts to shut down.
+        lifecycle: {preStop: {exec: {command: [sleep, "10"]}}}
+        # Starting values. Adjust them to the measured load.
+        resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+        securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
 ---
 apiVersion: v1
 kind: Service
@@ -47,6 +60,14 @@ spec:
       - name: controller
         image: analysis-web:release
         command: [python,-m,service.controller]
+        # Every loop touches this file. Restart a controller whose loop is stuck.
+        livenessProbe:
+          exec: {command: [python, -c, "import os,time; assert time.time()-os.stat('/tmp/tracepilot-controller').st_mtime<600"]}
+          initialDelaySeconds: 60
+          periodSeconds: 60
+          timeoutSeconds: 10
+        resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+        securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
         env:
         - name: DATABASE_URL
           valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}

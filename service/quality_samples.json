@@ -1,0 +1,22 @@
+[
+ {"name": {"en": "Quarter total", "ko": "분기 합계", "ja": "四半期の合計"},
+  "prompt": {"en": "What is the total revenue in sales.csv?", "ko": "sales.csv의 전체 매출은 얼마인가요?", "ja": "sales.csvの売上合計はいくらですか？"},
+  "expected": "4300000",
+  "files": {"sales.csv": "month,channel,revenue_krw\n2026-01,online,700000\n2026-01,store,500000\n2026-02,online,850000\n2026-02,store,600000\n2026-03,online,900000\n2026-03,store,750000\n"}},
+ {"name": {"en": "Growth rate", "ko": "증감률", "ja": "増減率"},
+  "prompt": {"en": "By what percentage did total revenue in sales.csv grow from January to March 2026? Give one decimal place.", "ko": "sales.csv에서 2026년 1월 대비 3월 전체 매출은 몇 % 늘었나요? 소수 첫째 자리까지 답하세요.", "ja": "sales.csvで、2026年1月から3月にかけて売上合計は何%増えましたか？小数第1位まで答えてください。"},
+  "expected": "37.5",
+  "files": {"sales.csv": "month,channel,revenue_krw\n2026-01,online,700000\n2026-01,store,500000\n2026-02,online,850000\n2026-02,store,600000\n2026-03,online,900000\n2026-03,store,750000\n"}},
+ {"name": {"en": "Duplicates and missing values", "ko": "중복과 빈 값", "ja": "重複と欠損値"},
+  "prompt": {"en": "orders.csv contains duplicated orders and empty amounts. Count each order_id once, ignore empty amounts, and give the number of orders with an amount and their total.", "ko": "orders.csv에는 중복된 주문과 빈 금액이 있습니다. order_id마다 한 번만 세고 금액이 빈 주문은 제외해, 남은 주문 수와 금액 합계를 알려 주세요.", "ja": "orders.csvには重複した注文と空の金額があります。order_idごとに1回だけ数え、金額が空の注文は除いて、残りの注文数と合計金額を答えてください。"},
+  "expected": "4\n61500",
+  "files": {"orders.csv": "order_id,customer,amount\nA-1,Kim,12000\nA-2,Lee,\nA-3,Park,8500\nA-1,Kim,12000\nA-4,Choi,21000\nA-5,Jung,20000\nA-3,Park,8500\n"}},
+ {"name": {"en": "Join two files", "ko": "두 파일 결합", "ja": "2ファイルの結合"},
+  "prompt": {"en": "Which region has the highest revenue when you join sales.csv and stores.csv by store_id? Give the region and its revenue.", "ko": "sales.csv와 stores.csv를 store_id로 결합했을 때 매출이 가장 큰 지역과 그 매출을 알려 주세요.", "ja": "sales.csvとstores.csvをstore_idで結合したとき、売上が最も大きい地域とその売上を答えてください。"},
+  "expected": "R2\n990",
+  "files": {"sales.csv": "store_id,revenue\n1,400\n2,310\n3,600\n1,150\n4,120\n2,80\n", "stores.csv": "store_id,region\n1,R1\n2,R2\n3,R2\n4,R3\n5,R4\n"}},
+ {"name": {"en": "Weighted average", "ko": "가중 평균", "ja": "加重平均"},
+  "prompt": {"en": "What is the average price per unit in units.csv, weighted by quantity? Give two decimal places.", "ko": "units.csv에서 수량으로 가중한 평균 단가는 얼마인가요? 소수 둘째 자리까지 답하세요.", "ja": "units.csvの数量で加重した平均単価はいくらですか？小数第2位まで答えてください。"},
+  "expected": "13.33",
+  "files": {"units.csv": "product,unit_price,quantity\nA,10,50\nB,20,20\nC,15,20\n"}}
+]

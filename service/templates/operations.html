@@ -22,11 +22,11 @@
 'organization_concurrency':tr('Waiting for an organization runtime slot'),
 'user_concurrency':tr('User concurrency limit'),'busy':tr('Workspace busy'),'paused':tr('Admissions paused'),
 'capacity':tr('All slots in use'),'ready':tr('Awaiting admission')} %}
-<dl>
+{% if queue.causes %}<dl>
 {% for cause,count in queue.causes|dictsort(false,'value',true) %}
 <div><dt>{{ causes.get(cause,tr('Unknown')) }}</dt><dd>{{ count }}</dd></div>
-{% else %}<p>{{ tr('No queued jobs.') }}</p>{% endfor %}
-</dl>
+{% endfor %}
+</dl>{% else %}<p>{{ tr('No queued jobs.') }}</p>{% endif %}
 <a href="{{url_for('system_settings_page',_anchor='limits')}}">{{tr('Runtime limits')}}</a>
 </section>
 <section>

@@ -1,0 +1,44 @@
+name: Security scan
+
+# New advisories appear without a commit, so this runs apart from the regular checks.
+on:
+  schedule:
+    - cron: '43 3 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [requirements.txt, Dockerfile, scripts/install-pi.sh, .github/workflows/security.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pip-audit==2.10.1
+      - run: python -m pip_audit -r requirements.txt
+
+  images:
+    name: ${{ matrix.target }} image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web, worker]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target ${{ matrix.target }} -t scanned:${{ matrix.target }} .
+      - run: docker save scanned:${{ matrix.target }} -o image.tar
+      # The scanner is pinned by digest and receives only the image, without the Docker socket or a token.
+      - name: Fixable high and critical vulnerabilities
+        run: >-
+          docker run --rm -v "$PWD/image.tar:/image.tar:ro"
+          ghcr.io/aquasecurity/trivy@sha256:016eae51fdcf989332a5404af7e8f625cd5d95d7c0907a221d080a996f556500
+          image --input /image.tar --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1

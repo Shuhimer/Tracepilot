@@ -28,6 +28,8 @@ Use stable IDs matching [site integration](site-integration.md). Return exactly 
 
 With no provider configured, existing authentication, token directory checks and automation continue. The console disables account cleanup. When configured, status is checked for interactive requests and token use, at schedule submission, before admission, on running job reconciliation and before sending external notifications. Unknown states block protected web requests with 503. Queued requests wait and due occurrences retain their original time. Deferrals do not consume notification attempts, but normal outbox age limits apply. Controller reconciliation withholds job creation and result commitment until the status is known. Existing Kubernetes jobs keep their deadlines.
 
+The controller looks up several accounts at once, outside database locks, and waits at most 10 seconds in each cycle. Accounts without an answer count as `UNKNOWN` until the next cycle. Only `ACTIVE` results are reused, for 15 seconds, so a deactivation can reach run admission up to 15 seconds late.
+
 The optional provider method `last_active_at(user_id)` returns a timezone-aware Python datetime or `None`. The controller stores the latest observation for the **Inactive account days** filter. Missing or unavailable timestamps remain unknown. Inactivity alone never suspends an account.
 
 ## Review and transfer

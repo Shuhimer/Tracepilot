@@ -5,7 +5,7 @@
 {% if ui_lang != "en" %}<script src="/assets/locales/{{ ui_lang }}.js"></script>{% endif %}<script src="/static/locale.js"></script><script src="/static/theme.js"></script><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/product-shell.css"><link rel="stylesheet" href="/static/file-workspace.css"><link rel="stylesheet" href="/static/management.css">
 <link rel="stylesheet" href="/static/user-picker.css"><script defer src="/static/setup-guide.js"></script><script defer src="/static/user-picker.js"></script><script defer src="/static/notification-badge.js"></script><script defer src="/static/chat-search.js"></script><link rel="stylesheet" href="/static/command-palette.css"><script defer src="/static/command-palette.js"></script></head>
 {% set shared_page = request.endpoint == 'manage_connections' and scope == 'shared' %}
-{% set console = g.is_admin and (shared_page or request.endpoint in ('admin.admin_storage','admin.delete_inactive_storage','system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin.delete_storage','review_skills','account_lifecycle','admin_audit') or (request.endpoint == 'files.explore' and not store.role)) %}
+{% set console = g.is_admin and (shared_page or request.endpoint in ('admin.admin_storage','admin.delete_inactive_storage','system_settings_page','admin_operations','admin_storage_quota','admin_usage','admin.delete_storage','review_skills','account_lifecycle','admin_audit','admin_quality','show_evaluation') or (request.endpoint == 'files.explore' and not store.role)) %}
 {% set personal = request.endpoint in ('manage_memory','manage_skills','personal_tokens','skill_library') or (request.endpoint == 'manage_connections' and scope == 'personal') %}
 {% macro icon(name) %}<svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#{{name}}"></use></svg>{% endmacro %}
 {% set personal_commands = [
@@ -24,18 +24,19 @@
 {% set admin_commands = [
  ('system',tr('System settings'),url_for('system_settings_page'),request.endpoint=='system_settings_page'),
  ('history',tr('Operations'),url_for('admin_operations'),request.endpoint=='admin_operations'),
- ('storage',tr('Manage all storage'),url_for('admin.admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_operations','admin_storage_quota','admin_usage','review_skills','account_lifecycle','admin_audit')),
+ ('storage',tr('Manage all storage'),url_for('admin.admin_storage'),not shared_page and request.endpoint not in ('system_settings_page','admin_operations','admin_storage_quota','admin_usage','review_skills','account_lifecycle','admin_audit','admin_quality','show_evaluation')),
  ('storage',tr('Storage limits'),url_for('admin_storage_quota'),request.endpoint=='admin_storage_quota'),
  ('reports',tr('Usage and limits'),url_for('admin_usage'),request.endpoint=='admin_usage'),
  ('people',tr('Account lifecycle'),url_for('account_lifecycle'),request.endpoint=='account_lifecycle'),
  ('history',tr('Access history'),url_for('admin_audit'),request.endpoint=='admin_audit'),
  ('connections',tr('Manage shared connections'),url_for('manage_connections',scope='shared'),shared_page),
- ('skills',tr('Skill library'),url_for('review_skills'),request.endpoint=='review_skills')] %}
+ ('skills',tr('Skill library'),url_for('review_skills'),request.endpoint=='review_skills'),
+ ('reports',tr('Analysis quality'),url_for('admin_quality'),request.endpoint in ('admin_quality','show_evaluation'))] %}
 {% endif %}
 <body data-area="{{'admin' if console else 'personal' if personal else 'work'}}"><a class="skip" href="#content">{{ tr('Skip to content') }}</a>
 <header class="app-header"><div class="brand-group"><button id="nav-toggle" type="button" aria-haspopup="dialog" aria-controls="mobile-navigation" aria-expanded="false" aria-label="{{ tr('Open navigation menu') }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#menu"></use></svg></button><button id="sidebar-toggle" type="button" aria-controls="desktop-nav" aria-expanded="true" aria-label="{{ tr('Collapse navigation panel') }}" title="{{ tr('Collapse navigation panel') }}"><svg class="shell-icon" aria-hidden="true"><use href="/static/navigation.svg#side"></use></svg></button><a class="brand" href="{{url_for('home')}}"><i aria-hidden="true">›_</i>TracePilot</a></div>
 {% if console or personal %}<strong class="area-name">{{ tr('Admin console') if console else tr('Personal settings') }}</strong>{% endif %}
-<button id="command-open" type="button" aria-controls="command-palette" aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+p Meta+Shift+p" aria-label="{{tr('Commands')}}" title="{{tr('Commands')}}">{{icon('search')}}<span>{{tr('Commands')}}</span><kbd>Ctrl ⇧ P</kbd></button>
+<button id="command-open" type="button" aria-controls="command-palette" aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+p Meta+Shift+p" aria-label="{{tr('Commands')}}" title="{{tr('Commands')}}">{{icon('search')}}<span>{{tr('Commands')}}</span><kbd aria-hidden="true">Ctrl ⇧ P</kbd></button>
 <button id="account-open" aria-label="{{ tr('Personal settings') }} · {{g.owner}}" aria-haspopup="dialog" aria-controls="account-panel" type="button" title="{{ tr('Personal settings') }}">
 <span class="initial" aria-hidden="true">{{g.owner[:1]|upper}}</span><span class="account-id">{{g.owner}}</span>{{ icon('system') }}</button></header>
 {% include 'command_palette.html' %}

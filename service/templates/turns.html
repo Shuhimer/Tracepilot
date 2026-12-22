@@ -39,6 +39,14 @@
 </form>
 {% endif %}
 {% endif %}
+{% if not readonly and r.status=='succeeded' and r.execution_mode!='plan' and not r.inherited %}
+<div class="answer-rating"><form method="post" action="{{url_for('rate_answer',rid=r.id)}}"><button class="secondary" name="rating" value="helpful" aria-pressed="{{'true' if r.rating and r.rating.helpful else 'false'}}">{{ tr('Helpful') }}</button></form>
+<details data-seq="rating-{{r.id}}"><summary>{{ tr('Reported as a problem') if r.rating and not r.rating.helpful else tr('Report a problem') }}</summary><form method="post" action="{{url_for('rate_answer',rid=r.id)}}">
+<label>{{ tr('What is wrong?') }}<select name="reason">{% for value,label in rating_reasons().items() %}<option value="{{value}}" {% if r.rating and r.rating.reason==value %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+<label>{{ tr('Details') }} <small>{{ tr('Optional') }}</small><textarea name="note" rows="2" maxlength="1000">{{r.rating.note if r.rating else ''}}</textarea></label>
+<label class="check"><input type="checkbox" name="shared" value="1" {% if r.rating and r.rating.shared %}checked{% endif %}> {{ tr('Share my request and this answer with administrators to improve quality') }}</label>
+<button name="rating" value="wrong">{{ tr('Send') }}</button></form></details></div>
+{% endif %}
 {% if not readonly and r.changes %}{% set held=r.changes %}
 <section class="mode-approval held-changes" aria-label="{{tr('Proposed file changes')}}">
 <strong>{{tr('Files from the unfinished run') if r.status=='failed' else tr('Proposed file changes')}}</strong>

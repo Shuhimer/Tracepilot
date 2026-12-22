@@ -14,13 +14,13 @@
 <button name="action" value="add">{{tr('Save changes')}}</button></form></details>
 {% endif %}
 {% for role in roles %}<details class="skill-card"><summary>{{role.name}} · {{models.get(role.model,role.model or tr('Deployment model'))}}</summary>
-<code>@agent:{{role.id}}</code><pre>{{role.instructions}}</pre>
+<code>@agent:{{role.id}}</code><pre tabindex="0">{{role.instructions}}</pre>
 {% if manager %}<form method="post"><input type="hidden" name="id" value="{{role.id}}"><button name="action" value="remove">{{tr('Remove')}}</button></form>{% endif %}</details>{% endfor %}
 <h2>{{tr('Project skills')}}</h2>
 <p>{{tr('Project skills are on in new chats of every member. Each member can turn them off per chat.')}}</p>
 {% for skill in skills %}<details class="skill-card"><summary>{{skill.title or skill.name}} · {{tr('Version {version}').format(version=skill.version)}}{% if skill.applied %} · {{tr('Project default')}}{% elif skill.pinned %} · {{tr('Not applied yet')}}{% endif %}{% if skill.state=='withdrawn' %} · {{tr('Removed from the library')}}{% endif %}</summary>
-<p>{{skill.description}}</p>{% if skill.diff and skill.pinned %}<details open><summary>{{tr('Version {version} is available').format(version=skill.newer_version)}}</summary><pre class="skill-diff">{{skill.diff}}</pre>{% if manager %}<form method="post"><input type="hidden" name="id" value="{{skill.newer_id}}"><button name="action" value="pin">{{tr('Update to version {version}').format(version=skill.newer_version)}}</button></form>{% endif %}</details>{% endif %}
-<pre>{{skill.body}}</pre>{% for file in skill.files %}<p><a href="{{url_for('skill_file',digest=file.digest,path=file.path)}}">{{file.path}}</a> · {{file.size|filesizeformat(true)}}</p>{% endfor %}<form class="toolbar" method="post"><input type="hidden" name="id" value="{{skill.id}}">
+<p>{{skill.description}}</p>{% if skill.diff and skill.pinned %}<details open><summary>{{tr('Version {version} is available').format(version=skill.newer_version)}}</summary><pre class="skill-diff" tabindex="0">{{skill.diff}}</pre>{% if manager %}<form method="post"><input type="hidden" name="id" value="{{skill.newer_id}}"><button name="action" value="pin">{{tr('Update to version {version}').format(version=skill.newer_version)}}</button></form>{% endif %}</details>{% endif %}
+<pre tabindex="0">{{skill.body}}</pre>{% for file in skill.files %}<p><a href="{{url_for('skill_file',digest=file.digest,path=file.path)}}">{{file.path}}</a> · {{file.size|filesizeformat(true)}}</p>{% endfor %}<form class="toolbar" method="post"><input type="hidden" name="id" value="{{skill.id}}">
 {% if skill.pinned and skill.state!='withdrawn' %}<button class="secondary" name="action" value="install">{{tr('Install copy')}}</button>{% endif %}
 {% if manager %}{% if not skill.applied and skill.state=='approved' %}<button name="action" value="pin">{{tr('Use in this project')}}</button>{% endif %}{% if skill.pinned %}<button class="secondary" name="action" value="unpin">{{tr('Stop using')}}</button>{% endif %}{% endif %}
 </form></details>{% else %}<p>{{tr('No skills available.')}}</p>{% endfor %}

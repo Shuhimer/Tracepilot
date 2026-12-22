@@ -20,14 +20,14 @@
 <div class="runtime-usage-header"><div><h2 id="runtime-usage-heading">{{ tr('Runtime usage') }}</h2>
 <p>{{ tr('Current queued and running jobs, with completed jobs from the past 24 hours. Limits and measured usage are shown separately.') }}</p></div><button type="button" id="runtime-usage-refresh">{{ tr('Refresh') }}</button></div>
 <p id="runtime-usage-status" role="status" aria-live="polite"></p><p id="runtime-metrics-status"></p>
-<div class="scroll" hidden><table><thead><tr>
+<div class="scroll" role="region" tabindex="0" aria-label="{{tr('Runtime usage')}}" hidden><table><thead><tr>
 <th scope="col">{{ tr('Runtime profile') }}</th><th scope="col">{{ tr('Queued') }}</th><th scope="col">{{ tr('Running') }}</th><th scope="col">{{ tr('Succeeded') }}</th><th scope="col">{{ tr('Failed') }}</th><th scope="col">{{ tr('Canceled') }}</th><th scope="col">{{ tr('Completed runtime') }}</th><th scope="col">{{ tr('Active CPU limit') }}</th><th scope="col">{{ tr('Active memory limit') }}</th><th scope="col">{{ tr('Measured CPU') }}</th><th scope="col">{{ tr('Measured memory') }}</th><th scope="col">{{ tr('Measured pods') }}</th>
 </tr></thead><tbody id="runtime-usage-rows"></tbody></table></div></section>
 {% if startups %}
 <section aria-labelledby="startup-heading"><h2 id="startup-heading">{{tr('Worker startup diagnostics')}}</h2>
 <p>{{tr('Up to 25 workers awaiting first contact or failed during startup in the past 24 hours.')}}</p>
 {% set reasons={'awaiting_pod':'Waiting for a Pod','scheduling':'Scheduling','unschedulable':'Scheduling blocked','image_pull_error':'Image pull failed','container_setup':'Preparing container','container_error':'Container startup failed','worker_starting':'Waiting for worker contact'} %}
-<div class="scroll"><table><thead><tr><th>{{tr('Workspace')}}</th><th>{{tr('Job')}}</th><th>{{tr('Status')}}</th><th>{{tr('Last observation')}}</th></tr></thead>
+<div class="scroll" role="region" tabindex="0" aria-label="{{tr('Worker startup diagnostics')}}"><table><thead><tr><th>{{tr('Workspace')}}</th><th>{{tr('Job')}}</th><th>{{tr('Status')}}</th><th>{{tr('Last observation')}}</th></tr></thead>
 <tbody>{% for r in startups %}<tr><td>{{r.name}}</td><td><code>run-{{r.id}}</code></td><td>{{tr('Failed') if r.status=='failed' else tr('Preparing')}}</td><td>{{tr(reasons.get(r.startup_reason,'No observation yet'))}}</td></tr>{% endfor %}</tbody></table></div></section>
 {% endif %}
 <section aria-labelledby="timing-heading"><h2 id="timing-heading">{{ tr('Run timing') }}</h2>

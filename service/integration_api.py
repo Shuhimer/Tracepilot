@@ -15,6 +15,7 @@ from flask import abort, g, jsonify, request
 from .authorization import accessible_storage, visible_stores
 from . import api_actions, api_results, personal_tokens, account_status
 from .personal_tokens import authenticate_token
+from .api_schema import document as api_document
 from .db import db as connect
 
 
@@ -26,6 +27,11 @@ def init_app(app, db):
     personal_tokens.init_app(app)
     api_actions.init_app(app)
     api_results.init_app(app, db, enabled)
+
+    @app.get("/api/v1/openapi.json")
+    def api_schema():
+        enabled()
+        return jsonify(api_document(os.environ["PUBLIC_ORIGIN"].rstrip("/")))
 
     @app.get("/api/v1/workspaces")
     def api_workspaces():

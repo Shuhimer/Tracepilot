@@ -1,5 +1,6 @@
 """Calendar schedules and reusable private workflows on the normal analysis queue."""
 from datetime import time
+import logging
 import re
 from uuid import UUID, uuid4
 
@@ -10,7 +11,7 @@ from psycopg.types.json import Jsonb
 from .authorization import accessible_storage
 from .db import db
 from .i18n import tr
-from . import account_status, run_rpc
+from . import account_status, mcp_oauth, run_rpc
 
 
 def revoke(c, storage, owner):
@@ -20,8 +21,6 @@ def revoke(c, storage, owner):
 
 def enqueue(c, row, manual=False):
     """Caller holds the schedule row and a shared workspace lock."""
-    if manual:
-        account_status.enforce(row["owner_id"])
     sid = row["session_id"]
     if c.execute("""SELECT 1 FROM analysis_run WHERE id=%s AND status IN ('queued','running')""",
                  (row["last_run"],)).fetchone():
@@ -34,6 +33,15 @@ def enqueue(c, row, manual=False):
             WHERE storage_id=%s AND path=%s""", (row["storage_id"], row["watch_path"])).fetchone()
         if not version or version["id"] == row["watched_version"]:
             return
+    if row["linked_session"]:
+        chat = c.execute("SELECT tool_settings FROM analysis_session WHERE id=%s", (row["linked_session"],)).fetchone()
+        prefs = chat["tool_settings"] if chat else {}
+    else:
+        prefs = row["saved_settings"] or {}
+    if mcp_oauth.needing_login(c, row["owner_id"], prefs):
+        # Runs would fail without the owner's sign-in.
+        c.execute("UPDATE chat_schedule SET next_at=NULL,retry_at=NULL,alert='settings' WHERE session_id=%s", (sid,))
+        return
     try:
         with c.transaction():
             execution = row["linked_session"]
@@ -55,21 +63,32 @@ def enqueue(c, row, manual=False):
         return run["id"]
 
 
+DUE = """(q.retry_at<=now() OR (q.retry_at IS NULL AND q.next_at<=now()))"""
+
+
 def tick():
-    # Claim one occurrence per due schedule. Missed dates coalesce into one.
+    # Missed dates coalesce into one occurrence per schedule.
     with db() as c:
-        due = c.execute("""SELECT q.* FROM active_schedule q
-            JOIN personal_storage s ON s.id=q.storage_id
-            WHERE (q.retry_at<=now() OR (q.retry_at IS NULL AND q.next_at<=now()))
+        due = c.execute(f"""SELECT q.session_id,q.owner_id FROM active_schedule q WHERE {DUE}
               AND account_status_due(q.owner_id)
-            ORDER BY coalesce(q.retry_at,q.next_at),q.session_id LIMIT 32
-            FOR SHARE OF s SKIP LOCKED FOR UPDATE OF q SKIP LOCKED""").fetchall()
-        for row in due:
-            if not account_status.schedule_ready(c, row):
-                continue
-            c.execute("""UPDATE chat_schedule SET next_at=next_schedule_time(now(),local_time,zone,weekday,month_day)
-                         WHERE session_id=%s AND next_at<=now()""", (row["session_id"],))
-            enqueue(c, row)
+            ORDER BY coalesce(q.retry_at,q.next_at),q.session_id LIMIT 32""").fetchall()
+    # Ask the account provider before taking any lock.
+    states = account_status.statuses({row["owner_id"] for row in due})
+    for item in due:
+        try:
+            with db() as c:
+                # One short transaction per schedule. The workspace may be busy; try again next time.
+                row = c.execute(f"""SELECT q.* FROM active_schedule q JOIN personal_storage s ON s.id=q.storage_id
+                    WHERE q.session_id=%s AND q.owner_id=%s AND {DUE}
+                    FOR SHARE OF s SKIP LOCKED FOR UPDATE OF q SKIP LOCKED""",
+                    (item["session_id"], item["owner_id"])).fetchone()
+                if not row or not account_status.schedule_ready(c, row, states[row["owner_id"]]):
+                    continue
+                c.execute("""UPDATE chat_schedule SET next_at=next_schedule_time(now(),local_time,zone,weekday,month_day)
+                             WHERE session_id=%s AND next_at<=now()""", (row["session_id"],))
+                enqueue(c, row)
+        except Exception:
+            logging.exception("Could not process schedule %s", item["session_id"])
 
 
 def schedule_alerts():

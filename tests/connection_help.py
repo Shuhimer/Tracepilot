@@ -42,7 +42,7 @@ def check_guide(page, form, method, kind):
 
     transport.select_option(method)
     expect(guide.locator('[data-method]:visible')).to_have_attribute('data-method', method)
-    expect(guide.locator('h4')).to_have_count(2)
+    expect(guide.locator('h4')).to_have_count(3)
     expect(guide.locator('ol li').first).to_be_visible()
     expect(guide.locator('blockquote')).to_be_visible()
     example = guide.locator('pre code.language-json').inner_text().strip()

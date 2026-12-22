@@ -93,7 +93,10 @@ def from_uploads(c, uploads, previous=None, remove=()):
     if len({path.casefold() for path in files}) != len(files) or any(
             other.startswith(path + "/") for path in files for other in files):
         abort(400, description=tr("Two files have the same path."))
-    ordered = [files[path] for path in sorted(files)]
+    return save_bundle(c, [files[path] for path in sorted(files)])
+
+
+def save_bundle(c, ordered):
     digest = hashlib.sha256(json.dumps(ordered, sort_keys=True).encode()).hexdigest()
     c.execute("INSERT INTO skill_bundle VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
               (digest, Jsonb(ordered), sum(item["size"] for item in ordered)))

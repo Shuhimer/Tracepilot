@@ -10,9 +10,10 @@ The project can select a default runtime profile from its assigned profiles. An 
 
 ## Review a skill
 
-1. Save a personal skill in **My skills**. Select it in **Skill library → Submit for review**. Review the content before submitting. The settings page sends a snapshot to the administrator.
-2. A different site administrator opens **Admin console → Skill library**, inspects the instructions and approves or removes the submission. Only one approved release per name is listed. Later personal edits require another review.
-3. Users can inspect the exact instructions, install a disabled copy and enable it under **My skills**. This never overwrites an existing skill. Removing a release stops new installations. Existing personal copies are independent.
+1. Save a skill in **My skills** and choose it under **Skill library → Request approval**. You can submit its files and a trial result with it.
+2. A site administrator other than the author opens **Admin console → Skill library**, reviews the changes from the current version, every attached file and the trial, then approves or rejects it. Each approval creates a version, and earlier versions remain.
+3. People install an approved skill as a personal copy. **My skills** shows when a newer version is available, and each person updates their own copy.
+4. Owners and project administrators can pin an approved version in **Project team** and apply it to every member's chats, with nothing to install. Each run records the skill versions it used.
 
 ## Connect a read-only Git mirror
 
@@ -32,16 +33,29 @@ Open the workspace and choose **Project team**. Owners and project administrator
 
 In a chat, enable the roles you want under **Tool settings**. Type @ and select one or more agents. Explicit project mentions run up to three calls in parallel. The primary agent receives replies in mention order. Duplicate mentions count once. Each call consumes the run's model-call budget and records reported token usage. Plan mode disables delegation. Review requires an explicit connection grant per run. Removing a role prevents further calls. Ordinary remote A2A agents retain their configured transport.
 
-Managers can pin a reviewed library release in **Project team**. Editors can read the instructions and install their own disabled copy. Enable it in **My skills**. Unpinning or withdrawing the release does not change installed copies.
+Roles can compute on the CSV or text files they receive with the `calculate` tool. Calculations run in a separate process as the worker's OS user, with run credentials removed from the environment. This is not a full sandbox, so let only trusted administrators write role instructions.
 
 ## Propose a Git branch
 
-The default integration remains read-only. To enable proposals, set `TRACEPILOT_GIT_REVIEW=true` with the mirror mapping. For an existing tracked text file, choose **Compare with HEAD → Propose change**. The proposal records the mirror commit and workspace version. A different workspace owner or project administrator reviews the diff in **Change proposals** and can approve or reject it. The review shows escaped line endings. Refresh the proposal if the source or workspace file changed. Only tracked UTF-8 text up to 64 KiB and 2,000 lines is supported. Files in .github are excluded.
+The integration is read-only by default. Set `TRACEPILOT_GIT_REVIEW=true` with the mirror mapping in the web deployment, and **Git → Change proposals** lists the files that differ from HEAD.
 
-An operator publishes an approved proposal from a separate trusted process with Git, the application dependencies, database and storage access, the same mirror mapping, review flag and account status configuration. Set `TRACEPILOT_GIT_DESTINATION` only in this process to the matching repository's SSH or HTTPS URL. Use a narrowly scoped credential helper or SSH agent and verified host keys. Keep credentials out of the URL, web service and workers. Restrict the publisher to new tracepilot/* branches on the server. Treat proposed code as untrusted and restrict automatic CI on review branches.
+- Select up to 20 files under `repo/` that you edited, added or deleted after importing them, and propose them as one commit. Files must be UTF-8 text up to 64 KiB and 2,000 lines. `.github` is excluded.
+- An owner or project administrator other than the author reviews the diff, with line endings shown, and approves it. If a proposed file changes in the mirror or workspace, it cannot be approved, so create a new proposal. Changes to other files do not matter.
 
-```sh
-python scripts/publish-change.py "$WORKSPACE_ID" "$PROPOSAL_ID"
-```
+A separate process creates the `tracepilot/<proposal-id>` branch for approved proposals. Only this process holds Git write credentials.
 
-The script rechecks roles, approved state, source revision and workspace blob. It creates only `tracepilot/<proposal-id>` and refuses an existing branch. Changes to the default branch require a separate Git review and merge. If interrupted during publication, verify the destination and audit history before retrying.
+1. Deploy `python -m service.git_sender` based on [git-sender.example.yaml](../deploy/git-sender.example.yaml). It needs the same database, storage, mirror mapping and account status configuration as the web service.
+2. In this process only, set `TRACEPILOT_GIT_DESTINATIONS` to a JSON object mapping workspace UUIDs to SSH or HTTPS URLs. Keep credentials out of the URLs. Use an SSH key with verified host keys, or a credential helper.
+3. On the Git server, allow it to create only `tracepilot/*` branches. Treat proposed code as untrusted and restrict automatic CI on these branches.
+
+The sender rechecks the roles and account status of the author and reviewer. A proposal always produces the same commit, so an interrupted attempt repeats automatically. Connection problems are retried up to 10 times at growing intervals. Lost access or a different branch with the same name stops the attempts. The proposal shows the reason, and a reviewer can try again. Merging into the default branch remains a separate Git review.
+
+To send one proposal immediately, an operator can run `python scripts/publish-change.py "$WORKSPACE_ID" "$PROPOSAL_ID"`.
+
+## Compare analysis quality
+
+**Admin console → Analysis quality** compares two settings on questions with known answers. The model, reasoning effort, runtime profile, project instructions and an approved skill can differ.
+
+- Add the five built-in samples or write your own. Enter one expected value per line, with a tolerance such as `±1%` if needed. Grading only checks that each number or text appears in the answer. Read the answers to judge the reasoning.
+- Comparisons use the normal queue and cost tokens. Delete the two workspaces created in the administrator's name when you no longer need them. Results remain after the chats expire.
+- People can mark each answer as helpful or report a problem. Administrators see the share by model. A request and answer appear only if their author shares them, and can become a sample.

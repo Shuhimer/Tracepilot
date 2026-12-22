@@ -1,0 +1,7 @@
+# Applied by scripts/launch.py when web_replicas is 2 or more. Node maintenance keeps one web pod running.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: web, namespace: analysis}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app: analysis-web}}

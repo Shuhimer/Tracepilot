@@ -3,18 +3,29 @@
 {% block body %}
 <div class="connections skills-page">
 <h1><a href="{{url_for('git_files',sid=store.id)}}">Git</a> / {{tr('Change proposals')}}</h1>
-{% set states={'pending':tr('Awaiting review'),'approved':tr('Approved'),'rejected':tr('Rejected'),'sent':tr('Branch created')} %}
+{% set actions={'created':tr('Created'),'updated':tr('Updated'),'deleted':tr('Deleted')} %}
+<section class="skill-card"><h2>{{tr('Files that differ from HEAD')}}</h2>
+{% if changes %}<form method="post" class="quality-form"><input type="hidden" name="revision" value="{{revision}}">
+<label>{{tr('Title')}}<input name="title" maxlength="200" placeholder="{{tr('What this change does')}}"></label>
+<fieldset><legend>{{tr('Select up to 20 files for one commit')}}</legend>{% for item in changes %}<label class="check"><input type="checkbox" name="change" value="{{item.blob or 'deleted'}}:{{item.path}}" {% if request.args.get('path')==item.path %}checked{% endif %}> {{item.path}} <small>{{actions[item.action]}}</small></label>{% endfor %}</fieldset>
+<button name="action" value="propose">{{tr('Propose change')}}</button></form>
+{% else %}<p>{{tr('No differences. Edit, add or delete files in the repo folder of this workspace.')}}</p>{% endif %}</section>
+{% set states={'pending':tr('Awaiting review'),'approved':tr('Approved'),'rejected':tr('Rejected'),'sent':tr('Branch created'),'failed':tr('Failed')} %}
+{% set problems={'changed':tr('A file changed in the repository or workspace. Create a new proposal.'),'access':tr('The author or reviewer no longer has access.'),'remote':tr('The Git server could not be reached or refused the branch.'),'branch':tr('A different branch with this name already exists.')} %}
 {% for item in items %}
 <section class="skill-card">
-<a href="?review={{item.id}}">{{item.path}}</a> · {{item.author}} · {{states[item.state]}}
+<a href="?review={{item.id}}">{{item.title}}</a> · {{item.author}} · {{states[item.state]}}{% if item.state=='approved' %} · {{tr('Waiting to be sent')}}{% endif %}
 <small>{{item.created_at.strftime('%Y-%m-%d %H:%M')}} · <code>{{item.id}}</code></small>
 {% if item.commit_id %}<code>{{item.commit_id}}</code>{% endif %}
+{% if item.problem %}<p>{{problems[item.problem]}}</p>{% endif %}
+<ul>{% for file in item.files %}<li>{{file.path}} <small>{{actions[file.action]}}</small></li>{% endfor %}</ul>
 {% if request.args.get('review')==item.id|string %}
-{% if item.diff %}<pre style="overflow:auto;max-height:50vh">{{item.diff}}</pre>{% else %}<p>{{tr('Source or workspace version changed.')}}</p>{% endif %}
-{% if manager and g.owner!=item.author and item.state in ['pending','approved'] %}
+{% if item.diff %}<pre style="overflow:auto;max-height:50vh" tabindex="0">{{item.diff}}</pre>{% else %}<p>{{tr('Source or workspace version changed.')}}</p>{% endif %}
+{% if manager and g.owner!=item.author and item.state in ['pending','approved','failed'] %}
 <form class="toolbar" method="post"><input type="hidden" name="id" value="{{item.id}}">
 {% if item.diff and item.state=='pending' %}<button name="action" value="approve">{{tr('Approve branch creation')}}</button>{% endif %}
-<button name="action" value="reject">{{tr('Reject')}}</button></form>{% endif %}
+{% if item.diff and item.state=='failed' %}<button name="action" value="retry">{{tr('Try again')}}</button>{% endif %}
+<button class="secondary" name="action" value="reject">{{tr('Reject')}}</button></form>{% endif %}
 {% endif %}</section>
 {% else %}<p>{{tr('No change proposals yet.')}}</p>{% endfor %}
 </div>{% endblock %}

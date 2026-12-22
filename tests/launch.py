@@ -10,6 +10,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs
 
+import yaml
+
 from scripts import launch
 
 
@@ -249,6 +251,36 @@ class InstallerConfiguration(unittest.TestCase):
         self.assertNotIn("/api/v1", paths)
         config["env"]["TRACEPILOT_INTEGRATION_API"] = "true"
         self.assertIn("/api/v1", {p["path"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]})
+
+
+    def test_service_manifests(self):
+        config = self.config()
+        for replicas, budgets in ((None, 0), (3, 1)):
+            if replicas:
+                config["web_replicas"] = replicas
+            documents = [d for d in yaml.safe_load_all(launch.service_manifests(config)) if d]
+            deployments = {d["metadata"]["name"]: d["spec"] for d in documents if d["kind"] == "Deployment"}
+            self.assertEqual(deployments["web"]["replicas"], replicas or 1)
+            self.assertEqual(deployments["controller"]["replicas"], 1)
+            self.assertEqual(sum(d["kind"] == "PodDisruptionBudget" for d in documents), budgets)
+        for name, spec in deployments.items():
+            pod = spec["template"]["spec"]
+            self.assertIn("tracepilot-config", spec["template"]["metadata"]["annotations"])
+            for container in pod["containers"]:
+                self.assertIn("livenessProbe", container)
+                self.assertIn("memory", container["resources"]["limits"])
+                self.assertEqual(container["image"], config["web_image"])
+        # Requests can finish: preStop and the server's own limit fit in the grace period.
+        pod = deployments["web"]["template"]["spec"]
+        graceful = int(re.search(r'"--graceful-timeout","(\d+)"', Path("Dockerfile").read_text())[1])
+        pause = int(pod["containers"][0]["lifecycle"]["preStop"]["exec"]["command"][1])
+        self.assertLess(graceful + pause, pod["terminationGracePeriodSeconds"])
+        for invalid in (0, 21, "2", True, 1.5):
+            config["web_replicas"] = invalid
+            with self.assertRaises(ValueError):
+                launch.validate(config)
+        for path in Path("deploy").glob("*.yaml"):
+            list(yaml.safe_load_all(path.read_text()))
 
 
 if __name__ == "__main__":

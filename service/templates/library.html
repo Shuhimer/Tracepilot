@@ -19,11 +19,11 @@
 <details class="skill-card"><summary>{{item.title or item.name}} · {{item.author}} · {{tr('Awaiting review') if item.state=='pending' else tr('Version {version}').format(version=item.version)}}</summary>
 <p>{{item.description}}</p><code>/skill:{{item.name}}</code>{% if item.note %}<p>{{item.note}}</p>{% endif %}
 {% if item.usage %}<p><small>{{tr('Used in {runs} runs by {people} people').format(runs=item.usage.runs,people=item.usage.people)}}{% if item.usage.runs %} · {{tr('{percent}% failed').format(percent=(item.usage.failed*100/item.usage.runs)|round|int)}}{% endif %}</small></p>{% endif %}
-{% if item.diff %}<details open><summary>{{tr('Changes from the current version')}}</summary><pre class="skill-diff">{{item.diff}}</pre></details>{% endif %}
-<pre>{{item.body}}</pre>
-{% for file in item.files %}<details><summary><code>{{file.path}}</code> · {{file.size|filesizeformat(true)}}</summary>{% if file.text is not none %}<pre>{{file.text}}</pre>{% endif %}<a href="{{url_for('skill_file',digest=file.digest,path=file.path)}}">{{tr('Download')}}</a></details>{% endfor %}
-{% if item.trial %}<details><summary>{{tr('Trial result')}}</summary><pre>{{item.trial.prompt}}</pre>{{ trial_sides(item.trial.sides) }}</details>{% endif %}
-{% if item.versions|length>1 %}<details><summary>{{tr('Version history')}}</summary><ul>{% for version in item.versions %}<li>{{tr('Version {version}').format(version=version.version)}} · {{version.author}} · {{version.reviewed_at.strftime('%Y-%m-%d') if version.reviewed_at else ''}}{% if version.note %} · {{version.note}}{% endif %}{% if version.diff %}<pre class="skill-diff">{{version.diff}}</pre>{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+{% if item.diff %}<details open><summary>{{tr('Changes from the current version')}}</summary><pre class="skill-diff" tabindex="0">{{item.diff}}</pre></details>{% endif %}
+<pre tabindex="0">{{item.body}}</pre>
+{% for file in item.files %}<details><summary><code>{{file.path}}</code> · {{file.size|filesizeformat(true)}}</summary>{% if file.text is not none %}<pre tabindex="0">{{file.text}}</pre>{% endif %}<a href="{{url_for('skill_file',digest=file.digest,path=file.path)}}">{{tr('Download')}}</a></details>{% endfor %}
+{% if item.trial %}<details><summary>{{tr('Trial result')}}</summary><pre tabindex="0">{{item.trial.prompt}}</pre>{{ trial_sides(item.trial.sides) }}</details>{% endif %}
+{% if item.versions|length>1 %}<details><summary>{{tr('Version history')}}</summary><ul>{% for version in item.versions %}<li>{{tr('Version {version}').format(version=version.version)}} · {{version.author}} · {{version.reviewed_at.strftime('%Y-%m-%d') if version.reviewed_at else ''}}{% if version.note %} · {{version.note}}{% endif %}{% if version.diff %}<pre class="skill-diff" tabindex="0">{{version.diff}}</pre>{% endif %}</li>{% endfor %}</ul></details>{% endif %}
 <form class="skill-editor" method="post"><input type="hidden" name="release" value="{{item.id}}">
 {% if reviewing %}
 <label>{{tr('Reason (shown to the author)')}}<textarea name="reason" rows="2" maxlength="500"></textarea></label>

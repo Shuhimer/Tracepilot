@@ -2,6 +2,7 @@ import logging
 import json
 import os
 import time
+from pathlib import Path
 from kubernetes import client, config
 from psycopg.types.json import Jsonb
 from kubernetes.client.exceptions import ApiException
@@ -15,6 +16,8 @@ from . import account_status, change_sets, runtime_metrics, schedules, storage_q
 from .runtime_registries import registry_maps, RegistryError
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
+# The liveness probe in deploy/service.yaml reads its modification time.
+HEARTBEAT = Path("/tmp/tracepilot-controller")
 
 STARTUP_WAIT_REASONS = {
     "ErrImagePull": "image_pull_error",
@@ -193,9 +196,10 @@ def reconcile_cancellation(c, batch, rid, name, job):
         pending_transcript=NULL,pending_folders=NULL,failure_reason=NULL WHERE id=%s""", (rid,))
 
 
-def reconcile(core, batch, rid, startup_pods=None):
+def reconcile(core, batch, rid, startup_pods=None, state=None):
     name = "run-" + str(rid)
-    state = account_status.check_running(rid)
+    if state is None:
+        state = account_status.check_running([rid]).get(rid, account_status.ACTIVE)
     with db() as c:
         run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, cancel_requested,
             pending_transcript, pending_folders, tool_settings, execution_mode, runtime_profile_snapshot, worker_started_at, startup_reason
@@ -407,28 +411,50 @@ def check_probes(core, batch, capacity=None):
     reconcile_probes(core, batch, admitted)
 
 
+def claim_runs():
+    """Return the running analyses after filling every free slot, oldest request first."""
+    query = """SELECT id, worker_started_at IS NULL AND NOT cancel_requested
+        AND NOT access_revoked AND job_uid IS NOT NULL AS observe_startup
+        FROM analysis_run WHERE status='running'"""
+
+    def free(c):
+        used = c.execute("""SELECT (SELECT count(*) FROM analysis_run WHERE status='running')+
+            (SELECT count(*) FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running') AS n""").fetchone()["n"]
+        return current_settings(c)["max_runtimes"] - used
+
+    with db() as c:
+        slots = free(c)
+    owners = [None]
+    if slots > 0 and account_status.configured():
+        # The provider can be slow, so ask before taking the admission lock.
+        owners = account_status.verified_owners(slots*2)
+    while slots > 0 and owners:
+        # One transaction per claim keeps the lock short and recounts slots used by probes.
+        with db() as c:
+            c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
+            if free(c) <= 0:
+                break
+            if not c.execute("SELECT id FROM claim_checked_analysis(%s)", (owners[0],)).fetchone():
+                owners.pop(0)
+            else:
+                # Take turns, so one owner's long queue cannot use every slot.
+                owners.append(owners.pop(0))
+                slots -= 1
+    with db() as c:
+        return c.execute(query).fetchall()
+
+
 def tick(core,batch):
     try:
         schedules.tick()
     except Exception:
         logging.exception("Could not process scheduled runs")
-    check_accounts = account_status.configured()
-    verified = account_status.verified_owner() if check_accounts else None
-    with db() as c:
-        c.execute("SELECT pg_advisory_xact_lock(%s)", (RUNTIME_ADMISSION_LOCK,))
-        running = c.execute("""SELECT id, worker_started_at IS NULL AND NOT cancel_requested
-            AND NOT access_revoked AND job_uid IS NOT NULL AS observe_startup
-            FROM analysis_run WHERE status='running'""").fetchall()
-        probing=c.execute("SELECT count(*) AS n FROM connection_probe WHERE kind IN ('servers','runtime') AND status='running'").fetchone()["n"]
-        if len(running) + probing < current_settings(c)["max_runtimes"]:
-            if not check_accounts:
-                running += c.execute("SELECT id FROM claim_analysis()").fetchall()
-            elif verified:
-                running += c.execute("SELECT id FROM claim_checked_analysis(%s)", (verified,)).fetchall()
+    running = claim_runs()
     startup_pods = observe_startup_pods(core) if any(run.get("observe_startup") for run in running) else None
+    states = account_status.check_running([run["id"] for run in running])
     for run in running:
         try:
-            reconcile(core, batch, run["id"], startup_pods)
+            reconcile(core, batch, run["id"], startup_pods, states.get(run["id"], account_status.ACTIVE))
         except Exception:
             logging.exception("Could not reconcile run %s", run["id"])
     try:
@@ -453,4 +479,5 @@ if __name__=="__main__":
     while True:
         try: tick(core,batch)
         except Exception: logging.exception("controller reconciliation failed")
+        HEARTBEAT.touch()
         time.sleep(3)

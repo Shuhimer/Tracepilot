@@ -331,3 +331,12 @@ dialog.guide-beside {right:410px}
 .agent-card-import input { flex: 1; min-width: 0; }
 .agent-card-import [role=status]:empty { display: none; }
 .offered-connections h2 { margin-top: 0; }
+.skills-page .skill-card form.quality-form { display: grid; gap: 14px; margin-top: 10px; }
+.quality-form :is(input:not([type=checkbox]), select, textarea) { width: 100%; }
+.quality-form > label:not(.check) { max-width: 640px; }
+.quality-form > button { justify-self: start; }
+.quality-form label:not(.check) { display: grid; gap: 4px; }
+.quality-form fieldset { display: grid; gap: 10px; align-content: start; border: 1px solid var(--line); border-radius: 8px; }
+.quality-page table { border-collapse: collapse; }
+.quality-page :is(th, td) { padding: 6px 14px 6px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.quality-page pre { max-height: 320px; overflow: auto; white-space: pre-wrap; }

@@ -83,6 +83,10 @@ PVC 구성에서는 `launch.py deploy`를 나중에 실행하지 않는다. 이 
 
 **038–059 업그레이드**. DB와 파일을 함께 백업하세요. 기존 컨트롤러의 신규 실행을 멈추고 웹 초기화 컨테이너가 059까지 적용했는지 확인한 후 같은 버전의 컨트롤러와 워커를 사용하세요. MinIO 설치는 `python3 scripts/launch.py deploy`로 Ingress를 갱신합니다. 수동 설치에서는 기존 경로에 `/jobs`, `/notifications`, `/schedules`를 추가하고 `/internal`은 외부에 공개하지 마세요.
 
+**068까지 업그레이드**. 같은 절차로 웹, 컨트롤러, 워커를 함께 올리세요. 068은 Git 제안의 파일 목록을 새 테이블로 옮기므로, 배포하는 동안 이전 웹의 변경 제안 화면은 잠시 오류가 날 수 있습니다. API를 켰다면 새 권한은 새로 발급한 토큰에만 적용됩니다.
+
+**웹 복제본**. 설정 파일 최상위에 `"web_replicas": 2`를 추가하고 `python3 scripts/launch.py deploy`를 실행하세요(기본 1, 최대 20). 2 이상이면 노드 점검 중에도 웹이 남도록 PodDisruptionBudget을 함께 적용합니다. 배포할 때는 새 Pod가 준비된 뒤 이전 Pod가 멈추고, 처리 중인 요청은 60초까지 마칩니다. 더 긴 다운로드나 업로드는 끊길 수 있습니다. 파일을 ReadWriteOnce PVC에 두면 복제본을 1로 유지하세요. [service.yaml](../deploy/service.yaml)의 CPU와 메모리는 시작값이므로 실제 부하에 맞추세요.
+
 새 한도와 권한 기록 자동 삭제는 기본적으로 꺼져 있습니다. [조직 한도](organization-quotas.ko.md)는 별도 동기화합니다. [API와 웹훅](integration-api.ko.md)은 선택 기능입니다. API를 사용할 때만 웹 환경의 `TRACEPILOT_INTEGRATION_API=true`와 Ingress의 `/api/v1`을 함께 설정하세요. 웹훅은 별도 발송 프로세스가 필요합니다.
 
 계정 상태 연동, API 쓰기, 대용량 입력 지연 전송, Git 변경 제안은 개별적으로 켜야 합니다. 기본값으로 먼저 배포한 뒤 아래 가이드에 따라 필요한 항목만 활성화하세요.
