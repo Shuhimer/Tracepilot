@@ -372,7 +372,7 @@ def main():
             with patch.object(git_sync, "read", replaced):
                 assert git_sync.sync_one() is True
             assert len(list(blobs.inventory(sid))) == count
-            stranger(server, act, sync, row, get, page, address)
+            stranger(server, act, sync, row, post, get, page, address)
             # As deployed, up to disconnecting.
             assert act("disconnect").status_code == 303 and act("connect", repository=address).status_code == 303
             once = [sys.executable, "-m", "service.git_sender", "--once"]
@@ -466,7 +466,7 @@ def internal(post, get, sync, row):
     servers("remove", "git.example.com")
 
 
-def stranger(server, act, sync, row, get, page, address):
+def stranger(server, act, sync, row, post, get, page, address):
     """A server that nobody verified. The owner confirms its fingerprint before the key of the workspace is used."""
     known = os.environ.pop("TRACEPILOT_GIT_KNOWN_HOSTS")
     try:
@@ -507,9 +507,83 @@ def stranger(server, act, sync, row, get, page, address):
         # Another repository on a confirmed server does not ask again.
         assert act("trust", fingerprint=shown).status_code == 303 and act("connect", repository=address.replace("sales", "other")).status_code == 303
         assert row()["host_confirmed"] and row()["public_key"] is None
+        fingerprint(server, act, sync, row, post, get, page, address, shown)
     finally:
         patch.stopall()
         os.environ["TRACEPILOT_GIT_KNOWN_HOSTS"] = known
+
+
+def fingerprint(server, act, sync, row, post, get, page, address, shown):
+    """An administrator confirms the server for all workspaces, so owners are not asked."""
+    host, entry = f"127.0.0.1:{server.port}", f"[127.0.0.1]:{server.port}"
+    other = git_connections.GITHUB_KEYS.splitlines()[0].strip()
+
+    def keys(action, value=host, user="operator", **data):
+        return post("/admin/git-servers/keys", {"action": action, "server": value, **data}, user)
+
+    def saved():
+        with db() as c:
+            return c.execute("SELECT * FROM git_known_server WHERE host=%s", (entry,)).fetchone()
+
+    def offered():
+        found = re.search(r'name="fingerprints" value="([^"]+)"', get("/admin/system", "operator").text)
+        return found and found[1]
+    act("disconnect")
+    assert act("connect", repository=address).status_code == 303
+    first = sync()
+    assert not first["host_confirmed"] and "Confirm the server" in get(page).text
+    text = get("/admin/system", "operator").text
+    assert "Used without a confirmed fingerprint" in text and f"Check fingerprint {host}" in text
+    assert keys("check", user="alice").status_code == 403 and keys("confirm", user="dave").status_code == 403
+    for value, result in (("git@host", "invalid"), ("github.com", "known"), ("ssh.github.com:443", "known")):
+        assert f"git_keys={result}" in keys("check", value).location
+    assert keys("other").status_code == 400 and "git_keys=changed" in keys("confirm").location and git_sync.inspect_one() is None
+    assert "git_keys=checking" in keys("check").location and "Asking the server" in get("/admin/system", "operator").text
+    # Nothing is trusted before the confirmation, which has to name the fingerprints shown.
+    assert git_sync.inspect_one() is True and git_sync.inspect_one() is None and shown in offered().split()
+    assert "git_keys=changed" in keys("confirm", fingerprints="SHA256:other").location and "Confirm the server" in get(page).text
+    assert "git_keys=confirmed" in keys("confirm", fingerprints=offered()).location
+    assert (saved()["confirmed_by"], saved()["found_keys"]) == ("operator", None) and shown in get("/admin/system", "operator").text
+    text = get(page).text
+    assert "Confirm the server" not in text and "Used without" not in get("/admin/system", "operator").text
+    server.register((first["public_key"], "read"))
+    act("check")
+    assert sync()["bundle"] and not row()["host_confirmed"]
+    # Checking again without a change needs no decision.
+    keys("check")
+    assert git_sync.inspect_one() and offered() is None and saved()["host_keys"]
+    # The keys of the administrator count, also against others that the owner confirmed.
+    with db() as c:
+        c.execute("UPDATE git_connection SET host_keys=%s,host_confirmed=true", (other,))
+    act("check")
+    assert sync()["problem"] is None
+    # A changed key stops the connection. The old one stays in force until an administrator confirms the new one.
+    with db() as c:
+        c.execute("UPDATE git_known_server SET host_keys=%s", (other,))
+        c.execute("UPDATE git_connection SET host_keys=NULL,host_confirmed=false")
+    act("check")
+    assert sync()["problem"] == "host_key"
+    text = get(page).text
+    assert "that an administrator confirmed" in text and "Check the server again" not in text
+    assert "presented another key to a workspace" in get("/admin/system", "operator").text
+    keys("check")
+    assert git_sync.inspect_one() and saved()["host_keys"] == other and "now presents other fingerprints" in get("/admin/system", "operator").text
+    assert not row()["due"] and "git_keys=confirmed" in keys("confirm", fingerprints=offered()).location and row()["due"]
+    assert sync()["problem"] is None
+    # After the removal the owner is asked, and the last files stay.
+    assert "git_keys=removed" in keys("remove").location and saved() is None and row()["due"]
+    assert sync()["bundle"] and "Confirm the server" in get(page).text and shown in get(page).text
+    # An internal server also has to be allowed, and one that does not answer is reported.
+    patch.stopall()
+    keys("check")
+    assert git_sync.inspect_one() is False and saved()["problem"] == "private" and "allowed servers above" in get("/admin/system", "operator").text
+    keys("check")
+    with patch.object(git_sync, "server_address", side_effect=git_sync.Problem("host")):
+        assert git_sync.inspect_one() is False and saved()["problem"] == "host"
+    keys("remove")
+    with patch.dict(os.environ, TRACEPILOT_GIT_KNOWN_HOSTS=f"# note\nfixed.example {other}\nbroken x y"):
+        text = get("/admin/system", "operator").text
+    assert "fixed.example:22" in text and "TRACEPILOT_GIT_KNOWN_HOSTS" in text and "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU" in text
 
 
 def runtime(client, post, get, root, sid, git, bare, temp, proposal):

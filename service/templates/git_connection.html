@@ -11,7 +11,7 @@
 {% elif item.bundle and not item.problem and item.trusted %}<p><strong>{{tr('Connected')}}</strong> · {{item.current_branch}} · <code>{{item.revision[:12]}}</code> · {{tr('Checked')}} {{item.checked_at.strftime('%Y-%m-%d %H:%M')}}</p>
 {% elif not item.trusted and item.fingerprints %}<p>{{tr('Waiting for the server to be confirmed')}}</p>
 {% elif not item.problem %}<p>{{tr('Waiting for the public key to be registered')}}</p>{% endif %}
-{% if item.problem and not busy %}<p role="alert">{{problems[item.problem]}}{% if item.checked_at %} <small>{{item.checked_at.strftime('%Y-%m-%d %H:%M')}}</small>{% endif %}</p>
+{% if item.problem and not busy %}<p role="alert">{{tr('The server presented another key than the one that an administrator confirmed. Ask an administrator to check it under System settings → Git servers.') if item.problem=='host_key' and item.verified else problems[item.problem]}}{% if item.checked_at %} <small>{{item.checked_at.strftime('%Y-%m-%d %H:%M')}}</small>{% endif %}</p>
 {% if item.bundle %}<p>{{tr('The files read last ({branch}, {revision}) stay available.').format(branch=item.current_branch,revision=item.revision[:12])}}</p>{% endif %}{% endif %}
 {% if item.bundle %}<ul>
 <li>{{tr('The files are in the repo folder of this workspace and of every run.')}}</li>
@@ -27,7 +27,7 @@
 <form class="toolbar" method="post"><input type="hidden" name="id" value="{{item.id}}"><input type="hidden" name="fingerprint" value="{{item.fingerprints[0][1]}}">
 <button name="action" value="trust">{{tr('The fingerprint matches')}}</button><button class="secondary" name="action" value="scan">{{tr('Check the server again')}}</button></form>
 {% else %}<form method="post"><input type="hidden" name="id" value="{{item.id}}"><button name="action" value="scan">{{tr('Check the server again')}}</button></form>{% endif %}</section>
-{% elif owner and item.problem=='host_key' and item.fingerprints and not busy %}
+{% elif owner and item.problem=='host_key' and item.fingerprints and not item.verified and not busy %}
 <section class="skill-card"><h2>{{tr('Confirm the server')}}</h2><form method="post"><input type="hidden" name="id" value="{{item.id}}"><button name="action" value="scan">{{tr('Check the server again')}}</button></form></section>
 {% endif %}
 {% if owner and item.public_key %}

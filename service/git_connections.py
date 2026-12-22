@@ -61,8 +61,20 @@ def known(host):
     return any(host in entry.split(",") for entry in names)
 
 
+def verified(host):
+    """Keys that an administrator confirmed for all workspaces."""
+    with db() as c:
+        row = c.execute("SELECT host_keys FROM git_known_server WHERE host=%s", (host,)).fetchone()
+    return row and row["host_keys"]
+
+
+def confirmed_keys(item):
+    """Keys of a server that is not published. Those of an administrator come before those of the owner."""
+    return verified(item["host"]) or (item["host_keys"] if item["host_confirmed"] else None)
+
+
 def trusted(item):
-    return known(item["host"]) or bool(item["host_keys"] and item["host_confirmed"])
+    return known(item["host"]) or bool(confirmed_keys(item))
 
 
 def fingerprints(host_keys):
@@ -325,6 +337,7 @@ def init_app(app):
             return redirect(url_for("git_connection", sid=sid), 303)
         if item:
             item.pop("sealed_key")
+            item["verified"] = bool(verified(item["host"]))
             item.update(name=label(item), clone=remote(item), pages=pages(item), trusted=trusted(item), server=host_name(item["host"])[0],
                         fingerprints=fingerprints(item["host_keys"]))
         return render_template("git_connection.html", store=store, item=item,

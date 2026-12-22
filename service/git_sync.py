@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from . import blobs, git_mount, git_servers
 from .db import db
-from .git_connections import discard, enabled, folder, host_name, known, known_hosts, remote, trusted
+from .git_connections import confirmed_keys, discard, enabled, folder, host_name, known, known_hosts, remote, trusted
 
 LEASE_MINUTES = 10
 INTERVAL_MINUTES = 5
@@ -65,7 +65,7 @@ def credentials(item):
         key, hosts = Path(temp, "key"), Path(temp, "known_hosts")
         key.touch(mode=0o600)
         key.write_bytes(cipher(item).decrypt(item["sealed_key"].encode()))
-        confirmed = item["host_keys"].splitlines() if not known(item["host"]) and trusted(item) else []
+        confirmed = (not known(item["host"]) and confirmed_keys(item) or "").splitlines()
         hosts.write_text(known_hosts() + "".join(f"{item['host']} {line}\n" for line in confirmed))
         options = {"IdentitiesOnly": "yes", "IdentityAgent": "none", "BatchMode": "yes", "StrictHostKeyChecking": "yes",
                    "UserKnownHostsFile": str(hosts), "GlobalKnownHostsFile": os.devnull, "UpdateHostKeys": "no", "ConnectTimeout": "10",
@@ -131,6 +131,27 @@ def meet(item):
     with db() as c:
         c.execute("""UPDATE git_connection SET host_keys=%s,host_confirmed=false,problem=%s,requested=false,checked_at=now(),next_at=NULL
             WHERE storage_id=%s AND id=%s AND NOT host_confirmed""", (keys, problem, item["storage_id"], item["id"]))
+    return problem is None
+
+
+def inspect_one():
+    """Ask one server for its keys, for an administrator to compare. Returns None without work."""
+    if not ready():
+        return None
+    with db() as c:
+        item = c.execute("""UPDATE git_known_server SET next_at=now()+make_interval(mins=>%s)
+            WHERE host=(SELECT host FROM git_known_server WHERE next_at<=now() ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+            RETURNING host""", (LEASE_MINUTES,)).fetchone()
+    if not item:
+        return None
+    keys = problem = None
+    try:
+        keys = scan(item)
+    except Problem as error:
+        problem = str(error)
+    with db() as c:
+        c.execute("""UPDATE git_known_server SET found_keys=nullif(%s,host_keys),problem=%s,checked_at=now(),next_at=NULL WHERE host=%s""",
+                  (keys, problem, item["host"]))
     return problem is None
 
 

@@ -170,7 +170,7 @@ if __name__ == "__main__":
     except ValueError as error:
         parser.error(str(error))
     if once:
-        while git_sync.sync_one() is not None or send_one() is not None or github_pulls.step() is not None:
+        while git_sync.inspect_one() is not None or git_sync.sync_one() is not None or send_one() is not None or github_pulls.step() is not None:
             pass
     else:
         # A large repository does not hold up approved proposals.
@@ -178,7 +178,7 @@ if __name__ == "__main__":
         while True:
             Path("/tmp/tracepilot-git").touch()
             try:
-                if send_one() is None and github_pulls.step() is None:
+                if git_sync.inspect_one() is None and send_one() is None and github_pulls.step() is None:
                     time.sleep(10)
             except Exception:
                 logging.exception("Git sender failed")

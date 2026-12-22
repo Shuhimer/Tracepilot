@@ -343,5 +343,10 @@ dialog.guide-beside {right:410px}
 .quality-page :is(th, td) { padding: 6px 14px 6px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
 .quality-page pre { max-height: 320px; overflow: auto; white-space: pre-wrap; }
 #git-servers td button{white-space:nowrap}
-#git-servers td .secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+#git-servers td .secondary,#git-servers .git-key .secondary,#git-servers .git-unverified .secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
 #git-servers form.profile-toolbar{margin-top:16px}
+#git-servers .git-key{padding:12px 16px;margin:12px 0;overflow-wrap:anywhere}
+#git-servers .git-key h3{margin:0 0 6px}
+#git-servers .git-key .toolbar{display:flex;flex-wrap:wrap;gap:8px}
+#git-servers .git-unverified{padding:0;list-style:none}
+#git-servers .git-unverified li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0}

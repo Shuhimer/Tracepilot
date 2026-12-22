@@ -75,6 +75,8 @@ def connection():
         c.execute("""INSERT INTO git_connection(storage_id,host,repository,created_by,public_key,sealed_key,problem,next_at)
             VALUES (%s,'git.corp.example','team/sales','alice','ssh-ed25519 AAAA tracepilot-test','sealed','private',NULL)""", (third,))
         c.execute("INSERT INTO git_internal_server(server,created_by) VALUES ('git.corp.example:7999','operator')")
+        c.execute("""INSERT INTO git_known_server(host,host_keys,found_keys,next_at,created_by,confirmed_by,confirmed_at)
+            SELECT '[git.corp.example]:7999',k,k,NULL,'operator','operator',now() FROM git_connection g, LATERAL (SELECT g.host_keys AS k) x WHERE k IS NOT NULL""")
     os.environ["TRACEPILOT_GIT_CONNECTIONS"] = "true"
     return space, other
 
