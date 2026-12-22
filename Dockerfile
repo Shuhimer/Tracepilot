@@ -12,7 +12,7 @@ COPY service service
 COPY db db
 RUN chmod -R a+rX /app/service /app/db
 USER 10001
-CMD ["gunicorn","--bind","0.0.0.0:8080","--workers","2","--threads","8","--timeout","240","--graceful-timeout","60","service.app:app"]
+CMD ["gunicorn","--bind","0.0.0.0:8080","--workers","2","--threads","8","--timeout","240","--graceful-timeout","60","--no-control-socket","service.app:app"]
 
 FROM ${WORKER_BASE_IMAGE} AS worker
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pandas python3-venv python3-openpyxl python3-pil python3-lxml python3-yaml python3-pypdf2 python3-docx file bash ca-certificates && rm -rf /var/lib/apt/lists/*

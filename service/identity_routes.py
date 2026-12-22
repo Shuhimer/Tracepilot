@@ -1,3 +1,4 @@
+from importlib.metadata import version
 from .site_identity import call_provider, search_users, valid_id
 from flask import abort, g, jsonify, request
 from flask import current_app as app
@@ -48,5 +49,6 @@ def init_app(app):
     app.get("/auth/login")(auth_login)
     app.get("/auth/callback")(auth_callback)
     app.get("/directory/users")(directory_users)
-    app.get("/assets/plotly-6.5.0.js")(plotly_asset)
+    # Browsers keep this file for a year, so its address changes with the installed version.
+    app.get(f"/assets/plotly-{version('plotly')}.js")(plotly_asset)
     app.get("/health")(health)

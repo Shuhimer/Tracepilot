@@ -3,6 +3,9 @@ updates:
   - package-ecosystem: pip
     directory: /
     schedule: {interval: weekly}
+    ignore:
+      # Match the worker image. pyarrow 26 needs NumPy 2, but Debian's pandas uses NumPy 1.24.
+      - dependency-name: pyarrow
     groups:
       python: {patterns: ['*'], update-types: [minor, patch]}
   - package-ecosystem: docker
