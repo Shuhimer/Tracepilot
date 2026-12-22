@@ -1,4 +1,4 @@
-from . import run_modes
+from . import mcp_tools, run_modes
 from .i18n import tr, get_language
 from . import blobs, branches, catalog, memory, run_rpc, system_settings, user_skills, turn_usage, run_files
 from .authorization import EDITORS, READABLE_SESSION, accessible_storage, readable_params, record_workspace_access, visible_stores
@@ -144,7 +144,7 @@ def add_run_lifecycle(c, runs):
             reason = position.get("blocked") or ("workspace_busy" if run["workspace_busy"] else queue_reason)
         elif active and run["cancel_requested"]:
             phase = "stopping"
-        elif run["live_ui"] or (status == "succeeded" and not run["answered"] and (run["interaction"] or {}).get("question")):
+        elif run["live_ui"] or run.get("approvals") or (status == "succeeded" and not run["answered"] and (run["interaction"] or {}).get("question")):
             phase, reason = "waiting_question", "response_requested"
         elif status == "running":
             if run["finalizing_at"] or run["result_staged"]:
@@ -162,7 +162,7 @@ def add_run_lifecycle(c, runs):
 
 def conversation(sid):
     with db() as c:
-        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,a.parent_session_id,a.branched_from_run_id,a.expires_at,a.shared_at,a.expires_at<now()+interval '7 days' AS expiring,s.name,a.transcript IS NOT NULL AS has_transcript FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
+        session = c.execute("SELECT a.id,a.title,a.storage_id,a.tool_settings,a.parent_session_id,a.branched_from_run_id,a.expires_at,a.shared_at,a.expires_at<now()+interval '7 days' AS expiring,s.name,a.transcript IS NOT NULL AS has_transcript,octet_length(a.transcript)>4000000 AS near_limit FROM authorized_session a JOIN personal_storage s ON s.id=a.storage_id WHERE a.id=%s AND a.owner_id=%s AND expires_at>now()", (sid,g.owner)).fetchone()
         if not session:
             abort(404)
         direction=next((key for key in ("before","after","around") if key in request.args),None)
@@ -181,7 +181,7 @@ def conversation(sid):
             boundary=f" AND (created_at,id) {order} (SELECT created_at,id FROM analysis_run WHERE session_id=%s AND id=%s)"
             params.extend((sid,cursor))
         ordering="ASC" if direction=="after" else "DESC"
-        runs=c.execute(f"""SELECT id,created_at,request_key,execution_mode,external_approved,approved_plan,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
+        runs=c.execute(f"""SELECT id,storage_id,held_until,created_at,request_key,execution_mode,external_approved,approved_plan,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
             started_at,worker_started_at,execution_started_at,finalizing_at,finished_at,statement_timestamp() AS observed_at,
             pending_transcript IS NOT NULL AS result_staged,
             status='queued' AND EXISTS(SELECT FROM analysis_run busy WHERE busy.storage_id=r.storage_id AND busy.status='running') AS workspace_busy,
@@ -222,6 +222,7 @@ def conversation(sid):
                 events_by_run.setdefault(event["run_id"],[]).append(event)
         run_modes.annotate(c,sid,runs)
         run_rpc.add_turn_state(c,runs)
+        mcp_tools.add_pending(c,runs)
         run_files.add_turn_outputs(c,runs,session["storage_id"])
         memory.saved_suggestions(c,runs,g.owner)
         user_skills.compare_drafts(c,runs,g.owner)
@@ -255,7 +256,7 @@ def shared_conversation(sid):
         store=accessible_storage(c,session["storage_id"],read_lock=True)
         around=request.args.get("around",type=UUID)
         if "around" in request.args and not around: abort(400)
-        runs=c.execute("""SELECT id,created_at,request_key,execution_mode,external_approved,approved_plan,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
+        runs=c.execute("""SELECT id,storage_id,held_until,created_at,request_key,execution_mode,external_approved,approved_plan,prompt,answer,status,cancel_requested,failure_reason,report,interaction,inherited,input_manifest_captured,
             started_at,worker_started_at,execution_started_at,finalizing_at,finished_at,statement_timestamp() AS observed_at,
             pending_transcript IS NOT NULL AS result_staged,
             status='queued' AND EXISTS(SELECT FROM analysis_run busy WHERE busy.storage_id=r.storage_id AND busy.status='running') AS workspace_busy,
@@ -356,6 +357,7 @@ def chat_image(rid,index):
 
 def init_app(app):
     run_modes.init_app(app)
+    mcp_tools.init_app(app)
     app.post("/sessions")(create_session)
     app.get("/sessions/<uuid:sid>")(conversation)
     app.get("/sessions/<uuid:sid>/shared")(shared_conversation)

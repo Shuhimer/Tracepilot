@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}{{path}}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/artifact-history.css">
+<div class="management-page artifact-history">
+<a href="{{url_for('conversation',sid=run.session_id,around=run.id,_anchor='run-'~run.id)}}">← {{tr('Back to chat')}}</a>
+<h1>{{path}}</h1>
+<p>{{ {'created':tr('Created'),'updated':tr('Updated'),'deleted':tr('Deleted')}[row.action] }}{% if row.blob %} · {{row.size_bytes|filesizeformat(true)}} · <a href="{{url_for('show_change',rid=run.id,path=path,download=1)}}" download>{{tr('Download')}}</a>{% endif %}</p>
+{% if row.conflict and not row.decision %}<p role="alert">{{tr('The workspace file changed after this run started, so this change cannot be applied.')}}</p>{% endif %}
+{% if lines %}<pre tabindex="0">{% for line in lines %}<span class="{{'added' if line.startswith('+') else 'removed' if line.startswith('-') else ''}}">{{line}}</span>{% endfor %}</pre>
+{% else %}<p>{{tr('Comparison unavailable for these versions.')}}</p>{% endif %}
+</div>
+{% endblock %}

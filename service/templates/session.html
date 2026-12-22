@@ -36,7 +36,7 @@
 <a href="{{url_for('shared_conversation' if shared_parent else 'conversation',sid=session.parent.id,around=session.branched_from_run_id,_anchor='run-'~session.branched_from_run_id if shared_parent and session.branched_from_run_id else none)}}">{{ tr('Branched from {title}').format(title=session.parent.title or tr('New chat')) }}</a>{% endif %}
 {% if session.branches %}<span>{{ tr('Branches') }}</span><ul>{% for branch in session.branches %}<li><a href="{{url_for('conversation',sid=branch.id)}}">{{branch.title or tr('New chat')}}</a></li>{% endfor %}</ul>{% endif %}
 </nav>{% endif %}
-{% if notice %}<p role="alert" class="branch-notice">{{notice}}</p>{% endif %}
+{% if notice %}<p role="alert" class="branch-notice">{{notice}}</p>{% endif %}{% if session and session.near_limit %}<p class="branch-notice">{{tr('This chat is close to its 5 MB limit. Older tool output will be shortened. Start a new chat in the same workspace for a new topic.')}}</p>{% endif %}
 {% if session and session.expiring %}<form class="branch-notice expiry-notice" method="post" action="{{url_for('chat_actions.keep_conversation',sid=session.id)}}"><p>{{ tr('This chat and its history will be deleted on {date}. Saved memory and workspace files are kept.').format(date=session.expires_at.strftime('%Y-%m-%d')) }}</p><button>{{ tr('Keep for 30 more days') }}</button></form>{% endif %}
 {% if session %}<dialog id="title-dialog" aria-labelledby="title-label">
 <form method="post" action="{{url_for('chat_actions.rename_conversation',sid=session.id)}}"><label id="title-label">{{ tr('Chat title ') }}<input name="title" value="{{session.title or ''}}" maxlength="100" required autofocus></label>
@@ -54,7 +54,7 @@
 <div id="mode-hint" hidden>
   <small id="plan-hint" hidden>{{tr('Plan using chat and file names only. No tools or file changes.')}}</small>
   <div id="review-hint" hidden>
-    <small>{{tr('Creates and edits files. Removals require your approval.')}}</small>
+    <small>{{tr('Files change only after you apply them.')}}</small>
     <label><input type="checkbox" name="allow_connections" value="1" autocomplete="off"> {{tr('Allow selected packages, MCP and agents for this run')}}</label>
   </div>
 </div>

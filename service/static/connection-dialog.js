@@ -34,7 +34,7 @@
     save.disabled=true;test.disabled=false;tell(window.tpText("Test again after changing the settings."));
   }
   form.addEventListener('input',event=>{
-    if (!['label','is_default','new_chats'].includes(event.target.name)) invalidate();
+    if (!['label','is_default','new_chats'].includes(event.target.name) && !event.target.name.startsWith('tool:')) invalidate();
   });
   form.addEventListener('click',event=>{
     if(event.target.matches('[data-remove],#add-argument')) invalidate();
@@ -51,21 +51,21 @@
         throw Error(reason || window.tpText("Check the inputs and connection address."));
       }
       const probe=await response.json();
-      let state=probe.status;
+      let state=probe.status, tools=probe.tools;
       // The server expires the proof, including time spent waiting for a runtime slot.
       while(['queued','running'].includes(state) && attempt===generation){
         tell(state==='queued'?window.tpText("Waiting for a test worker…"):window.tpText("Checking the MCP tool list…"));
         await new Promise(resolve=>setTimeout(resolve,1500));
         const poll=await fetch(dialog.dataset.test+'/'+encodeURIComponent(probe.id));
         if(!poll.ok) throw Error(window.tpText("The test expired. Try again."));
-        state=(await poll.json()).status;
+        ({status:state,tools}=await poll.json());
       }
       if(attempt!==generation) return;
       if(state!=='passed') throw Error(window.tpText("Could not complete the test. Check the worker status, command and arguments."));
       form.elements.proof.value=probe.id;
       save.disabled=false;
       const kind=form.elements.kind.value;
-      tell(window.tpText(kind==='servers' ? "MCP tool list received. You can save now." :
+      tell((kind==='servers' && tools!=null ? window.tpText('Tools')+' '+tools+' · ' : '')+window.tpText(kind==='servers' ? "MCP tool list received. You can save now." :
         kind==='agents' ? "A2A response received. You can save now." : "Test passed · You can save now."));
     } catch(error){if(attempt===generation) tell(error.message,true);}
     finally{if(attempt===generation) test.disabled=false;}

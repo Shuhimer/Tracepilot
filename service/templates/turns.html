@@ -1,13 +1,16 @@
 {% for r in runs %}<div class="turn" id="run-{{r.id}}" data-created="{{r.created_at.isoformat()}}" data-state="{{r.status}}" data-stopping="{{1 if r.cancel_requested else 0}}" data-request-key="{{r.request_key}}" data-live-ready="{{1 if r.live_ready else 0}}">{% if r.execution_mode in ('plan','review') %}<small class="run-mode-badge">{{tr('Plan') if r.execution_mode=='plan' else tr('Review')}}{% if r.external_approved %} · {{tr('Connections allowed')}}{% endif %}</small>{% endif %}<pre class="user">{{r.prompt}}</pre>
 {% if r.events or r.answer %}<div class="response-label"><i aria-hidden="true">›_</i> TracePilot</div>{% endif %}
-{% for e in r.events %}{% if e.kind=='text' %}<div class="delta prose">{{e.body|chat_markdown(session.storage_id)}}</div>{% elif e.kind=='status' %}<p class="runtime-status" role="status">{{ {'retrying':tr('Retrying…'), 'compacting':tr('Compacting conversation…'), 'running':tr('Working')}.get(e.body, e.body) }}</p>{% elif e.kind=='environment' %}
+{% macro event_view(events) %}{% for e in events %}{% if e.kind=='text' %}<div class="delta prose">{{e.body|chat_markdown(session.storage_id)}}</div>{% elif e.kind=='status' %}<p class="runtime-status" role="status">{{ {'retrying':tr('Retrying…'), 'compacting':tr('Compacting conversation…'), 'running':tr('Working')}.get(e.body, e.body) }}</p>{% elif e.kind=='environment' %}
 {% set startup=e.body.split('\n', 1) %}
 <details class="runtime-environment" data-seq="{{loop.index}}-{{r.id}}">
   <summary>{{startup[0]}}</summary>
   <pre>{{startup[1]|default('')}}</pre>
 </details>
-{% elif e.kind=='tool' %}<pre class="command">{{e.body}}</pre>{% else %}<details class="output" data-seq="{{loop.index}}-{{r.id}}"><summary>{{tr('Tool error') if e.kind=='tool_error' else tr('Run output')}}</summary><pre>{{e.body}}</pre></details>{% endif %}{% endfor %}
-{% if r.status=='succeeded' %}{% if not r.events|selectattr('kind','equalto','text')|list %}<div class="delta prose">{{r.answer|chat_markdown(session.storage_id)}}</div>{% endif %}{% if r.interaction and not readonly %}{% if r.interaction.connection_draft %}
+{% elif e.kind=='tool' %}<div class="tool-step"><span>{{e.title}}</span>{% if e.detail %}<pre class="command">{{e.detail}}</pre>{% endif %}</div>{% else %}<details class="output" data-seq="{{loop.index}}-{{r.id}}"><summary>{{tr('Tool error') if e.kind=='tool_error' else tr('Run output')}}{% if e.seconds is defined %} · {{tr('{seconds} s').format(seconds='%.1f'|format(e.seconds))}}{% endif %}</summary><pre>{{e.body}}</pre></details>{% endif %}{% endfor %}{% endmacro %}
+{% if r.status in ('queued','running') %}{{event_view(r.process)}}{% else %}{{event_view(r.final)}}
+{% if r.status=='succeeded' and not r.final %}<div class="delta prose">{{r.answer|chat_markdown(session.storage_id)}}</div>{% endif %}
+{% if r.process %}<details class="run-process" data-seq="process-{{r.id}}"><summary>{% if r.step_count %}{{tr('{count} steps').format(count=r.step_count)}}{% if r.external_count %} · {{tr('{count} external calls').format(count=r.external_count)}}{% endif %}{% else %}{{tr('Run details')}}{% endif %}</summary>{{event_view(r.process)}}</details>{% endif %}{% endif %}
+{% if r.status=='succeeded' %}{% if r.interaction and not readonly %}{% if r.interaction.connection_draft %}
 {% set suggestion=r.interaction.connection_draft %}
 <a class="connection-draft" href="{{url_for('manage_connections',scope='personal',new=suggestion.kind,source_run=r.id)}}">
 <strong>{{tr('Review personal connection')}}</strong>
@@ -30,29 +33,30 @@
 {% if r.execution_mode=='plan' and r.can_approve %}
 <form class="mode-approval" method="post" action="{{url_for('approve_plan',sid=session.id,rid=r.id)}}">
 <strong>{{tr('Ready for your review')}}</strong>
-<small>{{tr('Creates and edits files. Removals require your approval.')}}</small>
+<small>{{tr('Files change only after you apply them.')}}</small>
 <label><input type="checkbox" name="allow_connections" value="1" autocomplete="off"> {{tr('Allow selected packages, MCP and agents for this run')}}</label>
 <div><button>{{tr('Approve and run')}}</button> <button type="button" class="revise-plan">{{tr('Revise plan')}}</button></div>
 </form>
 {% endif %}
-{% if r.removals %}
-<section class="mode-approval"><strong>{{tr('Review proposed file removals')}}</strong>
-{% for item in r.removals %}
-<form method="post" action="{{url_for('decide_removal',rid=r.id)}}">
-<code>{{item.path}}</code>
-{% if item.decision %}
-<small>{{ {'remove':tr('Removed'), 'keep':tr('Kept'), 'outdated':tr('Version changed. No file removed.')}[item.decision] }}</small>
-{% else %}
-<input type="hidden" name="path" value="{{item.path}}">
-<button name="decision" value="keep">{{tr('Keep file')}}</button>
-<button name="decision" value="remove">{{tr('Delete file')}}</button>
 {% endif %}
-</form>{% endfor %}</section>
-{% endif %}
+{% if not readonly and r.changes %}{% set held=r.changes %}
+<section class="mode-approval held-changes" aria-label="{{tr('Proposed file changes')}}">
+<strong>{{tr('Files from the unfinished run') if r.status=='failed' else tr('Proposed file changes')}}</strong>
+{% if held.open %}<small>{{tr('Nothing is applied until you decide. Available until {date}.').format(date=r.held_until.strftime('%Y-%m-%d'))}}{% if r.status=='failed' %} {{tr('These files may be incomplete.')}}{% endif %}</small>
+{% elif held.expired %}<small>{{tr('The time to apply these changes has passed.')}}</small>{% endif %}
+<form method="post" action="{{url_for('decide_changes',rid=r.id)}}"><ul>
+{% for item in held.rows %}{% set waiting=held.open and not item.decision %}<li>
+{% if waiting and not item.conflict %}<label><input type="checkbox" name="path" value="{{item.path}}" checked> <code>{{item.path}}</code></label>
+{% elif waiting %}<label><input type="checkbox" name="path" value="{{item.path}}"> <code>{{item.path}}</code></label>
+{% else %}<code>{{item.path}}</code>{% endif %}
+<small>{{ {'created':tr('Created'),'updated':tr('Updated'),'deleted':tr('Deleted')}[item.action] }}{% if item.blob %} · {{item.size_bytes|filesizeformat(true)}}{% endif %}{% if item.decision %} · {{ {'applied':tr('Applied'),'discarded':tr('Discarded')}[item.decision] }}{% elif item.conflict %} · {{tr('Changed since this run started; cannot be applied')}}{% endif %}</small>
+{% if waiting %}<a href="{{url_for('show_change',rid=r.id,path=item.path)}}">{{tr('View changes')}}</a>{% endif %}</li>{% endfor %}</ul>
+{% if held.open %}<div><button name="decision" value="apply">{{tr('Apply selected')}}</button> <button class="secondary" name="decision" value="discard">{{tr('Discard selected')}}</button></div>{% endif %}
+</form></section>
 {% endif %}
 {% set phases={'queued':tr('Queued'), 'preparing':tr('Preparing'), 'executing':tr('Executing'), 'finalizing':tr('Finalizing'), 'waiting_question':tr('Waiting for your response'), 'complete':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled'), 'stopping':tr('Stopping…')} %}
 {% set waits={'organization_monthly':tr('Organization monthly limit reached'), 'organization_concurrency':tr('Waiting for an organization runtime slot'), 'user_monthly':tr('Your monthly limit has been reached'), 'workspace_monthly':tr('Workspace monthly limit reached'), 'user_concurrency':tr('Waiting for a personal runtime slot'), 'workspace_busy':tr('Waiting for the workspace'), 'runtimes_paused':tr('Runtimes are paused'), 'runtime_capacity':tr('Waiting for runtime capacity'), 'awaiting_admission':tr('Waiting for admission'), 'awaiting_worker':tr('Waiting for a worker'), 'response_requested':tr('Response requested')} %}
-<div class="run-status"><small role="status">{{ phases.get(r.phase, {'queued':tr('Queued'), 'running':tr('Analyzing…'), 'succeeded':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled')}.get(r.status, r.status)) }}{% if r.wait_reason and r.phase!='waiting_question' %} · {{ waits.get(r.wait_reason, r.wait_reason) }}{% endif %}{% if r.ahead %} · {{ tr('{count} ahead').format(count=r.ahead) }}{% endif %}{% if r.elapsed_seconds is defined and r.elapsed_seconds is not none %} · {{tr('Elapsed')}} {{r.elapsed_seconds|int // 60}}:{{'%02d' % (r.elapsed_seconds|int % 60)}}{% endif %}{% if r.status=='failed' and r.failure_reason %} · {{r.failure_reason}}{% endif %}</small>{% if not readonly and r.status in ('queued','running') and not r.cancel_requested %}<form class="stop-run" method="post" action="/runs/{{r.id}}/cancel"><button type="submit">{{ tr('Stop') }}</button></form>{% endif %}{% if not readonly and r.status=='failed' %}<button type="button" class="reuse-prompt">{{tr('Reuse prompt')}}</button><small class="reuse-status" role="status"></small>{% endif %}</div>
+<div class="run-status"><small role="status">{{ phases.get(r.phase, {'queued':tr('Queued'), 'running':tr('Analyzing…'), 'succeeded':tr('Completed'), 'failed':tr('Run failed'), 'canceled':tr('Canceled')}.get(r.status, r.status)) }}{% if r.current_step and r.phase=='executing' %} · <span class="current-step">{{r.current_step}}</span>{% endif %}{% if r.wait_reason and r.phase!='waiting_question' %} · {{ waits.get(r.wait_reason, r.wait_reason) }}{% endif %}{% if r.ahead %} · {{ tr('{count} ahead').format(count=r.ahead) }}{% endif %}{% if r.elapsed_seconds is defined and r.elapsed_seconds is not none %} · {{tr('Elapsed')}} {{r.elapsed_seconds|int // 60}}:{{'%02d' % (r.elapsed_seconds|int % 60)}}{% endif %}{% if r.status=='failed' and r.failure_reason %} · {{r.failure_reason}}{% endif %}</small>{% if not readonly and r.status in ('queued','running') and not r.cancel_requested %}<form class="stop-run" method="post" action="/runs/{{r.id}}/cancel"><button type="submit">{{ tr('Stop') }}</button></form>{% endif %}{% if not readonly and r.status=='failed' and r.can_continue %}<form class="continue-run" method="post" action="{{url_for('continue_run',sid=session.id,rid=r.id)}}">{% if r.changes and r.changes.open %}<label><input type="checkbox" name="apply" value="1" checked> {{tr('Use the files above')}}</label>{% endif %}<button>{{tr('Continue')}}</button></form>{% endif %}{% if not readonly and r.status=='failed' %}<button type="button" class="reuse-prompt">{{tr('Reuse prompt')}}</button><small class="reuse-status" role="status"></small>{% endif %}</div>
 {% set activity = r.token_usage or r.compaction_starts or r.activity_steps or r.context_usage %}
 {% if activity or r.timeline|length > 1 %}
 <details class="{{ 'turn-usage' if activity else 'turn-timeline' }}" data-seq="usage-{{r.id}}">
@@ -101,6 +105,7 @@
 </details>
 {% endif %}
 {% for item in r.live_inputs or [] %}<p class="live-input-status" data-live-id="{{item.id}}" data-delivery="{{item.status}}">{{ {'steer':tr('Steering'), 'follow_up':tr('Follow-up'), 'command':tr('Command')}.get(item.kind, tr('Message')) }}{% if item.text %}: {{item.text}}{% endif %} · {{ {'pending':tr('Pending'), 'accepted':tr('Accepted'), 'rejected':tr('Rejected'), 'undelivered':tr('Not delivered')}.get(item.status, item.status) }}</p>{% endfor %}
+{% for item in r.approvals|default([]) if not readonly %}<form class="tool-approval mode-approval" method="post" action="{{url_for('decide_tool_call',rid=r.id,approval=item.id)}}"><strong>{{tr('Allow this tool call?')}}</strong><span>{{item.label}} · <code>{{item.tool}}</code></span>{% if item.arguments!='{}' %}<pre>{{item.arguments}}</pre>{% endif %}<div><button name="decision" value="once">{{tr('Allow once')}}</button> <button class="secondary" name="decision" value="run">{{tr('Allow for this run')}}</button> <button class="secondary" name="decision" value="deny">{{tr('Decline')}}</button></div><small role="status"></small></form>{% endfor %}
 {% for ui in (r.live_ui or []) if not readonly %}<form class="live-ui question" data-run="{{r.id}}" data-ui-id="{{ui.id}}" data-method="{{ui.method}}"><fieldset><legend>{{ui.title or tr('Response requested')}}</legend>{% if ui.message %}<p>{{ui.message}}</p>{% endif %}
 {% if ui.method == 'select' %}{% for option in ui.options or [] %}<label><input type="radio" name="value" value="{{option}}" required> {{option}}</label>{% endfor %}
 {% elif ui.method == 'confirm' %}<label><input type="radio" name="value" value="true" required> {{tr('Yes')}}</label><label><input type="radio" name="value" value="false"> {{tr('No')}}</label>

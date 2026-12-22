@@ -6,9 +6,11 @@ import time
 from urllib3.exceptions import HTTPError as TransportError
 
 import requests
-from flask import Response, abort, request
+from flask import Response, abort, jsonify, request
 from itsdangerous import BadSignature, URLSafeSerializer
 
+from . import mcp_tools
+from .db import db
 from .connections import EndpointBlocked, auth_headers, endpoint_request
 
 
@@ -22,7 +24,26 @@ def stream_chunks(response):
         yield chunk
 
 
+def refuse(rid,server):
+    """Answer a tool call that the connection settings do not allow, without contacting the server."""
+    try: message=mcp_tools.clean(json.loads(request.get_data()))
+    except (ValueError,RecursionError): abort(400)
+    with db() as c: return message,mcp_tools.refusal(c,rid,server,message)
+
+
+def visible_tools(result,server):
+    """Record the listed tools and drop the blocked ones."""
+    if isinstance(result,dict) and isinstance(result.get("tools"),list):
+        with db() as c: hidden=mcp_tools.observe(c,server,result["tools"])
+        result["tools"]=[tool for tool in result["tools"] if not (isinstance(tool,dict) and tool.get("name") in hidden)]
+    return result
+
+
 def relay(peer,rid,server):
+    message=None
+    if request.method=="POST":
+        message,answer=refuse(rid,server)
+        if answer: return jsonify(answer)
     headers=headers_for(peer)
     for name in ("Accept","Content-Type","MCP-Protocol-Version","Last-Event-ID"):
         if name in request.headers: headers[name]=request.headers[name]
@@ -32,14 +53,19 @@ def relay(peer,rid,server):
         except BadSignature: abort(404)
     try:
         upstream=endpoint_request(peer,request.method,peer["config"]["url"],headers=headers,
-                                  data=request.get_data() if request.method=="POST" else None,stream=True,timeout=(5,90))
+                                  data=json.dumps(message).encode() if request.method=="POST" else None,stream=True,timeout=(5,90))
     except requests.RequestException: abort(502)
     content_type=upstream.headers.get("Content-Type","application/json")
     if 300<=upstream.status_code<400:
         upstream.close()
         abort(502)
-    response=Response(stream_chunks(upstream),status=upstream.status_code,content_type=content_type)
-    response.call_on_close(upstream.close)
+    if isinstance(message,dict) and message.get("method")=="tools/list" and upstream.status_code==200:
+        try:
+            with upstream: response=jsonify(jsonrpc="2.0",id=message.get("id"),result=visible_tools(reply(upstream,message.get("id")),server))
+        except (requests.RequestException,TransportError,OSError,ValueError,KeyError,TypeError,AttributeError): abort(502)
+    else:
+        response=Response(stream_chunks(upstream),status=upstream.status_code,content_type=content_type)
+        response.call_on_close(upstream.close)
     if "Mcp-Session-Id" in upstream.headers:
         response.headers["Mcp-Session-Id"]=signer.dumps(upstream.headers["Mcp-Session-Id"])
     response.headers["X-Accel-Buffering"]="no"
@@ -94,12 +120,19 @@ def probe(config,personal):
             raise ValueError("Unsupported capabilities")
         headers["MCP-Protocol-Version"]=init["protocolVersion"]
         send("notifications/initialized",None)
-        if not isinstance(send("tools/list",{},2)["tools"],list): raise ValueError("Invalid tools")
-        return True,tr('Connection test succeeded')
+        tools=[]
+        cursor=None
+        for page in range(20):
+            result=send("tools/list",{"cursor":cursor} if cursor else {},2+page)
+            if not isinstance(result["tools"],list): raise ValueError("Invalid tools")
+            tools+=result["tools"]
+            cursor=result.get("nextCursor")
+            if not isinstance(cursor,str) or not cursor: break
+        return True,tr('Connection test succeeded'),mcp_tools.describe(tools)
     except EndpointBlocked as exc:
-        return False,exc.explanation()
+        return False,exc.explanation(),None
     except (requests.RequestException,TransportError,OSError,ValueError,TypeError,KeyError,AttributeError):
-        return False,tr('MCP initialization or tool listing failed. Check the URL, credentials, and Streamable HTTP support.')
+        return False,tr('MCP initialization or tool listing failed. Check the URL, credentials, and Streamable HTTP support.'),None
     finally:
         if "Mcp-Session-Id" in headers:
             try:

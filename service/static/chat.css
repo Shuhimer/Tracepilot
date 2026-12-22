@@ -342,3 +342,8 @@ body.split-host{display:flex;flex-direction:column;height:100dvh;overflow:hidden
   .chat-tools #edit-title,.share-chat>button {min-height:44px}
   .chat-tools #edit-title {width:44px}
 }
+
+.tool-step {margin:6px 0;color:var(--muted);font-size:.88rem}
+.tool-step .command {margin:4px 0 0;color:var(--ink)}
+.run-process {margin:10px 0}
+.run-process > summary {color:var(--muted);font-size:.88rem;cursor:pointer}

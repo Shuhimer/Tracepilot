@@ -146,6 +146,20 @@ const stoppingRuns=new Set();
 const stopVersions=new Map(), stopErrors=new Set();
 turns.addEventListener('submit', async event => {
   const question = event.target;
+  if (question.matches('.tool-approval')) {
+    event.preventDefault();
+    const body=new FormData(question,event.submitter);
+    question.querySelectorAll('button').forEach(button=>button.disabled=true);
+    try{
+      const response=await fetch(question.action,{method:'POST',body});
+      if(!response.ok) throw Error('approval');
+      question.remove();
+    }catch{
+      question.querySelector('[role=status]').textContent=window.tpText('Could not send. Try again.');
+      question.querySelectorAll('button').forEach(button=>button.disabled=false);
+    }
+    return;
+  }
   if (question.matches('.live-ui')) { event.preventDefault(); answerLive(question); return; }
   if (question.matches('.stop-run')) {
     event.preventDefault();
@@ -292,7 +306,7 @@ function announce(turn,latest){
   const before=turn.dataset.state, after=latest.dataset.state;
   if(after==='succeeded' && before!=='succeeded') attention(window.tpText(latest.querySelector('form.question')?'Your response is needed':'Analysis finished'));
   else if(after==='failed' && before!=='failed') attention(window.tpText('Analysis failed'));
-  else if(latest.querySelector('.live-ui') && !turn.querySelector('.live-ui')) attention(window.tpText('Your response is needed'));
+  else if(latest.querySelector('.live-ui,.tool-approval') && !turn.querySelector('.live-ui,.tool-approval')) attention(window.tpText('Your response is needed'));
 }
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden && document.title.startsWith('● ')) document.title=document.title.slice(2);
@@ -368,9 +382,8 @@ function updateWorkStatus() {
   status.hidden=!active;
   if(notifyFinish) notifyFinish.hidden=!active || !('Notification' in window) || Notification.permission!=='default';
   if (!active) return;
-  const tool=[...active.querySelectorAll('.command')].at(-1);
   const label=active.querySelector('.run-status small')?.textContent || (active.dataset.stopping==='1'?window.tpText("Stopping…"):active.dataset.state==='queued'?window.tpText("Request queued"):window.tpText("Working"));
-  const text=label+(tool?' · '+tool.textContent.trim().split('\n')[0].slice(0,80):'')+window.tpText(" · Work continues when you navigate away.");
+  const text=label+window.tpText(" · Work continues when you navigate away.");
   if (status.textContent!==text) status.textContent=text;
 }
 updateWorkStatus();

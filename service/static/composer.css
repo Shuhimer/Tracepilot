@@ -217,6 +217,10 @@
 #review-hint label,.mode-approval label {font-size:.88rem;overflow-wrap:anywhere}
 .mode-approval {display:grid;gap:8px;padding:12px;margin:8px 0;background:var(--soft);border:1px solid var(--line);border-radius:10px}
 .mode-approval form {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.held-changes ul {list-style:none;margin:0;padding:0;width:100%;display:grid;gap:6px}
+.held-changes li {display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.held-changes li small {display:inline}
+.continue-run {display:flex;align-items:center;gap:10px;margin:0;font-size:.88rem}
 .mode-approval code {overflow-wrap:anywhere;flex:1 1 15rem}
 .run-mode-badge {display:block;text-align:end;color:var(--accent);font-weight:600}
 @container composer (max-width:36rem) {
@@ -252,3 +256,5 @@
 }
 #tool-dialog .save-tool-defaults { grid-column: 1 / -1; }
 .skill-diff { max-height: 320px; overflow: auto; }
+.mode-approval pre {margin:0;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}
+.turn button.secondary {background:var(--bg);color:var(--ink);border:1px solid var(--line)}

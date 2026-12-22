@@ -149,12 +149,14 @@ def worker_settings(settings, c=None):
         config=dict(item["config"])
         # The display name lets the model match an @mcp mention to its server.
         config.setdefault("description",item.get("label",key))
+        blocked=[row["name"] for row in c.execute("""SELECT name FROM connection_tool
+            WHERE connection_id=%s AND permission='block'""",(key,))] if c is not None else []
         if config.get("url"):
             mcp[key]={"type":"sse" if config.get("type")=="sse" else "http","exposure":config.get("exposure","direct"),
                       "description":config["description"]}
-            continue
-        if item.get("token"): config["env"]={"MCP_TOKEN":credential(item)}
-        mcp[key]=config
+        elif item.get("token"): config["env"]={"MCP_TOKEN":credential(item)}
+        mcp.setdefault(key,config)
+        if blocked: mcp[key]["toolExposure"]={name:"hidden" for name in blocked}
     key=settings.get("model")
     vision=(entry(settings,models,key).get("image_input") is True if key
             else os.getenv("MODEL_IMAGE_INPUT","").lower()=="true")

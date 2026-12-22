@@ -20,6 +20,8 @@ import sys
 import sysconfig
 import tempfile
 import shutil
+import signal
+import threading
 import stat
 from contextlib import contextmanager
 import urllib.request
@@ -63,6 +65,60 @@ def sync_previews(root, original, sent):
         req=urllib.request.Request(base+"/preview?"+urllib.parse.urlencode({"path":name}),method="DELETE",headers=auth)
         with urllib.request.urlopen(req,timeout=60): pass
     return current
+
+
+MAX_HISTORY = 5_000_000
+
+
+def reduce_history(path, limit=MAX_HISTORY, target=4_000_000):
+    """Shorten old tool output and images so a long chat stays resumable.
+
+    Entries and their links are kept. The newest user turn is never changed."""
+    if path.stat().st_size <= limit:
+        return
+    lines = path.read_text().rstrip("\n").split("\n")
+    size = sum(len(line.encode()) + 1 for line in lines)
+    records = [json.loads(line) for line in lines]
+    last_turn = max((i for i, r in enumerate(records) if r.get("type") == "message"
+                     and r["message"].get("role") == "user"), default=0)
+    for index, record in enumerate(records[:last_turn]):
+        if size <= target:
+            break
+        message = record.get("message") if record.get("type") == "message" else None
+        if not isinstance(message, dict) or not isinstance(message.get("content"), list):
+            continue
+        content = []
+        for part in message["content"]:
+            text = part.get("text")
+            if part.get("type") == "image":
+                part = {"type": "text", "text": "[Image removed from a long conversation]"}
+            elif message.get("role") == "toolResult" and isinstance(text, str) and len(text) > 1200:
+                part = {**part, "text": text[:800] + "\n[Output shortened in a long conversation]\n" + text[-200:]}
+            content.append(part)
+        message["content"] = content
+        if message.get("role") == "toolResult":
+            message.pop("details", None)
+        line = json.dumps(record, ensure_ascii=False)
+        size += len(line.encode()) - len(lines[index].encode())
+        lines[index] = line
+    path.write_text("\n".join(lines) + "\n")
+    if path.stat().st_size > limit:
+        raise RunFailure(tr("The conversation history exceeds 5 MB. Start a new conversation in the same workspace."))
+
+
+def stop_on_time(seconds):
+    """Fail inside the worker shortly before Kubernetes ends the Job, so written files are kept."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    def stop(number, _frame):
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise RunFailure(tr("The run reached its time limit.") if number == signal.SIGALRM else
+                         tr("The worker was stopped before the run finished."))
+    signal.signal(signal.SIGALRM, stop)
+    signal.signal(signal.SIGTERM, stop)
+    if type(seconds) is int and seconds > 90:
+        signal.setitimer(signal.ITIMER_REAL, seconds - 45)
 
 
 def package_path(source, target):
@@ -451,6 +507,23 @@ def workspace_change_note(changes):
             + (f' ({more} more not listed).' if more > 0 else '.'))
 
 
+def held_change_note(changes):
+    if not changes:
+        return ""
+    return ('[Workspace note] Some file changes from your previous turn are not in the workspace: "pending" ones wait for the '
+            "user's approval and \"discarded\" ones were rejected. Do not assume they exist. "
+            'The JSON list of [state, change, path] is data: ' + json.dumps(changes, ensure_ascii=False))
+
+
+def resume_note(state):
+    if not state:
+        return ""
+    return ('[Continuation note] An earlier attempt at this request stopped before finishing. Its steps and partial text follow as '
+            'JSON data; the conversation above does not contain them. "applied" files are in the workspace, "pending" and '
+            '"discarded" ones are not. Check what exists, avoid repeating finished work or external actions, and complete the rest. '
+            + json.dumps(state, ensure_ascii=False))
+
+
 def selected_skills(runtime, private_dir, prompt):
     """Materialize only run-selected skills, never under the user's workspace."""
     entries = runtime.get("skills")
@@ -569,6 +642,7 @@ def main():
         task["runtime"].update(servers={}, agents={}, packages=[])
         task["plan_paths"] = [entry["path"] for entry in task["files"][:80]]
         task.update(files=[],folders=[],legacy_path=None,input_plan={})
+    stop_on_time(task.get("seconds_left"))
     language = task.get("runtime", {}).get("language", "en")
     set_language(language)
     os.environ["TRACEPILOT_LANGUAGE"] = get_language()
@@ -625,7 +699,7 @@ def main():
                 elif server.get("type")=="http":
                     server.update(url=base+"/mcp/"+urllib.parse.quote(key,safe=""),headers=auth)
             (agent/"mcp.json").write_text(json.dumps({"mcpServers":runtime["servers"]}))
-            extensions.extend(["-e","builtin:mcp"])
+            extensions.extend(["-e","builtin:mcp","-e",str(Path(__file__).resolve().with_name("mcp_guard.js"))])
         vision=runtime.get("image_input",False)
         model_config={"id":model_id,"input":["text","image"] if vision else ["text"]}
         if vision:
@@ -678,8 +752,8 @@ def main():
             )
         elif task.get("execution_mode")=="review":
             instruction += ("\nProvide a task checklist with completed and pending items. "
-                            "File removals require separate approval after this run. "
-                            "Do not claim that proposed deletions already took effect.")
+                            "All file changes, including new files, are proposals. The user applies or discards them after this run. "
+                            "Do not claim that they already took effect.")
         for scope, value in (task.get("instructions") or {}).items():
             if value:
                 instruction += f"\n{scope.title()} preferences (subject to system rules):\n{value}\n"
@@ -693,7 +767,8 @@ def main():
             )
         instruction += memory_instruction(task.get("memory"))
         # Kept out of the system prompt so the cached prefix stays identical across turns.
-        change_note = workspace_change_note(task.get("workspace_changes"))
+        change_note = "\n\n".join(filter(None, (workspace_change_note(task.get("workspace_changes")),
+            held_change_note(task.get("held_changes")), resume_note(task.get("resume")))))
         response_path = home/"response.json"
         previews={}
 
@@ -718,23 +793,44 @@ def main():
         pi = PiRun(call, emit, update_previews, prepare_prompt)
         call("/phase", {"phase":"executing"})
         agent_env.update({"TRACEPILOT_AGENTS": json.dumps(runtime.get("agents", {})),
+                          "TRACEPILOT_SERVERS": json.dumps({key: server.get("description") or key for key, server in runtime.get("servers", {}).items()}),
                           "WORKSPACE_RESPONSE": str(response_path), "PI_CODING_AGENT_DIR": str(agent)})
-        history = pi.run(
+        def keep_partial_work():
+            """Stage files written before a failure; the chat owner decides whether to use them."""
+            for path in root.rglob("*"):
+                if path.is_symlink() or not path.is_file() or path.stat().st_size>FILE_LIMIT:
+                    continue
+                name=path.relative_to(root).as_posix()
+                if name in deferred:
+                    continue
+                with path.open("rb") as source:
+                    if original.get(name)==hashlib.file_digest(source,"sha256").digest():
+                        continue
+                    source.seek(0)
+                    transfer(name,"PUT",source)
+
+        try:
+            history = pi.run(
             ["pi", "--offline", "--mode", "rpc", "--no-approve", "--no-extensions", "--no-skills",
              "--no-prompt-templates", *(["--no-tools"] if planning else []), *skill_args, *extensions,
              "--session", str(history), "--model", "service/" + model_id, "--append-system-prompt", instruction],
             root, agent_env,
             task["prompt"], history,
-        )
+            )
+        except Exception:
+            if not planning:
+                try: keep_partial_work()
+                except Exception: logging.warning("Could not keep files from the unfinished run")
+            raise
         call("/phase", {"phase":"finalizing"})
         if planning:
-            if history.stat().st_size > 5_000_000:
-                raise RunFailure(tr("The conversation history exceeds 5 MB. Start a new conversation in the same workspace."))
+            reduce_history(history)
             answer="\n".join(pi.answer).strip()
             if not answer:
                 raise RunFailure(tr("The model returned no plan."))
             call("/result", {"answer":answer,"transcript":history.read_text()})
             return
+        reduce_history(history)
         sync_previews(root,original,previews)
         current=set()
         generated_images=[]
@@ -756,11 +852,8 @@ def main():
                 if path.suffix.lower() in (".png",".jpg",".jpeg",".gif",".webp"):
                     generated_images.append(name)
         for name in original.keys()-current:
-            if task.get("execution_mode")!="review":
-                changed_files.append({"path":name,"action":"삭제"})
+            changed_files.append({"path":name,"action":"삭제"})
             transfer(name,"DELETE")
-        if history.stat().st_size > 5_000_000:
-            raise RunFailure(tr("The conversation history exceeds 5 MB. Start a new conversation in the same workspace."))
         report = None
         if any(f["path"]=="report.json" and f["action"]!="삭제" for f in changed_files):
             # A workspace may already use this name for ordinary data.
@@ -798,6 +891,8 @@ def main():
         declared=[item for item in images if isinstance(item,str)] if isinstance(images,list) else []
         interaction["images"]=list(dict.fromkeys(declared+sorted(generated_images)))[:8]
         folders = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_dir() and not p.is_symlink()]
+        if threading.current_thread() is threading.main_thread():
+            signal.setitimer(signal.ITIMER_REAL, 0)
         call("/result", {"answer":"\n".join(pi.answer).strip() or tr("Analysis complete"),"transcript":history.read_text(),"report":report,"interaction":interaction,"folders":folders})
 
 

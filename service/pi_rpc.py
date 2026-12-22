@@ -16,6 +16,8 @@ from urllib.error import HTTPError
 from .i18n import tr
 
 MAX_DIALOG_MS = 900_000
+SECRET_NAME = re.compile(r"token|secret|passw|credential|authorization|api.?key|cookie", re.IGNORECASE)
+SECRET_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+\S+")
 SLASH_COMMAND = re.compile(r"^/([a-zA-Z0-9_.:-]+)(?=\s|$)")
 
 
@@ -63,6 +65,24 @@ def pi_process(command, cwd, env):
             reader.join(timeout=5)
 
 
+def masked(value, name=""):
+    """Tool arguments for the event log, without values that look like credentials."""
+    if SECRET_NAME.search(name):
+        return "•••"
+    if isinstance(value, dict):
+        return {str(key): masked(item, str(key)) for key, item in value.items()}
+    if isinstance(value, list):
+        return [masked(item, name) for item in value[:20]]
+    if isinstance(value, str):
+        value = SECRET_VALUE.sub(r"\1 •••", value)
+        return value if len(value) <= 300 else value[:300] + "…"
+    return value
+
+
+def server_prefix(key):
+    return "mcp__" + re.sub(r"[^a-zA-Z0-9_]", "_", key) + "__"
+
+
 class PiRun:
     def __init__(self, call, emit, sync_previews, prepare_prompt):
         self.call = call
@@ -81,6 +101,8 @@ class PiRun:
         self.dialogs = {}
         self.commands = {}
         self.agent_labels = {}
+        self.server_labels = {}
+        self.tool_starts = {}
         self.stats_requested = False
         self.next_id = count()
         self.request = None
@@ -251,16 +273,24 @@ class PiRun:
         elif kind == "tool_execution_start":
             self.flush()
             args = record.get("args") or {}
+            self.tool_starts[record.get("toolCallId")] = time.monotonic()
+            prefix = next((p for p in self.server_labels if record["toolName"].startswith(p)), None)
             if record["toolName"] == "a2a_message":
                 key = args.get("agent")
                 label = self.agent_labels.get(key) if isinstance(key, str) else None
                 self.emit("tool", "a2a_message" + (" · " + label if label else ""))
+            elif prefix:
+                self.emit("tool", f"MCP · {self.server_labels[prefix]} · {record['toolName'][len(prefix):]}\n"
+                          + json.dumps(masked(args), ensure_ascii=False)[:2000])
             else:
                 self.emit("tool", record["toolName"] + " " + str(args.get("command") or args.get("path") or ""))
         elif kind == "tool_execution_end":
             self.sync_previews()
-            self.emit("tool_error" if record.get("isError") else "output",
-                      "".join(text_content(record.get("result") or {})))
+            body = "".join(text_content(record.get("result") or {}))
+            self.emit("tool_error" if record.get("isError") else "output", body)
+            started = self.tool_starts.pop(record.get("toolCallId"), None)
+            if body and started is not None:
+                self.emit("activity", f"elapsed {int((time.monotonic() - started) * 1000)}")
 
     def response(self, record, initial_prompt):
         request_id, command, item = self.request or (None, None, None)
@@ -306,6 +336,7 @@ class PiRun:
 
     def run(self, command, cwd, env, initial_prompt, history):
         self.agent_labels = json.loads(env.get("TRACEPILOT_AGENTS", "{}"))
+        self.server_labels = {server_prefix(key): label for key, label in json.loads(env.get("TRACEPILOT_SERVERS", "{}")).items()}
         with pi_process(command, cwd, env) as (self.stdin, output):
             self.send("get_commands")
             next_poll = time.monotonic()

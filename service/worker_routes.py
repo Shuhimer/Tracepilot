@@ -1,7 +1,8 @@
-from . import library
+from . import change_sets, library, mcp_tools, run_modes
 from .i18n import tr, set_language
 from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, user_skills, run_files
 from .model_usage import StreamUsage
+from .system_settings import current_settings
 from .files_routes import file_response, open_manifest_file, open_workspace_file, raster, valid_path
 from .db import db, token
 from .file_limits import FILE_LIMIT
@@ -25,7 +26,7 @@ def worker_credential(handler):
         subject = kwargs["rid"] if "rid" in kwargs else "probe-" + str(kwargs["pid"])
         if not hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + token(subject)):
             abort(403)
-        if handler.__name__ in ("ask_agent","remote_mcp"):
+        if handler.__name__ in ("ask_agent","remote_mcp","mcp_permission"):
             with db() as c:
                 run = active_run(c, kwargs["rid"])
                 if run["execution_mode"]!="agent" and not run["external_approved"]:
@@ -43,6 +44,26 @@ def probe_config(pid):
     config=dict(row["config"]["config"])
     if row["config"].get("token"): config["env"]={"MCP_TOKEN":connections.credential(row["config"])}
     return jsonify(config)
+
+
+@worker_credential
+def probe_tools(pid):
+    tools=mcp_tools.describe(run_rpc.json_object().get("tools"))
+    with db() as c:
+        if not c.execute("""UPDATE connection_probe SET tools=%s WHERE id=%s AND kind='servers'
+            AND status IN ('queued','running') AND expires_at>now() RETURNING id""",(Jsonb(tools),pid)).fetchone(): abort(404)
+    return "",204
+
+
+@worker_credential
+def mcp_permission(rid):
+    body=run_rpc.json_object()
+    with db() as c:
+        settings=active_run(c,rid,lock=True)["tool_settings"]
+        server=body.get("server")
+        if server not in settings.get("servers",[]): abort(403)
+        remote=bool(catalog.entry(settings,catalog.servers,server)["config"].get("url"))
+        return jsonify(mcp_tools.ask(c,rid,server,body,remote))
 
 
 @worker_credential
@@ -83,7 +104,8 @@ def active_run(c, rid, *, lock=False, rpc=False, event=False):
     elif event:
         fields = "r.first_text_at,r.tool_settings->>'language' AS language"
     else:
-        fields = """r.execution_mode,r.external_approved,r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid,
+        fields = """coalesce((r.runtime_profile_snapshot->>'model_call_limit')::int,40) AS call_limit,
+            r.execution_mode,r.external_approved,r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid,
             jsonb_build_object('name',r.runtime_profile_snapshot->'name',
                 'cpu',r.runtime_profile_snapshot->'cpu_millis',
                 'memory',r.runtime_profile_snapshot->'memory_mib',
@@ -112,6 +134,11 @@ def job_input(rid):
                 ORDER BY path LIMIT 80""",(row["storage_id"],)).fetchall()
         else:
             row["files"]=run_files.capture_inputs(c,rid,row["storage_id"],row["dataset_id"],row["runtime"]["model"],settings.get("reasoning_effort"),task=row)
+        row["held_changes"]=change_sets.previous_turn_note(c,row["sid"],rid)
+        row["resume"]=run_modes.resume_state(c,rid)
+        elapsed=c.execute("SELECT extract(epoch FROM clock_timestamp()-started_at)::int AS seconds FROM analysis_run WHERE id=%s",(rid,)).fetchone()["seconds"]
+        allowed=(row["profile_info"] or {}).get("timeout") or current_settings(c)["analysis_timeout_seconds"]
+        row["seconds_left"]=allowed-(elapsed or 0)
         row["workspace_changes"]=run_files.changes_since_previous_turn(c,rid,row["sid"])
         row["memory"]=memory.for_run(c,row["sid"])
         row["instructions"]=library.instructions(c,row["sid"])
@@ -187,12 +214,6 @@ def worker_file(rid):
         storage=run["storage_id"]
         if run["execution_mode"]=="plan":
             abort(403)
-        if run["execution_mode"]=="review" and request.method=="DELETE":
-            active_run(c,rid,lock=True)
-            c.execute("""INSERT INTO pending_file_removal(run_id,path)
-                SELECT run_id,path FROM run_input_file WHERE run_id=%s AND path=%s AND NOT virtual
-                ON CONFLICT DO NOTHING""",(rid,path))
-            return "",204
         if request.method=="GET":
             if not c.execute("SELECT id FROM personal_storage WHERE id=%s FOR KEY SHARE",(storage,)).fetchone(): abort(404)
             state=c.execute("SELECT input_manifest_captured FROM analysis_run WHERE id=%s",(rid,)).fetchone()
@@ -361,12 +382,13 @@ def ask_agent(rid):
     target=body.get("agent")
     message=body.get("message")
     with db() as c:
-        settings=active_run(c,rid,lock=True)["tool_settings"]
+        run=active_run(c,rid,lock=True)
+        settings=run["tool_settings"]
         if not isinstance(target,str) or target not in settings.get("agents",[]):
             return refused(tr("This agent is not selected for the run."),403)
         if not isinstance(message,str) or not 0<len(message.strip())<=16000: abort(400)
-        budget=c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING model_calls",(rid,)).fetchone()
-        if not budget: return refused(tr('The model call limit (40) was reached. Split your request.'),429)
+        budget=c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<%s RETURNING model_calls",(rid,run["call_limit"])).fetchone()
+        if not budget: return refused(tr('The model call limit ({limit}) was reached. Continue the run or split your request.').format(limit=run["call_limit"]),429)
         role=settings.get("project_roles",{}).get(target)
         if role:
             selected=project_team.prepare(c,rid,target,role,budget["model_calls"])
@@ -379,16 +401,29 @@ def ask_agent(rid):
     except a2a_client.AgentError as error: return jsonify(message=str(error),code=error.code),502
 
 
+def wrap_up(body, remaining):
+    """Ask for the final answer while calls remain, so finished work is not lost at the limit."""
+    if remaining > 2 or not body.get("tools") or not isinstance(body.get("messages"), list):
+        return
+    body["messages"] = [*body["messages"], {"role": "user", "content":
+        f"[Run notice] {remaining} model calls remain after this one. "
+        + ("Finish writing the essential files now, then answer." if remaining else
+           "Do not call tools. Give your final answer now and state clearly what is unfinished.")}]
+    if not remaining:
+        body["tool_choice"] = "none"
+
+
 @worker_credential
 def completions(rid):
     import requests
     from flask import Response, stream_with_context
     with db() as c:
-        settings=active_run(c,rid,lock=True)["tool_settings"]
+        run=active_run(c,rid,lock=True)
+        settings=run["tool_settings"]
         selected=catalog.model(settings)
-        budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING model_calls", (rid,)).fetchone()
+        budget = c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<%s RETURNING model_calls", (rid,run["call_limit"])).fetchone()
         if not budget:
-            c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",(tr('The model call limit (40) was reached. Split your request.'),rid))
+            c.execute("UPDATE analysis_run SET failure_reason=%s WHERE id=%s",(tr('The model call limit ({limit}) was reached. Continue the run or split your request.').format(limit=run["call_limit"]),rid))
             return jsonify(error={"message":"Run model call budget exhausted."}),400
         number = budget["model_calls"]
         c.execute("""INSERT INTO model_call_usage(run_id,call_number,model_connection,model_id)
@@ -396,6 +431,7 @@ def completions(rid):
         c.execute("UPDATE analysis_run SET failure_reason=NULL WHERE id=%s",(rid,))
     body = request.get_json()
     body["model"] = selected[0]
+    wrap_up(body, run["call_limit"] - number)
     if settings.get("reasoning_effort"):
         body["reasoning_effort"]=settings["reasoning_effort"]
     endpoint=settings.get("connections",{}).get(settings.get("model"),{})
@@ -456,6 +492,8 @@ def completions(rid):
 
 def init_app(app):
     app.get("/internal/<uuid:pid>/probe")(probe_config)
+    app.post("/internal/<uuid:pid>/probe")(probe_tools)
+    app.post("/internal/<uuid:rid>/mcp-permission")(mcp_permission)
     app.route("/internal/<uuid:rid>/preview",methods=["PUT","DELETE"])(stage_preview)
     app.get("/internal/<uuid:rid>/input")(job_input)
     app.post("/internal/<uuid:rid>/phase")(worker_phase)

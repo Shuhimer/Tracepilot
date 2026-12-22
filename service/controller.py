@@ -11,7 +11,7 @@ from .branches import checkpoint_id
 from .run_files import capture_outputs
 from .i18n import tr, set_language
 from .system_settings import RUNTIME_ADMISSION_LOCK, current_settings
-from . import account_status, runtime_metrics, schedules, storage_quota
+from . import account_status, change_sets, runtime_metrics, schedules, storage_quota
 from .runtime_registries import registry_maps, RegistryError
 
 ns = os.environ.get("RUN_NAMESPACE","analysis-runs")
@@ -198,7 +198,7 @@ def reconcile(core, batch, rid, startup_pods=None):
     state = account_status.check_running(rid)
     with db() as c:
         run = c.execute("""SELECT id, storage_id, session_id, job_uid, access_revoked, cancel_requested,
-            pending_transcript, pending_folders, tool_settings, runtime_profile_snapshot, worker_started_at, startup_reason
+            pending_transcript, pending_folders, tool_settings, execution_mode, runtime_profile_snapshot, worker_started_at, startup_reason
             FROM analysis_run WHERE id=%s AND status='running' FOR UPDATE SKIP LOCKED""", (rid,)).fetchone()
         if not run:
             return
@@ -260,12 +260,18 @@ def reconcile(core, batch, rid, startup_pods=None):
             # An observed Job disappeared or was replaced. Replaying could
             # repeat file changes; keep the previous conversation checkpoint.
             success = False
-        if success and not storage_quota.run_fits(c, run["storage_id"], rid):
+        review = run["execution_mode"] == "review"
+        if success and not review and not storage_quota.run_fits(c, run["storage_id"], rid):
             success = False
             reason = tr("Storage limit exceeded. Free up space or contact an administrator.")
         if not success:
             c.execute("UPDATE analysis_run SET failure_reason=COALESCE(failure_reason,%s) WHERE id=%s",(reason,rid))
-        if success:
+            if not run["access_revoked"]:
+                # Work saved before the failure can still be applied by the chat owner.
+                change_sets.hold(c, rid)
+        elif review:
+            change_sets.hold(c, rid)
+        else:
             capture_outputs(c, rid, run["storage_id"])
             c.execute("""DELETE FROM workspace_file f USING workspace_change d
                 WHERE d.run_id=%s AND d.blob IS NULL AND f.storage_id=%s AND f.path=d.path""",(rid,run["storage_id"]))
@@ -275,6 +281,7 @@ def reconcile(core, batch, rid, startup_pods=None):
             if run["pending_folders"] is not None:
                 c.execute("DELETE FROM workspace_folder WHERE storage_id=%s",(run["storage_id"],))
                 c.execute("INSERT INTO workspace_folder SELECT %s,unnest(%s::text[])",(run["storage_id"],run["pending_folders"]))
+        if success:
             c.execute("UPDATE analysis_session SET transcript=%s WHERE id=%s",
                       (run["pending_transcript"], run["session_id"]))
         c.execute("DELETE FROM run_preview WHERE run_id=%s AND (kind NOT IN ('markdown','html') OR NOT %s)",(rid,success))

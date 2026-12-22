@@ -102,6 +102,7 @@
 <label>{{ tr(label) }}<input type="number" name="{{key}}" step="1" required><small data-range="{{key}}"></small></label>
 {% endfor %}
 </div>
+<label>{{ tr('Model calls per run') }}<input type="number" name="model_call_limit" min="10" max="400" step="1" required><small>10 – 400</small></label>
 <fieldset><legend>{{ tr('Package registries') }}</legend>
 <div class="profile-fields">
 <label>PyPI<select name="pip_registry"></select></label>

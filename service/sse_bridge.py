@@ -14,11 +14,17 @@ def main():
         channel=next(item for line in stream if (item:=json.loads(line))["event"]!="heartbeat")
         if channel["event"]!="endpoint": raise ValueError("Missing SSE channel")
         post_url=url+"?"+urllib.parse.urlencode({"channel":channel["data"]})
+        lock=threading.Lock()
+        def show(message):
+            with lock: print(json.dumps(message),flush=True)
         def send():
             try:
                 for line in sys.stdin.buffer:
                     req=urllib.request.Request(post_url,data=line,headers={**auth,"Content-Type":"application/json"})
-                    with urllib.request.urlopen(req,timeout=65): pass
+                    with urllib.request.urlopen(req,timeout=65) as response:
+                        answer=response.read()
+                    # TracePilot answers a call that it does not forward.
+                    if answer: show(json.loads(answer))
             except OSError:
                 os._exit(1)
             os._exit(0)
@@ -26,7 +32,7 @@ def main():
         for line in stream:
             event=json.loads(line)
             if event["event"]=="message":
-                print(json.dumps(json.loads(event["data"])),flush=True)
+                show(json.loads(event["data"]))
 
 
 if __name__=="__main__":

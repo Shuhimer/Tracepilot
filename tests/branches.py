@@ -38,7 +38,7 @@ def finish(client, rid, answer, transcript, *, artifact=False):
     if artifact:
         result["report"] = {"title": "Historical report", "columns": ["n"], "rows": [[1]]}
         result["interaction"] = {"question": "Which period?", "options": ["Month", "Year"]}
-        event = {"kind": "tool", "body": "historical tool"}
+        event = {"kind": "tool", "body": "bash historical tool"}
         assert client.post(f"/internal/{rid}/event", headers=credentials, json=event).status_code == 204
         assert client.put(f"/internal/{rid}/preview?path=summary.md", headers=credentials,
                           data=b"# Historical artifact").status_code == 204

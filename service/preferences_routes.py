@@ -1,5 +1,5 @@
 from .i18n import tr
-from . import catalog, connections, mcp_http, mcp_sse, user_skills, operations
+from . import catalog, connections, mcp_http, mcp_sse, mcp_tools, user_skills, operations
 from .db import db
 from uuid import UUID
 from psycopg.types.json import Jsonb
@@ -30,11 +30,12 @@ def test_connection(scope):
             config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {},connection=c)
         except BadRequest as error:
             return jsonify(message=error.description),400
+    tools=None
     queued=kind=="servers" and not config["config"].get("url")
     if not queued:
         if kind=="servers":
             transport=mcp_sse if config["config"]["type"]=="sse" else mcp_http
-            ok,message=transport.probe(config,owner is not None)
+            ok,message,tools=transport.probe(config,owner is not None)
         else: ok,message=connections.test_http(kind,config,owner is not None)
         if not ok:
             operations.record_failed_probe(db, kind)
@@ -44,15 +45,15 @@ def test_connection(scope):
             c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",(g.owner,))
             if c.execute("SELECT 1 FROM connection_probe WHERE actor=%s AND status IN ('queued','running') AND expires_at>now()",(g.owner,)).fetchone():
                 return jsonify(message=tr('An MCP test is already in progress.')),409
-        row=c.execute("""INSERT INTO connection_probe(actor,scope,kind,config,status) VALUES (%s,%s,%s,%s,%s)
-            RETURNING id,status""",(g.owner,scope,kind,Jsonb(config),"queued" if queued else "passed")).fetchone()
+        row=c.execute("""INSERT INTO connection_probe(actor,scope,kind,config,status,tools) VALUES (%s,%s,%s,%s,%s,%s)
+            RETURNING id,status,jsonb_array_length(tools) AS tools""",(g.owner,scope,kind,Jsonb(config),"queued" if queued else "passed",Jsonb(tools) if tools is not None else None)).fetchone()
     return jsonify(row)
 
 
 def probe_status(scope,pid):
     connection_owner(scope)
     with db() as c:
-        row=c.execute("SELECT status FROM connection_probe WHERE id=%s AND actor=%s AND scope=%s AND expires_at>now()",(pid,g.owner,scope)).fetchone()
+        row=c.execute("SELECT status,jsonb_array_length(tools) AS tools FROM connection_probe WHERE id=%s AND actor=%s AND scope=%s AND expires_at>now()",(pid,g.owner,scope)).fetchone()
         if not row: abort(404)
     return jsonify(row)
 
@@ -91,23 +92,28 @@ def manage_connections(scope):
                 label=request.form.get("label","").strip()
                 if kind not in ("models","agents","servers") or not 0<len(label)<=100: abort(400)
                 config=connections.form_config(request.form,kind,owner is not None,old["config"] if old else {},connection=c)
-                if not old or not connections.same_config(config,old["config"]):
+                tools=None
+                if not old or not connections.same_config(config,old["config"]) or request.form.get("proof"):
                     try: proof_id=UUID(request.form.get("proof",""))
                     except ValueError: abort(400,description=tr('First complete a connection test with the current settings.'))
                     proof=c.execute("""DELETE FROM connection_probe WHERE id=%s AND actor=%s AND scope=%s
-                        AND kind=%s AND status='passed' AND expires_at>now() RETURNING config""",
+                        AND kind=%s AND status='passed' AND expires_at>now() RETURNING config,tools""",
                         (proof_id,g.owner,scope,kind)).fetchone()
                     if not proof or not connections.same_config(config,proof["config"]):
                         abort(400,description=tr('The connection test expired or the settings changed. Test again.'))
+                    tools=proof["tools"]
                 default=owner is None and kind=="models" and bool(request.form.get("is_default"))
                 new_chats=kind!="models" and bool(request.form.get("new_chats"))
                 if default and kind=="models":
                     c.execute("UPDATE runtime_connection SET is_default=false WHERE kind='models' AND is_default")
                 if old:
                     c.execute("UPDATE runtime_connection SET label=%s,config=%s,is_default=%s,new_chats=%s WHERE id=%s",(label,Jsonb(config),default,new_chats,key))
+                    mcp_tools.save_permissions(c,key,request.form)
+                    if tools is not None: mcp_tools.record(c,key,tools)
                 else:
                     key=c.execute("""INSERT INTO runtime_connection(owner_id,kind,label,config,is_default,new_chats)
                         VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",(owner,kind,label,Jsonb(config),default,new_chats)).fetchone()["id"]
+                    if tools is not None: mcp_tools.record(c,key,tools)
                     chat=suggested_chat(c,owner,request.args.get("source_run",type=UUID)) if owner else None
                     if chat and kind!="models":
                         # Turn the suggested connection on where it was requested.
@@ -117,10 +123,12 @@ def manage_connections(scope):
                         return redirect(url_for("conversation",sid=chat["id"],_anchor="compose"))
             notice="deleted" if request.form.get("action")=="delete" else "saved" if old else "created"
             return redirect(url_for("manage_connections",scope=scope,group=group or None,notice=notice))
-        rows=c.execute("SELECT * FROM runtime_connection WHERE owner_id IS NOT DISTINCT FROM %s ORDER BY kind,label",(owner,)).fetchall()
+        rows=c.execute("""SELECT n.*,(SELECT count(*) FROM connection_tool t WHERE t.connection_id=n.id AND NOT t.reviewed) AS unreviewed
+            FROM runtime_connection n WHERE owner_id IS NOT DISTINCT FROM %s ORDER BY kind,label""",(owner,)).fetchall()
         _, connection_defaults = catalog.available(c, g.owner)
         key=request.args.get("edit") or request.args.get("remove")
         row=connection_row(c,key,owner) if key else None
+        tools=mcp_tools.rows(c,row["id"]) if row and row["kind"]=="servers" else []
         values={}
         source_chat=None
         if "source_run" in request.args:
@@ -134,7 +142,7 @@ def manage_connections(scope):
     kind=row["kind"] if row else request.args.get("new","models")
     if kind not in ("models","agents","servers"): abort(404)
     notice={"created":tr('Connection added.'),"saved":tr('Changes saved.'),"deleted":tr('Connection deleted.')}.get(request.args.get("notice"))
-    return render_template("connections.html",scope=scope,entries=rows,source_chat=source_chat,group=group,mode=mode,kind=kind,row=row,
+    return render_template("connections.html",scope=scope,entries=rows,tools=tools,source_chat=source_chat,group=group,mode=mode,kind=kind,row=row,
                            shared_default_model=connection_defaults["model"], values=values,arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
 
 

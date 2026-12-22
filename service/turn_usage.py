@@ -1,6 +1,8 @@
 """Expose reported turn totals and structured activity without copying credentials."""
 import re
 
+from .i18n import tr
+
 
 def _agent_state(events, index, run_status, label):
     # Explicit @agent dispatch records a labeled result. The Pi a2a_message
@@ -38,6 +40,44 @@ def _agent_state(events, index, run_status, label):
     return "unknown"
 
 
+def describe(body):
+    """A tool event as a plain-language title and the exact detail."""
+    head, _, rest = body.partition("\n")
+    if head.startswith("MCP · "):
+        return head, rest
+    if head.startswith("A2A · ") or head.startswith("a2a_message"):
+        label = head.partition(" · ")[2]
+        return tr("Ask an agent") + (" · " + label if label else ""), ""
+    name, _, detail = body.partition(" ")
+    titles = {"bash": tr("Run a command"), "read": tr("Read a file"), "write": tr("Write a file"),
+              "edit": tr("Edit a file"), "grep": tr("Search files"), "find": tr("Search files"), "ls": tr("Search files")}
+    return titles.get(name, name), detail
+
+
+def present(run):
+    """Split a finished run into its answer and the work that led to it."""
+    events = run.get("events") or []
+    external = steps = 0
+    for event in events:
+        if event["kind"] == "tool":
+            event["title"], event["detail"] = describe(event["body"])
+            steps += 1
+            external += event["body"].startswith(("MCP · ", "A2A · ", "a2a_message"))
+    run.update(step_count=steps, external_count=external, current_step=None)
+    if run["status"] in ("queued", "running"):
+        run["process"], run["final"] = events, []
+        last = events[-1] if events else None
+        if last and run["status"] == "running":
+            run["current_step"] = (last["title"] if last["kind"] == "tool" else
+                                   tr("Writing the answer") if last["kind"] == "text" else
+                                   tr("Deciding the next step") if last["kind"] in ("output", "tool_error") else None)
+        return
+    split = len(events)
+    while split and events[split - 1]["kind"] == "text":
+        split -= 1
+    run["process"], run["final"] = events[:split], events[split:]
+
+
 def _activity(run):
     events = run.get("events") or []
     agents = []
@@ -56,6 +96,9 @@ def _activity(run):
             if match:
                 tokens, window = map(int, match.groups())
                 context = dict(tokens=tokens, window=window, percent=round(tokens * 100 / window, 1))
+            match = re.fullmatch(r"elapsed ([0-9]{1,9})", body)
+            if match and index and events[index - 1]["kind"] in ("output", "tool_error"):
+                events[index - 1]["seconds"] = int(match[1]) / 1000
             match = re.fullmatch(r"compact (completed|failed|aborted) ([0-9]{0,12})", body)
             if match:
                 compact_results.append((match[1], int(match[2]) if match[2] else None))
@@ -84,6 +127,7 @@ def _activity(run):
                activity_steps=steps[-30:], earlier_steps=max(len(steps)-30, 0))
     if any(e["kind"] == "activity" for e in events):
         run["events"] = [e for e in events if e["kind"] != "activity"]
+    present(run)
     start = run.get("created_at")
     run["timeline"] = []
     if start and not run.get("inherited"):

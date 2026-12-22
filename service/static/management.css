@@ -316,3 +316,8 @@ dialog.guide-beside {right:410px}
 .dashboard-page .report-list>p {max-width:65ch;line-height:1.6}
 .report-list>p+a {display:inline-block;padding:6px 12px;border-radius:7px;background:var(--selected);text-decoration:none}
 .report-list>p+a:hover {text-decoration:underline}
+.tool-permissions ul{list-style:none;margin:8px 0 0;padding:0;max-height:300px;overflow:auto}
+.tool-permissions li{display:grid;grid-template-columns:minmax(0,1fr) 150px;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.tool-permissions li>div{min-width:0;overflow-wrap:anywhere}
+.tool-permissions li small{display:block;color:var(--muted)}
+.tool-permissions mark{padding:1px 6px;border-radius:4px;background:var(--soft);color:inherit;font-size:.8rem}

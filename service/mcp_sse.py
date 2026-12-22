@@ -6,12 +6,13 @@ import time
 from urllib.parse import urljoin, urlsplit
 
 import requests
-from flask import Response, abort, request
+from flask import Response, abort, jsonify, request
 from itsdangerous import BadSignature, URLSafeSerializer
 from urllib3.exceptions import HTTPError
 
 from .connections import EndpointBlocked, endpoint_request
-from .mcp_http import headers_for, stream_chunks
+from . import mcp_tools
+from .mcp_http import headers_for, refuse, stream_chunks, visible_tools
 
 
 def events(stream, deadline=None):
@@ -78,12 +79,13 @@ def probe(config,personal):
             init=send("initialize",{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"TracePilot","version":"1"}},1)
             if not init["protocolVersion"] or "tools" not in init["capabilities"]: raise ValueError("Missing tools")
             send("notifications/initialized",{})
-            if not isinstance(send("tools/list",{},2)["tools"],list): raise ValueError("Invalid tools")
-        return True,tr('Connection test succeeded')
+            tools=send("tools/list",{},2)["tools"]
+            if not isinstance(tools,list): raise ValueError("Invalid tools")
+        return True,tr('Connection test succeeded'),mcp_tools.describe(tools)
     except EndpointBlocked as exc:
-        return False,exc.explanation()
+        return False,exc.explanation(),None
     except (OSError,requests.RequestException,HTTPError,ValueError,TypeError,AttributeError,KeyError,StopIteration):
-        return False,tr('SSE connection or tool listing failed. Check the SSE URL and credentials.')
+        return False,tr('SSE connection or tool listing failed. Check the SSE URL and credentials.'),None
 
 
 def relay(peer,rid,server):
@@ -92,7 +94,9 @@ def relay(peer,rid,server):
         if request.method=="POST":
             try: url=signer.loads(request.args.get("channel",""))
             except BadSignature: abort(403)
-            with endpoint_request(peer,"POST",url,headers=headers_for(peer),json=request.get_json(),stream=True,timeout=(5,60)) as res:
+            message,answer=refuse(rid,server)
+            if answer: return jsonify(answer)
+            with endpoint_request(peer,"POST",url,headers=headers_for(peer),json=message,stream=True,timeout=(5,60)) as res:
                 return "",res.status_code if res.status_code<300 or res.status_code>=400 else 502
         if request.method!="GET": abort(405)
         stream=listen(peer,90)
@@ -103,6 +107,11 @@ def relay(peer,rid,server):
             for kind,data in events(stream):
                 if kind=="endpoint": data=signer.dumps(destination(peer["config"]["url"],data))
                 elif kind not in ("heartbeat","message"): continue
+                elif kind=="message" and '"tools"' in data:
+                    message=json.loads(data)
+                    if isinstance(message,dict) and "result" in message:
+                        message["result"]=visible_tools(message["result"],server)
+                        data=json.dumps(message)
                 yield (json.dumps({"event":kind,"data":data})+"\n").encode()
     response=Response(messages(),content_type="application/x-ndjson",headers={"X-Accel-Buffering":"no"})
     response.call_on_close(stream.close)

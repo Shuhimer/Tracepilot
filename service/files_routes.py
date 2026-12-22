@@ -177,11 +177,13 @@ def referenced_blobs(c,sid):
     rows=c.execute("""SELECT blob::text AS id FROM workspace_file WHERE storage_id=%s AND blob IS NOT NULL
         UNION SELECT d.blob::text FROM workspace_change d JOIN analysis_run r ON r.id=d.run_id
             WHERE r.storage_id=%s AND d.blob IS NOT NULL
+        UNION SELECT h.blob::text FROM held_change h JOIN analysis_run r ON r.id=h.run_id
+            WHERE r.storage_id=%s AND h.blob IS NOT NULL AND h.decision IS NULL AND r.held_until>now()
         UNION SELECT image->>'blob' FROM analysis_run r,
             LATERAL jsonb_array_elements(r.interaction->'images') image WHERE r.storage_id=%s AND r.interaction ? 'images'
         -- Versions a run started from stay while its chat exists, so its file changes can be undone.
         UNION SELECT i.blob::text FROM run_input_file i JOIN analysis_run r ON r.id=i.run_id
-            WHERE r.storage_id=%s AND i.blob IS NOT NULL""",(sid,sid,sid,sid))
+            WHERE r.storage_id=%s AND i.blob IS NOT NULL""",(sid,sid,sid,sid,sid))
     return {row["id"] for row in rows}
 
 

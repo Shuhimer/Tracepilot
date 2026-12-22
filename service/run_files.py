@@ -94,8 +94,9 @@ def outputs(c, run_ids, storage, limit=None):
 
 
 def add_turn_outputs(c, runs, storage):
-    successful = [run["id"] for run in runs if run["status"] == "succeeded"]
-    grouped = outputs(c, successful, storage, OUTPUT_LIMIT + 1) if successful else {}
+    # A failed run has outputs once its held changes are applied.
+    finished = [run["id"] for run in runs if run["status"] in ("succeeded", "failed")]
+    grouped = outputs(c, finished, storage, OUTPUT_LIMIT + 1) if finished else {}
     for run in runs:
         files = grouped.get(run["id"], [])
         run["files"] = files[:OUTPUT_LIMIT]

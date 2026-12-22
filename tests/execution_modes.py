@@ -73,16 +73,20 @@ def main():
             assert client.delete(prefix+"/file?path="+path,headers=headers).status_code==204
         assert client.post(prefix+"/result",headers=headers,json={"answer":"review","transcript":"fixture"}).status_code==204
         controller.reconcile(None,FinishedJob("Complete"),review)
-        assert b"Review proposed file removals" in client.get(session,auth=auth).data
-        decide=f"/runs/{review}/removal"
+        page=client.get(session,auth=auth).data
+        assert b"Proposed file changes" in page and b"Apply selected" in page
+        decide=f"/runs/{review}/changes"
         with db() as c:
             assert c.execute("SELECT count(*) AS n FROM workspace_file").fetchone()["n"]==3
             c.execute("UPDATE workspace_file SET blob=gen_random_uuid() WHERE path='outdated'")
-        for path in ("keep","remove","outdated"):
-            assert post(decide,path=path,decision="keep" if path=="keep" else "remove").status_code==303
-        assert post(decide,path="keep",decision="remove").status_code==409
+        assert b"cannot be applied" in client.get(session,auth=auth).data
+        assert post(decide,path=["remove","outdated"],decision="apply").status_code==303
+        assert post(decide,path="keep",decision="discard").status_code==303
+        assert post(decide,path="keep",decision="apply").status_code==409
+        assert post(decide,decision="apply").status_code==400
         with db() as c:
             assert {x["path"] for x in c.execute("SELECT path FROM workspace_file")}=={"keep","outdated"}
+            assert c.execute("SELECT count(*) AS n FROM workspace_audit WHERE action LIKE 'changes_%'").fetchone()["n"]==2
         assert post(f"/runs/{review}/files/restore",path="remove").status_code==303
         assert post(session,key=str(uuid4()),prompt="next",execution_mode="review",allow_connections="1").status_code==302
         with db() as c:

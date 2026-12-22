@@ -36,11 +36,11 @@ def run_file_details(rid):
             WHERE session_id=%s AND status='succeeded' AND (created_at,id)<(%s,%s)
             ORDER BY created_at DESC,id DESC LIMIT 1""",(run["session_id"],run["created_at"],rid)).fetchone()
         inputs=run_files.inputs(c,run,baseline) if run["input_manifest_captured"] else []
-        outputs=run_files.outputs(c,[rid],run["storage_id"]).get(rid,[]) if run["status"]=="succeeded" else []
+        outputs=run_files.outputs(c,[rid],run["storage_id"]).get(rid,[]) if run["status"] in ("succeeded","failed") else []
         preview_rows=c.execute("SELECT path,kind,revision FROM run_preview WHERE run_id=%s ORDER BY path",(rid,)).fetchall()
         previews=preview_items(run,preview_rows)
         store=accessible_storage(c,run["storage_id"])
-        restore=run_revert.plan(c,rid,run["storage_id"]) if run["status"]=="succeeded" and store["role"] in EDITORS and outputs else []
+        restore=run_revert.plan(c,rid,run["storage_id"]) if store["role"] in EDITORS and outputs else []
         record_workspace_access(c,store)
     result={key:request.args.get(key,type=int) for key in ("restored","skipped")} if "restored" in request.args else None
     return render_template("run_files.html",run=run,baseline=baseline,inputs=inputs,outputs=outputs,previews=previews,
@@ -56,7 +56,7 @@ def restore_run_files(rid):
         # Take the write lock first; editors only, and never while a run is working on the files.
         writable(c,row["storage_id"])
         run=authorized_file_run(c,rid)
-        if run["status"]!="succeeded": abort(404)
+        if run["status"] not in ("succeeded","failed"): abort(404)
         selected=set(request.form.getlist("path")) if request.form else None
         steps=run_revert.plan(c,rid,run["storage_id"],selected=selected)
         restored=run_revert.apply(c,run["storage_id"],steps)
@@ -71,7 +71,7 @@ def run_file_download(rid):
     path=valid_path(request.args["path"])
     with db() as c:
         run=authorized_file_run(c,rid)
-        if run["status"]!="succeeded": abort(404)
+        if run["status"] not in ("succeeded","failed"): abort(404)
         row=c.execute("""SELECT d.blob,f.blob AS current_blob FROM run_output_file d LEFT JOIN workspace_file f
             ON f.storage_id=%s AND f.path=d.path WHERE d.run_id=%s AND d.path=%s AND d.blob IS NOT NULL""",
             (run["storage_id"],rid,path)).fetchone()

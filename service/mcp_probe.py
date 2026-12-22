@@ -27,7 +27,9 @@ def handshake(config,directory):
             if not response.get("protocolVersion") or "tools" not in response["capabilities"]: raise ValueError("No tools capability")
             send({"method":"notifications/initialized"})
             send({"method":"tools/list","id":2,"params":{}})
-            if not isinstance(receive(2)["tools"],list): raise ValueError("Invalid tool list")
+            tools=receive(2)["tools"]
+            if not isinstance(tools,list): raise ValueError("Invalid tool list")
+            return tools
         finally:
             process.kill()
 
@@ -37,4 +39,7 @@ if __name__=="__main__":
     with urllib.request.urlopen(req,timeout=10) as response:
         config=json.load(response)
     with tempfile.TemporaryDirectory() as directory:
-        handshake(config,directory)
+        tools=handshake(config,directory)
+    data=json.dumps({"tools":tools}).encode()
+    if len(data)<=1024*1024:
+        urllib.request.urlopen(urllib.request.Request(req.full_url,data=data,headers={**req.headers,"Content-Type":"application/json"}),timeout=10).close()

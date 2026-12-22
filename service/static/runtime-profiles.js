@@ -142,7 +142,7 @@
     clearTimeout(searchTimer); searchSequence++;
     form.reset(); error.textContent = '';
     editingId = profile?.id;
-    const values = profile || {name:'', cpu_millis:1000, memory_mib:1024, temporary_mib:2048, timeout_seconds:900, is_default:false};
+    const values = profile || {name:'', cpu_millis:1000, memory_mib:1024, temporary_mib:2048, timeout_seconds:900, model_call_limit:40, is_default:false};
     region.querySelector('#profile-dialog-title').textContent = t(profile ? 'Edit profile' : 'Add profile');
     const identity = region.querySelector('#profile-id');
     identity.hidden = !profile;
@@ -153,6 +153,7 @@
       Object.assign(form.elements[key], {min,max,value:Math.min(max,Math.max(min,values[key]))});
       form.querySelector('[data-range="'+key+'"]').textContent = rangeText(bounds[key]);
     }
+    form.elements.model_call_limit.value = values.model_call_limit;
     for (const kind of ['pip','npm']) {
       const select = form.elements[kind+'_registry'];
       const current = values[kind+'_registry'] || '';
@@ -189,7 +190,7 @@
       const details = document.createElement('p');
       const mib = n => n % 1024 ? n + ' MiB' : n / 1024 + ' GiB';
       details.textContent = [profile.cpu_millis / 1000 + ' CPU', t('Memory') + ' ' + mib(profile.memory_mib),
-        t('Temporary storage') + ' ' + mib(profile.temporary_mib), profile.timeout_seconds + ' s'].join(' · ');
+        t('Temporary storage') + ' ' + mib(profile.temporary_mib), profile.timeout_seconds + ' s', t('Model calls') + ' ' + profile.model_call_limit].join(' · ');
       const subtitle = document.createElement('small');
       subtitle.textContent = ['PyPI · ' + registryLabel(profile.pip_registry),
         'npm · ' + registryLabel(profile.npm_registry),
@@ -228,7 +229,7 @@
   form.addEventListener('submit', async event => {
     event.preventDefault(); error.textContent = '';
     const profile = {id:editingId, pip_registry:form.elements.pip_registry.value, npm_registry:form.elements.npm_registry.value, name:form.elements.name.value, is_default:form.elements.is_default.checked};
-    for (const key of resources) profile[key] = Number(form.elements[key].value);
+    for (const key of [...resources,'model_call_limit']) profile[key] = Number(form.elements[key].value);
     profile.workspace_ids = form.elements.workspace_scope.value === 'selected' ? [...selectedSpaces.keys()] : [];
     if (form.elements.workspace_scope.value === 'selected' && !profile.workspace_ids.length) {error.textContent = t('Select at least one workspace.'); return;}
     for (const kind of ['pip','npm']) {
