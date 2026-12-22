@@ -7,5 +7,5 @@ urllib3==2.8.0
 boto3==1.40.70
 mistune==3.3.4
 plotly==6.5.0
-cryptography==50.0.2
+cryptography==51.0.1
 nh3==0.3.2
