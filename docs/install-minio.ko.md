@@ -16,7 +16,7 @@
 | 설치 환경 | 소스 체크아웃 또는 압축 해제본, 대상 context에 접근 가능한 kubectl. 도구 사용 시 scrypt 지원 Python 3.9 이상, 이미지 빌드 시 Docker와 레지스트리 로그인 |
 | 데이터베이스 | 전용 PostgreSQL DB와 웹·컨트롤러에서 접근 가능한 URL. DB 사용자는 스키마 마이그레이션에 필요한 테이블·함수·인덱스 생성 및 변경 권한 필요. URL의 비밀번호 특수 문자는 URL 인코딩 |
 | 모델 | 웹에서 접근 가능한 OpenAI Chat Completions 호환 전체 URL, 모델 ID와 API 키 |
-| 클러스터 | 명시적인 kubeconfig context, 설치된 샌드박스 RuntimeClass, NetworkPolicy를 집행하는 CNI. [platform.yaml](../deploy/platform.yaml)의 DNS 정책은 kube-system의 `k8s-app=kube-dns`를 사용하므로 다른 구성은 수정 |
+| 클러스터 | Kubernetes 1.29 이상, 명시적인 kubeconfig context, 설치된 샌드박스 RuntimeClass, NetworkPolicy를 집행하는 CNI. [platform.yaml](../deploy/platform.yaml)의 DNS 정책은 kube-system의 `k8s-app=kube-dns`를 사용하므로 다른 구성은 수정 |
 | 외부 접속 | 전용 DNS 호스트, HTTPS IngressClass, `analysis` 네임스페이스의 인증서 TLS Secret. 필요하면 네임스페이스를 미리 생성. 기존 라우팅도 `/internal/`을 외부에 노출하지 않아야 함 |
 | 이미지 | 노드 아키텍처에 맞는 web·worker 이미지와 버전 태그. `analysis`와 `analysis-runs` 양쪽에서 이미지를 가져올 수 있는 레지스트리 권한 |
 
@@ -43,7 +43,7 @@ python3 scripts/launch.py init
 | `env.AWS_ACCESS_KEY_ID`, `env.AWS_SECRET_ACCESS_KEY`, `env.AWS_DEFAULT_REGION` | 서비스 계정 자격 증명과 버킷 리전 |
 | `env.MODEL_URL`, `env.MODEL_ID`, `env.MODEL_KEY` | 모델 API 전체 URL, 모델 ID와 키 |
 | `env.PUBLIC_ORIGIN`, `env.RUNTIME_CLASS` | 경로와 끝 슬래시가 없는 서비스 HTTPS origin, 샌드박스 RuntimeClass |
-| `env.INTERNAL_URL`, `env.MAX_JOBS` | 내부 웹 Service URL과 동시 실행 상한. 기본값을 클러스터 DNS와 용량에 맞게 조정 |
+| `env.INTERNAL_URL`, `env.MAX_JOBS` | 내부 웹 Service URL과 동시 실행 상한. 기본값을 클러스터 DNS와 용량에 맞게 조정. 프로젝트 역할을 선택한 실행은 메모리 한도 1GiB와 CPU 요청 50m이 더 필요하므로 모든 슬롯에서 역할을 쓴다면 `analysis-capacity` 할당량도 확인 |
 | `env.USERS_JSON`, `env.ADMIN_USERS_JSON`, `env.WORKER_SECRET` | `init`이 생성한 사용자 해시·관리자 목록·서명 키. 추가 계정은 아래 사용자 관리 절차 참고 |
 
 `env` 값은 모두 문자열이다. 다음 명령을 순서대로 실행한다.

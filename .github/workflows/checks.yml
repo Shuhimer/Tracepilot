@@ -30,7 +30,7 @@ jobs:
         run: |
           python scripts/check-ci.py
           git ls-files -z 'service/static/*.js' | xargs -0 -r -n1 node --check
-          for test in dev_harness charts review agent_mentions guide_markdown locales launch offline_build endpoint_guard cache_workspace runtime_config runtime_diagnostics runtime_environment site_identity kubernetes_client; do
+          for test in dev_harness charts review agent_mentions guide_markdown locales launch offline_build endpoint_guard cache_workspace runtime_config runtime_diagnostics runtime_environment site_identity kubernetes_client calculator; do
             python "tests/$test.py"
           done
 

@@ -225,6 +225,11 @@ class InstallerConfiguration(unittest.TestCase):
             launch.validate(config)
             with self.subTest(external=external), patch.object(launch.subprocess, "run") as run, redirect_stdout(StringIO()):
                 run.return_value.returncode = 0
+                run.return_value.stdout = '{"major": "1", "minor": "28+"}'
+                with self.assertRaisesRegex(ValueError, "1.29"):
+                    launch.launch("deploy", config)
+                self.assertFalse(any("apply" in call.args[0] for call in run.call_args_list))
+                run.return_value.stdout = '{"major": "1", "minor": "29+"}'
                 launch.launch("deploy", config)
                 applications = [call.kwargs["input"] for call in run.call_args_list if "input" in call.kwargs]
                 secret = json.loads(applications[0])

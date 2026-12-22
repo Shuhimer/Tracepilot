@@ -87,6 +87,18 @@ def worker_image(profile):
     return catalog.get(profile.get("id"), os.environ["WORKER_IMAGE"]) if profile else os.environ["WORKER_IMAGE"]
 
 
+def calculator_container():
+    """Project roles calculate here: another user, no workspace, no credentials, and separate processes and memory.
+
+    A restartable init container (Kubernetes 1.29 or later) ends with the run. It always uses the standard
+    worker image, because an approved custom image may not contain the calculation service."""
+    return {"name":"calculator","image":os.environ["WORKER_IMAGE"],"command":["python","-m","service.calculator"],"restartPolicy":"Always",
+        "securityContext":{"runAsUser":10002,"runAsGroup":10002,"allowPrivilegeEscalation":False,"readOnlyRootFilesystem":True,"capabilities":{"drop":["ALL"]}},
+        "resources":{"limits":{"cpu":"1","memory":"1Gi","ephemeral-storage":"64Mi"},"requests":{"cpu":"50m","memory":"128Mi"}},
+        # Containers of a pod share /dev/shm unless one has its own.
+        "volumeMounts":[{"name":"calculator","mountPath":"/tmp"},{"name":"calculator-shm","mountPath":"/dev/shm"}]}
+
+
 def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
     rid = str(run["id"])
     name = ("probe-" if probe else "run-")+rid
@@ -124,6 +136,11 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
         "securityContext":{"runAsNonRoot":True,"runAsUser":10001,"fsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},
         "containers":[container],"volumes":[{"name":"workspace",**volume},
                                            {"name":"tmp","emptyDir":{"sizeLimit":"512Mi"}}]}
+    # Plan mode never calls a role.
+    if not probe and (run.get("tool_settings") or {}).get("project_roles") and run.get("execution_mode") != "plan":
+        pod["initContainers"] = [calculator_container()]
+        pod["volumes"].extend([{"name":"calculator","emptyDir":{"medium":"Memory","sizeLimit":"512Mi"}},
+                               {"name":"calculator-shm","emptyDir":{"medium":"Memory","sizeLimit":"64Mi"}}])
     disabled = all((profile or {}).get(kind + "_registry") == "!disabled" for kind in ("pip", "npm"))
     if runtime and not disabled and not candidate and os.getenv("RUNTIME_PACKAGE_CACHE_PVC"):
         pod["volumes"].append({"name": "package-cache", "persistentVolumeClaim": {

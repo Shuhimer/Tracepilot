@@ -8,6 +8,9 @@ fi
 : "${RUNTIME_CLASS:?set RUNTIME_CLASS to the sandbox RuntimeClass name}"
 k() { kubectl --context "$KUBE_CONTEXT" "$@"; }
 
+# Runs with project roles need restartable init containers.
+minor=$(k get --raw /version | sed -n 's/.*"minor": *"\([0-9]*\).*/\1/p')
+[ "${minor:-0}" -ge 29 ] || { echo "Kubernetes 1.29 or later is required (found minor version ${minor:-unknown})" >&2; exit 1; }
 k get runtimeclass "$RUNTIME_CLASS" -o 'custom-columns=NAME:.metadata.name,HANDLER:.handler'
 if [ -z "${S3_BUCKET:-}" ]; then
     k get storageclass "$STORAGE_CLASS" -o 'custom-columns=NAME:.metadata.name,DRIVER:.provisioner'

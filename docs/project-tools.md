@@ -33,7 +33,14 @@ Open the workspace and choose **Project team**. Owners and project administrator
 
 In a chat, enable the roles you want under **Tool settings**. Type @ and select one or more agents. Explicit project mentions run up to three calls in parallel. The primary agent receives replies in mention order. Duplicate mentions count once. Each call consumes the run's model-call budget and records reported token usage. Plan mode disables delegation. Review requires an explicit connection grant per run. Removing a role prevents further calls. Ordinary remote A2A agents retain their configured transport.
 
-Roles can compute on the CSV or text files they receive with the `calculate` tool. Calculations run in a separate process as the worker's OS user, with run credentials removed from the environment. This is not a full sandbox, so let only trusted administrators write role instructions.
+Roles can compute on the CSV or text files they receive with the `calculate` tool. Each calculation runs in a container of its own, next to the worker, that exists only in runs with a project role:
+
+- It has another OS user and no access to the workspace, the run's credentials or the agent's processes. It contains only copies of the files given to that role, up to 256 MiB in total.
+- It cannot open network connections, not even to services in the same Pod.
+- One calculation runs at a time, for up to 45 seconds. Its processes and files are removed before the next one starts.
+- It has a memory limit of 1 GiB apart from the agent's. Running out of memory ends the calculation, not the run.
+
+The answer still goes to the role's model and the primary agent, so choose files and models accordingly.
 
 ## Propose a Git branch
 

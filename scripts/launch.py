@@ -349,6 +349,9 @@ def launch(action, config, run_timeout=None):
         return subprocess.run([*kubectl, *args], check=True, **kwargs)
     if action == "deploy":
         manifests = service_manifests(config)
+        version = json.loads(k("get", "--raw", "/version", capture_output=True, text=True).stdout)
+        if (int(version["major"]), int(re.match(r"\d+", version["minor"])[0])) < (1, 29):
+            raise ValueError("Kubernetes 1.29 or later is required. Older versions cannot start runs that use project roles.")
         k("get", "runtimeclass", env["RUNTIME_CLASS"], "-o", "name")
         k("get", "ingressclass", config["ingress_class"], "-o", "name")
         k("apply", "-f", str(DEPLOY / "platform.yaml"))

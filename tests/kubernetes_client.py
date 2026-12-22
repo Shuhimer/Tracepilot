@@ -81,7 +81,8 @@ def main():
     maps = {"RUNTIME_PIP_CONFIG_MAP": "pip", "RUNTIME_NPM_CONFIG_MAP": "npm", "RUNTIME_CA_CONFIG_MAP": "ca",
             "RUNTIME_ENV_CONFIG_MAP": "env", "RUNTIME_PACKAGE_CACHE_PVC": "cache"}
     run = {"id": uuid4(), "storage_id": uuid4()}
-    cases = [({}, run, {}), ({"S3_BUCKET": "b"}, run, {"profile": limits}), ({"S3_BUCKET": "b", **maps}, run, {"timeout_seconds": 900}),
+    team = {**run, "tool_settings": {"project_roles": {"project-1": {}}}}
+    cases = [({}, run, {}), ({"S3_BUCKET": "b"}, team, {}), ({"S3_BUCKET": "b"}, run, {"profile": limits}), ({"S3_BUCKET": "b", **maps}, run, {"timeout_seconds": 900}),
              ({"S3_BUCKET": "b"}, run, {"profile": {**limits, "pip_registry": "!disabled", "npm_registry": "!disabled"}}),
              (maps, {**run, "kind": "servers"}, {"probe": True}), (maps, {**run, "kind": "runtime", "config": {}}, {"probe": True, "profile": limits})]
     for environment, target, options in cases:
