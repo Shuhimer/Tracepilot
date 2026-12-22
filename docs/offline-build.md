@@ -2,7 +2,7 @@
 
 The image build needs Python, Debian and npm packages. Runtime registry settings do not affect image builds. For a disconnected cluster, build and scan the images on an approved connected builder, transfer them to the internal registry, and deploy their digests. Alternatively, use a BuildKit builder that can reach approved internal mirrors and has access to mirrored base images and package dependencies.
 
-Provide custom base images containing the organization's trusted CA and, for the worker, an apt sources configuration pointing to its Debian mirror. The images must remain compatible with `python:3.12-slim` and `node:22-bookworm-slim`, respectively. Ensure the Debian, PyPI and npm mirrors contain all pinned packages, transitive dependencies and pi metadata. Pin `pi_version` to an exact version for reproducible deployments. Mirror Dockerfile frontend `docker/dockerfile:1` as needed for the BuildKit installation, or prepopulate the builder cache.
+Provide custom base images containing the organization's trusted CA and, for the worker, an apt sources configuration pointing to its Debian mirror. The images must remain compatible with `python:3.12-slim` and `node:22-bookworm-slim`, respectively. Ensure the Debian, PyPI and npm mirrors contain all pinned packages, transitive dependencies and pi metadata. Pin `pi_version` to an exact version for reproducible deployments. Mirror Dockerfile frontend `docker/dockerfile:1` as needed for the BuildKit installation, or prepopulate the builder cache. The worker build also installs `npm@11.21.3` from the npm mirror.
 
 To use the launcher with BuildKit, add this optional section to the deployment configuration. The paths refer to files on the machine running the build, outside the repository and build context.
 

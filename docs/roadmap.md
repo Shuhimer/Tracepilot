@@ -30,7 +30,7 @@ Automatic tests use mock model, MCP, A2A and OAuth servers and a test database. 
 2. **External connections**: use at least one real OAuth MCP server and one long-running A2A agent to check sign-in, token renewal, questions and replies.
 3. **Cluster**: deploy with two replicas and check that uploads, event streams and runs survive a rollout, and that pages open while a node drains. Adjust resource defaults to measured use.
 4. **Git sender**: create a branch on the real Git server with a least-privilege key, and confirm that the key cannot write to the default branch.
-5. **Image scan**: review the first weekly result and fix high-risk vulnerabilities that have an update.
+5. **Image scan**: the web image and Python dependencies pass. The worker image scan fails on vulnerabilities in `tar` 7, which npm bundles. The latest npm 12 includes the same version, so raise the version in the Dockerfile once a fixed npm is released. Until then, allow only trusted package registries.
 6. **Earlier checks**: verify account integration and access withdrawal, organization limits, scheduled publication, external delivery and alerts. Measure branch costs with read-only `scripts/branch_copy_usage.sql`.
 
 ## Next priorities
