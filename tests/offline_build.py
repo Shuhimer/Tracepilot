@@ -1,5 +1,6 @@
 """Check that mirror credentials reach BuildKit as secrets, not build arguments."""
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,18 @@ class OfflineBuildTests(unittest.TestCase):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 build_options({"build": options})
         self.assertEqual(build_options({}), [])
+
+    def test_worker_image_has_every_file_it_uses(self):
+        copied = set(re.findall(r"service/([a-z0-9_]+\.(?:py|js))", next(
+            line for line in (ROOT / "Dockerfile").read_text().splitlines() if "service/worker.py" in line)))
+        for name in sorted(item for item in copied if item.endswith(".py")):
+            source = (ROOT / "service" / name).read_text()
+            used = set(re.findall(r'with_name\("([a-z0-9_]+\.(?:py|js))"\)', source))
+            used |= {module + ".py" for module in re.findall(r"^\s*from \.([a-z0-9_]+) import", source, re.MULTILINE)}
+            used |= {module.strip() + ".py" for line in re.findall(r"^\s*from \. import (.+)$", source, re.MULTILINE)
+                     for module in line.split(",")}
+            # The diagnostics module also holds web routes, which import the database there.
+            self.assertLessEqual(used - ({"db.py"} if name == "runtime_diagnostics.py" else set()), copied, name)
 
 
 if __name__ == "__main__":
