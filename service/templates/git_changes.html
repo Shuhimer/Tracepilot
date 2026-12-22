@@ -5,23 +5,25 @@
 <h1><a href="{{url_for('git_files',sid=store.id)}}">Git</a> / {{tr('Change proposals')}}</h1>
 {% set actions={'created':tr('Created'),'updated':tr('Updated'),'deleted':tr('Deleted')} %}
 <section class="skill-card"><h2>{{tr('Files that differ from HEAD')}}</h2>
-{% if changes %}<form method="post" class="quality-form"><input type="hidden" name="revision" value="{{revision}}">
+{% if not sendable %}<p role="status">{{tr('This workspace can only read the repository, so changes cannot be proposed.')}} <a href="{{url_for('git_connection',sid=store.id)}}">{{tr('Git repository')}}</a></p>{% endif %}
+{% if changes and sendable %}<form method="post" class="quality-form"><input type="hidden" name="revision" value="{{revision}}">
 <label>{{tr('Title')}}<input name="title" maxlength="200" placeholder="{{tr('What this change does')}}"></label>
 <label>{{tr('Description (optional)')}}<textarea name="description" maxlength="4000" rows="3" placeholder="{{tr('Why it is needed and how you checked it')}}"></textarea></label>
 <fieldset><legend>{{tr('Select up to 20 files for one commit')}}</legend>{% for item in changes %}<label class="check"><input type="checkbox" name="change" value="{{item.blob or 'deleted'}}:{{item.path}}" {% if request.args.get('path')==item.path %}checked{% endif %}> {{item.path}} <small>{{actions[item.action]}}</small></label>{% endfor %}</fieldset>
 <button name="action" value="propose">{{tr('Propose change')}}</button></form>
-{% else %}<p>{{tr('No differences. Edit, add or delete files in the repo folder of this workspace.')}}</p>{% endif %}</section>
+{% elif not changes %}<p>{{tr('No differences. Edit, add or delete files in the repo folder of this workspace.')}}</p>{% endif %}</section>
 {% set states={'pending':tr('Awaiting review'),'approved':tr('Approved'),'rejected':tr('Rejected'),'sent':tr('Branch created'),'failed':tr('Failed')} %}
-{% set problems={'changed':tr('A file changed in the repository or workspace. Create a new proposal.'),'access':tr('The author or reviewer no longer has access.'),'remote':tr('The Git server could not be reached or refused the branch.'),'branch':tr('A different branch with this name already exists.')} %}
+{% set problems={'changed':tr('A file changed in the repository or workspace. Create a new proposal.'),'access':tr('The author or reviewer no longer has access.'),'remote':tr('The Git server could not be reached or refused the branch.'),'branch':tr('A different branch with this name already exists.'),'replaced':tr('A newer push from the same chat replaced this proposal.')} %}
 {% set pull_states={'waiting':tr('Being opened'),'failed':tr('Not opened'),'open':tr('Pull request open'),'draft':tr('Draft'),'closed':tr('Closed without merging'),'merged':tr('Merged')} %}
 {% set pull_problems={'access':tr('The author or reviewer no longer has access.'),'refused':tr('GitHub refused the pull request. Ask an administrator to check the repository, the base branch and that the change is not already in it.'),'github':tr('GitHub could not be reached or refused access. Another attempt follows automatically.')} %}
 {% set check_states={'pending':tr('Checks running'),'success':tr('Checks passed'),'failure':tr('Checks failed')} %}
 {% set review_states={'approved':tr('Approved on GitHub'),'changes_requested':tr('Changes requested on GitHub')} %}
 {% for item in items %}
 <section class="skill-card">
-<a href="?review={{item.id}}">{{item.title}}</a> · {{item.author}} · {{states[item.state]}}{% if item.state=='approved' %} · {{tr('Waiting to be sent')}}{% endif %}
+<a href="?review={{item.id}}">{{item.title}}</a> · {{item.author}} · {{states[item.state]}}{% if item.pushed %} · {{tr('Pushed from a chat')}}{% endif %}{% if item.state=='approved' %} · {{tr('Waiting to be sent')}}{% endif %}
 <small>{{item.created_at.strftime('%Y-%m-%d %H:%M')}} · <code>{{item.id}}</code></small>
 {% if item.commit_id %}<code>{{item.commit_id}}</code>{% endif %}
+{% if item.new_pull %}<p><a href="{{item.new_pull}}" target="_blank" rel="noopener noreferrer">{{tr('Open a pull request on GitHub')}}</a></p>{% endif %}
 {% set pull=item.pull %}{% if pull %}<p>{% if pull.url %}<a href="{{pull.url}}" target="_blank" rel="noopener noreferrer">{{tr('Pull request')}} #{{pull.number}}</a>{% else %}{{tr('Pull request')}}{% endif %} · <strong>{{pull_states[pull.state]}}</strong>{% if pull.state!='merged' %}{% if pull.review %} · {{review_states[pull.review]}}{% endif %}{% if pull.checks %} · {{check_states[pull.checks]}}{% endif %}{% if pull.conflict %} · {{tr('Conflicts with the base branch')}}{% endif %}{% endif %}
 <small>{{pull.repository}} · {{pull.base}}{% if pull.checked_at %} · {{tr('Checked')}} {{pull.checked_at.strftime('%Y-%m-%d %H:%M')}}{% endif %}</small></p>
 {% if pull.changed %}<p>{{tr('Commits were added on GitHub after the approval here.')}}</p>{% endif %}

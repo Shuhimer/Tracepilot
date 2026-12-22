@@ -1,10 +1,8 @@
-"""Read a fixed local Git mirror, with workspace paths rooted at repo/."""
+"""Read the repository of a workspace, with workspace paths rooted at repo/."""
 from contextlib import closing
 from difflib import unified_diff
 from io import BytesIO
-import json
 import os
-from pathlib import Path
 import subprocess
 from uuid import uuid4
 
@@ -14,21 +12,17 @@ from . import blobs
 from .authorization import accessible_storage, writable
 from .db import db
 from .files_routes import check_destination, valid_path
+from .git_connections import enabled, mapped, mirror
 from .i18n import tr
 
 
-def mirror(sid):
-    value = json.loads(os.getenv("TRACEPILOT_GIT_MIRRORS", "{}")).get(str(sid))
-    return value if value and Path(value).is_absolute() else None
-
-
-def git(repo, *args):
+def git(repo, *args, body=None):
     # No user-supplied refs, paths, credentials, shell or remote transport.
     try:
         return subprocess.run(["git","--no-replace-objects","-c",f"safe.directory={repo}",
             "--git-dir",repo,*args], env={"PATH":os.defpath,"GIT_CONFIG_NOSYSTEM":"1",
             "GIT_CONFIG_GLOBAL":os.devnull,"GIT_ALLOW_PROTOCOL":"","GIT_NO_LAZY_FETCH":"1"},
-            check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8).stdout
+            check=True, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8).stdout
     except (OSError,subprocess.SubprocessError):
         abort(503,description=tr("Git mirror unavailable."))
 
@@ -100,14 +94,14 @@ def compare(sid,repo,path,entry,row):
 
 
 def init_app(app):
-    app.jinja_env.globals["git_mirror"]=mirror
-
     @app.route("/storage/<uuid:sid>/git",methods=["GET","POST"])
     def git_files(sid):
         with db() as c:
             store=accessible_storage(c,sid,edit=True)
         repo=mirror(sid)
         if not repo:
+            if enabled() and request.method=="GET":
+                return redirect(url_for("git_connection",sid=sid),303)
             abort(404)
         revision=git(repo,"rev-parse","--verify","HEAD^{commit}").decode().strip()
         entries=tree(repo,revision)
@@ -131,4 +125,4 @@ def init_app(app):
                     abort(404)
                 diff=compare(sid,repo,path,entries[path],rows[path])
         return render_template("git_files.html",store=store,paths=visible,rows=rows,revision=revision,
-                               query=query,page=page,more=len(names)>100*page,diff=diff,path=path)
+                               connected=enabled() and not mapped(sid),query=query,page=page,more=len(names)>100*page,diff=diff,path=path)

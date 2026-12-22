@@ -72,6 +72,7 @@ def validate(config):
     streams = config.get("event_streams", 0)
     if type(streams) is not int or not 0 <= streams <= 1000:
         raise ValueError("event_streams must be a whole number from 0 to 1000.")
+    git_options(config)
     if streams and not all(str(env.get(key, "")).lower() in ("1", "true") for key in ("TRACEPILOT_INTEGRATION_API", "TRACEPILOT_PERSONAL_TOKENS")):
         raise ValueError("event_streams requires TRACEPILOT_INTEGRATION_API and TRACEPILOT_PERSONAL_TOKENS.")
     identity_provider = env.get("TRACEPILOT_IDENTITY_PROVIDER", "")
@@ -128,6 +129,31 @@ def validate(config):
     if not isinstance(images, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not v or
             len(v) > 2048 or any(c.isspace() or ord(c) < 32 for c in v) for k, v in images.items()):
         raise ValueError("RUNTIME_IMAGE_CATALOG_JSON must map profile IDs to image references.")
+
+
+def git_options(config):
+    """Settings of the process that holds the Git keys, or None when workspaces cannot be connected to repositories."""
+    if config.get("git_connections", False) is not True:
+        if config.get("git_connections", False) is not False:
+            raise ValueError("git_connections must be true or false.")
+        return None
+    secret = config.get("git_key_secret")
+    if not isinstance(secret, str) or len(secret.encode()) < 32:
+        raise ValueError("git_key_secret must be at least 32 bytes. Create one with: python3 -c 'import secrets; print(secrets.token_hex(32))'")
+    if "TRACEPILOT_GIT_KEY_SECRET" in config["env"]:
+        raise ValueError("Set git_key_secret at the top level, not in env. The web service must not hold it.")
+    values = {"TRACEPILOT_GIT_KEY_SECRET": secret}
+    app = config.get("github_app")
+    if app is not None:
+        if not isinstance(app, dict) or set(app) != {"id", "key_file"} or not str(app["id"]).strip() or not Path(str(app["key_file"])).is_file():
+            raise ValueError("github_app must contain the id of the GitHub App and key_file, an existing private key file.")
+        values.update(TRACEPILOT_GITHUB_APP_ID=str(app["id"]).strip(), GITHUB_APP_KEY=Path(app["key_file"]).read_text())
+    return values
+
+
+def service_env(config):
+    """Environment of the web service and the processes that share its settings."""
+    return {**config["env"], **({"TRACEPILOT_GIT_CONNECTIONS": "true"} if git_options(config) else {})}
 
 
 def build_options(config):
@@ -313,7 +339,6 @@ def verify(config, run_timeout=None):
 
 def service_manifests(config):
     """Render deploy/service.yaml for this configuration."""
-    env = config["env"]
     manifests = (DEPLOY / "service.yaml").read_text()
     references = 3
     if config.get("event_streams"):
@@ -321,7 +346,11 @@ def service_manifests(config):
         if streams.count(limit) != 1:
             raise ValueError("Expected one stream limit in stream manifest.")
         manifests += "---\n" + streams.replace(limit, limit.replace("300", str(config["event_streams"])))
-        references = 5
+        references += 2
+    git = git_options(config)
+    if git:
+        manifests += "---\n" + (DEPLOY / "git-connections.yaml").read_text()
+        references += 2
     manifests = manifests.replace("image: analysis-web:release", "image: " + json.dumps(config["web_image"]))
     reference = config.get("database_secret", {"name": "analysis-config", "key": "DATABASE_URL"})
     old_ref = "{name: analysis-config, key: DATABASE_URL}"
@@ -329,7 +358,7 @@ def service_manifests(config):
     if manifests.count(old_ref) != references:
         raise ValueError(f"Expected {references} DATABASE_URL Secret references in service manifest.")
     manifests = manifests.replace(old_ref, new_ref)
-    revision = hashlib.sha256(json.dumps({"env": env, "database_secret": reference}, sort_keys=True).encode()).hexdigest()
+    revision = hashlib.sha256(json.dumps({"env": service_env(config), "database_secret": reference, **({"git": git} if git else {})}, sort_keys=True).encode()).hexdigest()
     manifests = manifests.replace("    metadata: {labels:", '    metadata: {annotations: {tracepilot-config: "' + revision + '"}, labels:')
     replicas = config.get("web_replicas", 1)
     web = "metadata: {name: web, namespace: analysis}\nspec:\n  replicas: "
@@ -352,6 +381,8 @@ def launch(action, config, run_timeout=None):
     if action == "build":
         for target, image in (("web", config["web_image"]), ("worker", env["WORKER_IMAGE"])):
             command = ["docker", "build", "--target", target, "-t", image, *build_options(config)]
+            if target == "web" and git_options(config):
+                command += ["--build-arg", "WITH_GIT_MIRRORS=true"]
             if target == "worker":
                 version = config.get("pi_version") or DEFAULT_PI_VERSION
                 command += ["--build-arg", "PI_VERSION=" + version]
@@ -372,18 +403,21 @@ def launch(action, config, run_timeout=None):
         k("get", "ingressclass", config["ingress_class"], "-o", "name")
         k("apply", "-f", str(DEPLOY / "platform.yaml"))
         k("-n", "analysis", "get", "secret", config["tls_secret"], "-o", "name")
-        secret_env = {key: value for key, value in env.items() if key != "DATABASE_URL" or config.get("database_secret") is None}
-        data = {key: base64.b64encode(value.encode()).decode() for key, value in secret_env.items()}
-        secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "analysis-config", "namespace": "analysis"},
-                  "type": "Opaque", "data": data}
-        # A validation error may contain Secret data. Keep kubectl diagnostics private here.
-        result = subprocess.run([*kubectl, "apply", "--server-side", "--field-manager=tracepilot", "-f", "-"],
-                                input=json.dumps(secret), text=True, capture_output=True)
-        if result.returncode:
-            raise ValueError("Failed to apply the analysis-config Secret. Check deployment account permissions and field ownership.")
+        secret_env = {key: value for key, value in service_env(config).items() if key != "DATABASE_URL" or config.get("database_secret") is None}
+        for name, values in (("analysis-config", secret_env), ("git-connections", git_options(config))):
+            if values is None:
+                continue
+            data = {key: base64.b64encode(value.encode()).decode() for key, value in values.items()}
+            secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "namespace": "analysis"},
+                      "type": "Opaque", "data": data}
+            # A validation error may contain Secret data. Keep kubectl diagnostics private here.
+            result = subprocess.run([*kubectl, "apply", "--server-side", "--field-manager=tracepilot", "-f", "-"],
+                                    input=json.dumps(secret), text=True, capture_output=True)
+            if result.returncode:
+                raise ValueError(f"Failed to apply the {name} Secret. Check deployment account permissions and field ownership.")
         k("apply", "-f", "-", input=manifests, text=True)
         k("apply", "-f", "-", input=json.dumps(ingress(config)), text=True)
-    for name in ("web", "controller", *(("streams",) if config.get("event_streams") else ())):
+    for name in ("web", "controller", *(("streams",) if config.get("event_streams") else ()), *(("git-connections",) if git_options(config) else ())):
         k("-n", "analysis", "rollout", "status", "deployment/" + name, "--timeout=300s")
     k("-n", "analysis", "get", "ingress", "tracepilot")
     print("Deployment status verified. Access URL:", env["PUBLIC_ORIGIN"])

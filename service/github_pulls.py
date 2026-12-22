@@ -14,6 +14,7 @@ from uuid import UUID
 import requests
 
 from .db import db
+from .git_connections import web_host as connected_host
 from .git_review import Stop, authorized
 
 LEASE_MINUTES = 5
@@ -58,13 +59,53 @@ def repository(sid):
         return None
 
 
+def configured():
+    return bool(os.getenv("TRACEPILOT_GITHUB_APP_ID"))
+
+
+def target(item, sid):
+    """Repository and base branch for the pull requests of a workspace: set by the operator or found through its connection."""
+    if entry := repository(sid):
+        return entry
+    if item and item["pull_requests"] and item["current_branch"]:
+        return {"repository": item["repository"], "base": item["current_branch"]}
+    return None
+
+
+def targets():
+    """The same for all workspaces, as {workspace: repository}."""
+    with db() as c:
+        found = {str(row["storage_id"]): row["repository"] for row in c.execute(
+            "SELECT storage_id,repository FROM git_connection WHERE pull_requests")} if configured() else {}
+    return {**found, **{sid: entry["repository"] for sid, entry in repositories().items()}}
+
+
+def web_host():
+    """The GitHub server of the API address."""
+    name = urlsplit(os.getenv("TRACEPILOT_GITHUB_API", "https://api.github.com")).hostname
+    return "github.com" if name == "api.github.com" else name
+
+
+def installed(item):
+    """Whether the GitHub App can open pull requests in a connected repository.
+
+    Only a repository administrator can register a deploy key with write access, so asking for it is allowed."""
+    if not configured() or connected_host(item["host"]) != web_host():
+        return False
+    try:
+        token(item["repository"])
+        return True
+    except Unavailable:
+        return False
+
+
 def api():
     return os.getenv("TRACEPILOT_GITHUB_API", "https://api.github.com").rstrip("/")
 
 
 def check():
     """Raise ValueError when the settings of the sender cannot work."""
-    if repositories():
+    if repositories() or configured():
         url = urlsplit(api())
         if url.scheme != "https" and url.hostname != "127.0.0.1" or not url.hostname or url.username or url.query:
             raise ValueError("TRACEPILOT_GITHUB_API must be an HTTPS URL.")
@@ -208,14 +249,16 @@ def read(access, item, number):
             "checks": checks(access, repo, commit), "review": decision(pages(access, f"/repos/{repo}/pulls/{number}/reviews"))}
 
 
-def claim(sids, proposal):
+def claim(found, proposal):
+    """Take one that is due. Repositories that a workspace is no longer connected to are left alone."""
     with db() as c:
         return c.execute("""UPDATE git_pull_request r SET attempts=r.attempts+1,next_at=now()+make_interval(mins=>%s) FROM git_proposal p
             WHERE p.id=r.proposal_id AND r.proposal_id=(SELECT q.proposal_id FROM git_pull_request q JOIN git_proposal s ON s.id=q.proposal_id
-                WHERE q.next_at<=now() AND s.storage_id::text=ANY(%s) AND (%s::uuid IS NULL OR s.id=%s)
+                WHERE q.next_at<=now() AND (s.storage_id::text,lower(q.repository)) IN (SELECT * FROM unnest(%s::text[],%s::text[]))
+                    AND (%s::uuid IS NULL OR s.id=%s)
                 ORDER BY q.next_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
             RETURNING r.*,p.storage_id,p.author,p.reviewer,p.title,p.description,p.commit_id""",
-            (LEASE_MINUTES, sids, proposal, proposal)).fetchone()
+            (LEASE_MINUTES, list(found), [name.lower() for name in found.values()], proposal, proposal)).fetchone()
 
 
 def save(item, found):
@@ -238,10 +281,12 @@ def save(item, found):
 def step(proposal=None):
     """Handle one pull request that is due. Returns None without work, otherwise whether GitHub answered."""
     global _paused
-    sids = list(repositories())
-    if not sids or time.monotonic() < _paused:
+    if time.monotonic() < _paused:
         return None
-    item = claim(sids, proposal)
+    found = targets()
+    if not found:
+        return None
+    item = claim(found, proposal)
     if not item:
         return None
     problem = delay = None

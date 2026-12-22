@@ -4,7 +4,7 @@
 <div class="connections skills-page">
 <h1><a href="{{url_for('files.explore',sid=store.id)}}">{{store.name}}</a> / Git</h1>
 <p>HEAD · <code>{{revision[:12]}}</code> · {{tr('Import up to 20 new files into repo/. Existing files are never replaced.')}}</p>
-{% if git_review_enabled() %}<a href="{{url_for('git_changes',sid=store.id)}}">{{tr('Change proposals')}}</a>{% endif %}
+<nav class="toolbar">{% if git_review_enabled() %}<a href="{{url_for('git_changes',sid=store.id)}}">{{tr('Change proposals')}}</a>{% endif %}{% if connected %}<a href="{{url_for('git_connection',sid=store.id)}}">{{tr('Git repository')}}</a>{% endif %}</nav>
 <form class="toolbar"><input name="q" value="{{query}}" aria-label="{{tr('Search')}}"><button>{{tr('Search')}}</button></form>
 {% if diff %}<h2>{{path}}</h2><pre class="skill-card" style="overflow:auto;max-height:40vh" tabindex="0">{{diff}}</pre>
 {% if git_review_enabled() and diff.startswith('---') %}

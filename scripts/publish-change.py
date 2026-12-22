@@ -20,6 +20,6 @@ if __name__ == "__main__":
         os.environ["TRACEPILOT_GIT_DESTINATIONS"] = json.dumps({str(args.workspace): os.environ["TRACEPILOT_GIT_DESTINATION"]})
     if not send_one(args.proposal):
         parser.error("Publication stopped. Check approval, access, versions and operator Git configuration.")
-    if github_pulls.repository(args.workspace) and not github_pulls.step(args.proposal):
+    if str(args.workspace) in github_pulls.targets() and not github_pulls.step(args.proposal):
         print("The branch exists, but the pull request is not open yet. The Git sender tries again.", file=sys.stderr)
     print("refs/heads/tracepilot/" + str(args.proposal))

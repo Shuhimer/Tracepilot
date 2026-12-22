@@ -292,7 +292,7 @@ def main():
         assert done.returncode == 0 and not done.stderr and pull(fourth)["number"] == 4, done.stderr
         # Two senders never take the same one, and a disconnected workspace is left alone.
         due(third)
-        assert github_pulls.claim([sid], None) and github_pulls.claim([sid], None) is None
+        assert github_pulls.claim({sid: REPO}, None) and github_pulls.claim({sid: REPO}, None) is None
         due(third)
         os.environ["TRACEPILOT_GITHUB_REPOSITORIES"] = "{}"
         assert github_pulls.step() is None and page().count(f"https://github.com/{REPO}/pull/") == 4

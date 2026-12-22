@@ -9,13 +9,14 @@ import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Thread
 import time
 
 from werkzeug.exceptions import HTTPException
 
-from . import github_pulls
+from . import git_sync, github_pulls
 from .db import db
-from .git_mirror import mirror
+from .git_connections import connection, mirror, remote
 from .git_review import Stop, authorized, change, enabled, files_of
 
 LEASE_MINUTES = 5
@@ -28,6 +29,29 @@ def destination(sid):
     return remote if remote and (remote.startswith(("https://", "ssh://")) or Path(remote).is_absolute()) else None
 
 
+def workspaces():
+    """Workspaces whose branches this process can create."""
+    mounted = [sid for sid in json.loads(os.getenv("TRACEPILOT_GIT_DESTINATIONS", "{}")) if destination(sid) and mirror(sid)]
+    if not git_sync.ready():
+        return mounted
+    with db() as c:
+        return mounted + [str(row["storage_id"]) for row in c.execute("SELECT storage_id FROM git_connection WHERE writable AND bundle IS NOT NULL")
+                          if str(row["storage_id"]) not in mounted]
+
+
+def deliver(item, files):
+    """Create the branch with the credentials of the operator or of the workspace."""
+    sid = item["storage_id"]
+    if address := destination(sid):
+        return push(item, files, mirror(sid), address)
+    with db() as c:
+        linked = connection(c, sid)
+    if not linked or not linked["writable"]:
+        raise Stop("access")
+    with git_sync.credentials(linked) as env:
+        return push(item, files, mirror(sid), remote(linked), env)
+
+
 def claim(sids, proposal=None):
     with db() as c:
         return c.execute("""UPDATE git_proposal SET attempts=attempts+1,sending_until=now()+make_interval(mins=>%s),
@@ -38,17 +62,16 @@ def claim(sids, proposal=None):
             RETURNING *""", (LEASE_MINUTES, LEASE_MINUTES, sids, proposal, proposal)).fetchone()
 
 
-def push(item, files, repo, remote):
+def push(item, files, repo, remote, access=None):
     try:
         contents, _ = change(repo, item["storage_id"], files, item["revision"])
     except (ValueError, FileNotFoundError):
         raise Stop("changed") from None
     revision, date = item["revision"], str(int(item["created_at"].timestamp())) + " +0000"
     with TemporaryDirectory() as temp:
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_INDEX_FILE=temp + "/index",
+        env = dict(access or dict(os.environ, GIT_ALLOW_PROTOCOL="file:ssh:https"), GIT_TERMINAL_PROMPT="0", GIT_INDEX_FILE=temp + "/index",
                    GIT_AUTHOR_NAME="TracePilot", GIT_COMMITTER_NAME="TracePilot", GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date,
-                   GIT_AUTHOR_EMAIL="review@tracepilot.invalid", GIT_COMMITTER_EMAIL="review@tracepilot.invalid",
-                   GIT_ALLOW_PROTOCOL="file:ssh:https")
+                   GIT_AUTHOR_EMAIL="review@tracepilot.invalid", GIT_COMMITTER_EMAIL="review@tracepilot.invalid")
 
         def run(*args, body=None):
             return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=temp, input=body, env=env, timeout=60,
@@ -88,8 +111,8 @@ def push(item, files, repo, remote):
 
 def send_one(proposal=None):
     """Returns None without work, otherwise whether the branch now exists."""
-    destinations = [sid for sid in json.loads(os.getenv("TRACEPILOT_GIT_DESTINATIONS", "{}")) if destination(sid) and mirror(sid)]
-    if not enabled() or not destinations:
+    destinations = workspaces() if enabled() else []
+    if not destinations:
         return None
     item = claim(destinations, proposal)
     if not item:
@@ -99,7 +122,7 @@ def send_one(proposal=None):
         authorized(item)
         with db() as c:
             files = files_of(c, item["id"])
-        commit = push(item, files, mirror(item["storage_id"]), destination(item["storage_id"]))
+        commit = deliver(item, files)
     except Stop as error:
         problem = str(error)
     except (OSError, HTTPException, subprocess.SubprocessError):
@@ -111,7 +134,7 @@ def send_one(proposal=None):
             c.execute("""INSERT INTO workspace_audit(storage_id,workspace_name,actor,action,target,detail)
                 SELECT id,name,%s,'git_sent',%s,jsonb_build_object('commit',%s::text) FROM personal_storage WHERE id=%s""",
                 (item["reviewer"], str(item["id"]), commit, item["storage_id"]))
-            target = github_pulls.repository(item["storage_id"])
+            target = github_pulls.target(connection(c, item["storage_id"]), item["storage_id"])
             if target:
                 c.execute("INSERT INTO git_pull_request(proposal_id,repository,base) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
                           (item["id"], target["repository"], target["base"]))
@@ -123,19 +146,33 @@ def send_one(proposal=None):
     return bool(commit)
 
 
+def follow():
+    while True:
+        try:
+            if git_sync.sync_one() is None:
+                time.sleep(3)
+        except Exception:
+            logging.exception("Git synchronization failed")
+            time.sleep(10)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="process the ready proposals and exit")
     once = parser.parse_args().once
     try:
         github_pulls.check()
+        git_sync.check()
     except ValueError as error:
         parser.error(str(error))
     if once:
-        while send_one() is not None or github_pulls.step() is not None:
+        while git_sync.sync_one() is not None or send_one() is not None or github_pulls.step() is not None:
             pass
     else:
+        # A large repository does not hold up approved proposals.
+        Thread(target=follow, name="git-sync", daemon=True).start()
         while True:
+            Path("/tmp/tracepilot-git").touch()
             try:
                 if send_one() is None and github_pulls.step() is None:
                     time.sleep(10)

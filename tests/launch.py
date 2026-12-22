@@ -290,6 +290,44 @@ class InstallerConfiguration(unittest.TestCase):
         self.assertNotIn("streams", launch.service_manifests(config))
         self.assertNotIn("/api/v1/streams", {p["path"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]})
 
+    def test_git_connections(self):
+        config = self.config()
+        config["git_connections"] = "true"
+        with self.assertRaisesRegex(ValueError, "git_connections"):
+            launch.validate(config)
+        config["git_connections"] = True
+        for secret in (None, "short"):
+            config["git_key_secret"] = secret
+            with self.assertRaisesRegex(ValueError, "git_key_secret"):
+                launch.validate(config)
+        config["git_key_secret"] = secret = "s" * 64
+        launch.validate(config)
+        # Only the Git process may hold the secret that opens the keys.
+        config["env"]["TRACEPILOT_GIT_KEY_SECRET"] = secret
+        with self.assertRaisesRegex(ValueError, "top level"):
+            launch.validate(config)
+        del config["env"]["TRACEPILOT_GIT_KEY_SECRET"]
+        self.assertNotIn(secret, json.dumps(launch.service_env(config)))
+        self.assertEqual(launch.service_env(config)["TRACEPILOT_GIT_CONNECTIONS"], "true")
+        config["github_app"] = {"id": 1, "key_file": "/missing.pem"}
+        with self.assertRaisesRegex(ValueError, "github_app"):
+            launch.validate(config)
+        with tempfile.NamedTemporaryFile("w", suffix=".pem") as key:
+            key.write("APP KEY")
+            key.flush()
+            config["github_app"]["key_file"] = key.name
+            self.assertEqual(launch.git_options(config), {"TRACEPILOT_GIT_KEY_SECRET": secret, "TRACEPILOT_GITHUB_APP_ID": "1", "GITHUB_APP_KEY": "APP KEY"})
+        del config["github_app"]
+        text = launch.service_manifests(config)
+        self.assertNotIn(secret, text)
+        pods = {d["metadata"]["name"]: d["spec"]["template"] for d in yaml.safe_load_all(text) if d and d["kind"] == "Deployment"}
+        holders = [name for name, pod in pods.items() if "TRACEPILOT_GIT_KEY_SECRET" in json.dumps(pod) or '"name": "git-connections", "key"' in json.dumps(pod)]
+        self.assertEqual(holders, ["git-connections"])
+        self.assertIn("tracepilot-config", pods["git-connections"]["metadata"]["annotations"])
+        self.assertNotEqual(pods["git-connections"]["metadata"]["labels"]["app"], "analysis-web")
+        config["git_connections"] = False
+        self.assertNotIn("git-connections", launch.service_manifests(config))
+
     def test_service_manifests(self):
         config = self.config()
         for replicas, budgets in ((None, 0), (3, 1)):

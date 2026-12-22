@@ -1,0 +1,48 @@
+# Applied by scripts/launch.py when git_connections is true. Creates the keys of connected repositories, copies the
+# repositories and sends approved changes. This pod alone can open the keys. It needs outbound SSH to the Git server.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: git-connections, namespace: analysis}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: analysis-git-connections}}
+  template:
+    metadata: {labels: {app: analysis-git-connections}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 10001}
+      initContainers:
+      - name: migrate
+        image: analysis-web:release
+        command: [python, -m, service.migrate]
+        env:
+        - name: DATABASE_URL
+          valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
+      containers:
+      - name: git-connections
+        image: analysis-web:release
+        command: [python, -m, service.git_sender]
+        envFrom: [{secretRef: {name: analysis-config}}]
+        env:
+        - name: DATABASE_URL
+          valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
+        - name: TRACEPILOT_GIT_KEY_SECRET
+          valueFrom: {secretKeyRef: {name: git-connections, key: TRACEPILOT_GIT_KEY_SECRET}}
+        - name: TRACEPILOT_GITHUB_APP_ID
+          valueFrom: {secretKeyRef: {name: git-connections, key: TRACEPILOT_GITHUB_APP_ID, optional: true}}
+        - {name: TRACEPILOT_GITHUB_APP_KEY_FILE, value: /github-app/key.pem}
+        # Every loop touches this file. Restart a process that is stuck.
+        livenessProbe:
+          exec: {command: [python, -c, "import os,time; assert time.time()-os.stat('/tmp/tracepilot-git').st_mtime<1200"]}
+          initialDelaySeconds: 60
+          periodSeconds: 60
+          timeoutSeconds: 10
+        resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1Gi}}
+        securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        volumeMounts:
+        - {name: github-app, mountPath: /github-app, readOnly: true}
+        - {name: work, mountPath: /tmp}
+      volumes:
+      - name: github-app
+        secret: {secretName: git-connections, optional: true, defaultMode: 0440, items: [{key: GITHUB_APP_KEY, path: key.pem}]}
+      - {name: work, emptyDir: {sizeLimit: 10Gi}}

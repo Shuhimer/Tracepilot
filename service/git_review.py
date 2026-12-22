@@ -10,6 +10,7 @@ from . import blobs
 from .account_status import ACTIVE, DISABLED, configured, status
 from .authorization import accessible_storage, audit, permits
 from .db import db
+from . import git_connections
 from .git_mirror import git, mirror, tree
 from .i18n import tr
 
@@ -22,7 +23,7 @@ class Stop(Exception):
 
 
 def enabled():
-    return os.getenv("TRACEPILOT_GIT_REVIEW","").lower() in ("true","1")
+    return git_connections.enabled() or os.getenv("TRACEPILOT_GIT_REVIEW","").lower() in ("true","1")
 
 
 def head(repo):
@@ -69,6 +70,9 @@ def candidates(c, sid, entries):
 def change(repo, sid, files, revision):
     """Return new contents and a combined diff, or ValueError when a reviewed file moved on in the mirror."""
     current=head(repo)
+    # The history was rewritten, or the workspace has another repository now.
+    if git(repo,"cat-file","--batch-check",body=revision.encode()+b"\n").split()[1:2]!=[b"commit"]:
+        raise ValueError
     base=tree(repo,revision)
     latest=base if current==revision else tree(repo,current)
     # The commit starts from the reviewed revision, so that revision must be part of the branch.
@@ -127,7 +131,19 @@ def current(c, sid, files):
     return all(rows.get(item["path"])==item["blob"] if item["blob"] else item["path"] not in rows for item in files)
 
 
+def require_sendable(c, sid):
+    if not git_connections.sendable(c,sid):
+        abort(409,description=tr("The deploy key of this workspace can only read. Allow write access for it in the repository and check the connection again."))
+
+
+def open_files(c, sid, paths):
+    """Whether an open proposal already changes one of these files."""
+    return bool(c.execute("""SELECT 1 FROM git_proposal p JOIN git_proposal_file f ON f.proposal_id=p.id
+        WHERE p.storage_id=%s AND p.state IN ('pending','approved') AND f.path=ANY(%s)""",(sid,paths)).fetchone())
+
+
 def propose(c, sid, repo):
+    require_sendable(c,sid)
     title=request.form.get("title","").strip()
     revision=request.form["revision"]
     description=request.form.get("description","").replace("\r\n","\n").strip()
@@ -147,8 +163,7 @@ def propose(c, sid, repo):
     except ValueError:
         abort(409,description=tr("Only UTF-8 text up to 64 KiB and 2,000 lines can be proposed."))
     paths=sorted(item["path"] for item in chosen)
-    if c.execute("""SELECT 1 FROM git_proposal p JOIN git_proposal_file f ON f.proposal_id=p.id
-            WHERE p.storage_id=%s AND p.state IN ('pending','approved') AND f.path=ANY(%s)""",(sid,paths)).fetchone():
+    if open_files(c,sid,paths):
         abort(409,description=tr("An open proposal already contains one of these files."))
     pid=c.execute("INSERT INTO git_proposal(storage_id,revision,author,title,description) VALUES (%s,%s,%s,%s,%s) RETURNING id",
                   (sid,revision,g.owner,title or paths[0].removeprefix("repo/")[:200],description)).fetchone()["id"]
@@ -171,9 +186,10 @@ def decide(c, sid, repo, action, manager):
     else:
         if item["state"]!={"approve":"pending","retry":"failed"}[action]:
             abort(409)
+        require_sendable(c,sid)
         files=files_of(c,item["id"])
         try:
-            if action=="approve" and not current(c,sid,files):
+            if action=="approve" and not item["pushed"] and not current(c,sid,files):
                 raise ValueError
             change(repo,sid,files,item["revision"])
         except (ValueError,FileNotFoundError):
@@ -207,8 +223,12 @@ def init_app(app):
     @app.route("/storage/<uuid:sid>/changes",methods=["GET","POST"])
     def git_changes(sid):
         from . import github_pulls
+        if not enabled():
+            abort(404)
+        with db() as c:
+            accessible_storage(c,sid,edit=True)
         repo=mirror(sid)
-        if not enabled() or not repo:
+        if not repo:
             abort(404)
         with db() as c:
             store=accessible_storage(c,sid,edit=True,lock=request.method=="POST")
@@ -229,14 +249,21 @@ def init_app(app):
             items=c.execute("SELECT * FROM git_proposal WHERE storage_id=%s ORDER BY created_at DESC LIMIT 100",(sid,)).fetchall()
             pulls={row["proposal_id"]:row for row in c.execute("SELECT * FROM git_pull_request WHERE proposal_id=ANY(%s)",
                                                                  ([item["id"] for item in items],))}
+            linked=git_connections.connection(c,sid)
+            target=github_pulls.target(linked,sid)
             for item in items:
+                # Without a GitHub App, someone opens the pull request from this page of GitHub.
+                if (item["state"]=="sent" and item["id"] not in pulls and linked and item["created_at"]>linked["created_at"]
+                        and git_connections.web_host(linked["host"])==github_pulls.web_host()):
+                    item["new_pull"]=f"https://{github_pulls.web_host()}/{linked['repository']}/pull/new/tracepilot/{item['id']}"
                 item["files"]=files_of(c,item["id"])
                 item["pull"]=pulls.get(item["id"])
                 if str(item["id"])==request.args.get("review"):
                     try:
-                        if item["state"]=="failed" or current(c,sid,item["files"]):
+                        if item["state"]=="failed" or item["pushed"] or current(c,sid,item["files"]):
                             _,item["diff"]=change(repo,sid,item["files"],item["revision"])
                     except (ValueError,FileNotFoundError):
                         pass
         return render_template("git_changes.html",items=items,store=store,manager=manager,revision=revision,changes=open_changes,
-                               github=github_pulls.repository(sid))
+                               github=target,
+                               sendable=bool(git_connections.mapped(sid) or linked and linked["writable"]))

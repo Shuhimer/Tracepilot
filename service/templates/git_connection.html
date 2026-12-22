@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}{{tr('Git repository')}} · {{store.name}}{% endblock %}
+{% block body %}
+<div class="connections skills-page">
+<h1><a href="{{url_for('files.explore',sid=store.id)}}">{{store.name}}</a> / {{tr('Git repository')}}</h1>
+{% set owner=store.role=='owner' %}
+{% set problems={'access':tr('The repository did not accept the key. Check that the public key is registered as a deploy key of this repository and that the repository name is right.'),'host':tr('The Git server could not be reached. Try again later or ask an administrator to check the network.'),'branch':tr('The branch was not found, or the repository is empty.'),'size':tr('The branch is larger than 200 MiB. Ask an administrator to connect a mirror instead.')} %}
+{% if item %}
+<section class="skill-card"><h2>{{item.name}}</h2>
+{% if busy %}<p data-git-busy role="status">{{tr('Checking the connection…') if item.public_key else tr('Creating a key pair…')}}</p>
+{% elif item.bundle and not item.problem %}<p><strong>{{tr('Connected')}}</strong> · {{item.current_branch}} · <code>{{item.revision[:12]}}</code> · {{tr('Checked')}} {{item.checked_at.strftime('%Y-%m-%d %H:%M')}}</p>
+{% elif not item.problem %}<p>{{tr('Waiting for the public key to be registered')}}</p>{% endif %}
+{% if item.problem and not busy %}<p role="alert">{{problems[item.problem]}}{% if item.checked_at %} <small>{{item.checked_at.strftime('%Y-%m-%d %H:%M')}}</small>{% endif %}</p>
+{% if item.bundle %}<p>{{tr('The files read last ({branch}, {revision}) stay available.').format(branch=item.current_branch,revision=item.revision[:12])}}</p>{% endif %}{% endif %}
+{% if item.bundle %}<ul>
+<li>{{tr('Files are copied again within about 5 minutes after a change in the repository.')}}</li>
+<li>{% if item.writable %}{{tr('Approved change proposals create branches in the repository.')}}{% else %}{{tr('Read only. To send change proposals, allow write access for the deploy key and check again.')}}{% endif %}</li>
+{% if item.writable %}<li>{% if item.pull_requests %}{{tr('Pull requests are opened automatically.')}}{% else %}{{tr('Pull requests are opened by hand from a link in the proposal. An administrator can automate this with a GitHub App.')}}{% endif %}</li>{% endif %}
+</ul><a href="{{url_for('git_files',sid=store.id)}}">{{tr('Browse files')}}</a>{% endif %}
+</section>
+{% if owner and item.public_key %}
+<section class="skill-card"><h2>{{tr('Public key')}}</h2>
+{% if not item.bundle %}<ol>
+<li>{{tr('Open the deploy keys of the repository. You need administrator rights there.')}} <a href="{{item.web}}/settings/keys/new" target="_blank" rel="noopener noreferrer">{{item.name}}</a></li>
+<li>{{tr('Paste the public key. Select "Allow write access" only if this workspace should send change proposals.')}}</li>
+<li>{{tr('Return here and check the connection.')}}</li></ol>{% endif %}
+<label>{{tr('Public key')}}<textarea id="public-key" readonly rows="3" spellcheck="false">{{item.public_key}}</textarea></label>
+<div class="toolbar"><button type="button" class="secondary" id="copy-public-key">{{tr('Copy')}}</button><span class="copy-state" role="status"></span></div>
+<p><small>{{tr('The private key was created on the server, is stored encrypted and is never shown.')}}</small></p>
+<form class="toolbar" method="post"><input type="hidden" name="id" value="{{item.id}}"><button name="action" value="check" {% if busy %}disabled{% endif %}>{{tr('Check connection')}}</button></form></section>
+{% endif %}
+{% endif %}
+{% if owner %}
+<section class="skill-card">{% if item %}<details><summary>{{tr('Change repository or branch')}}</summary>{% else %}<h2>{{tr('Connect a repository')}}</h2>
+<p>{{tr('A key pair is created for this workspace. You register the public key in the repository.')}}</p>{% endif %}
+<p>{{tr('Everyone who can edit files in this workspace can read the connected branch, even without access to the repository.')}}</p>
+<form method="post" class="quality-form">
+<label>{{tr('Repository')}}<input name="repository" required maxlength="300" value="{{item.name if item}}" placeholder="git@github.com:team/sales.git" autocomplete="off" spellcheck="false"></label>
+<label>{{tr('Branch (optional)')}}<input name="branch" maxlength="200" value="{{(item.branch or '') if item}}" placeholder="{{tr('Default branch of the repository')}}" autocomplete="off" spellcheck="false"></label>
+{% if item %}<p>{{tr('Another repository gets a new key, and open change proposals end.')}}</p>{% endif %}
+<button name="action" value="connect">{{tr('Save') if item else tr('Connect')}}</button></form>{% if item %}</details>
+<details><summary>{{tr('Replace the key')}}</summary><p>{{tr('The current key stops working here at once. Register the new public key and delete the old one from the repository.')}}</p>
+<form method="post"><input type="hidden" name="id" value="{{item.id}}"><button name="action" value="replace_key">{{tr('Replace the key')}}</button></form></details>
+<details><summary>{{tr('Disconnect')}}</summary><p>{{tr('Imported files stay. Open change proposals end. Also delete the deploy key from the repository.')}}</p>
+<form method="post"><input type="hidden" name="id" value="{{item.id}}"><button name="action" value="disconnect">{{tr('Disconnect')}}</button></form></details>{% endif %}</section>
+{% elif not item.bundle %}<p>{{tr('The workspace owner is setting up this connection.')}}</p>{% endif %}
+</div><script defer src="/static/git-connection.js"></script>{% endblock %}

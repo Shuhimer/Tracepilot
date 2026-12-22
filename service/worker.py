@@ -4,7 +4,7 @@ import base64
 import json
 import hashlib
 from .file_limits import FILE_LIMIT
-from . import agent_call, input_store
+from . import agent_call, git_runtime, input_store
 from .runtime_registries import validate_content
 from .i18n import tr, set_language, get_language
 import logging
@@ -698,6 +698,7 @@ def main():
             listing.write_text(json.dumps(deferred),encoding="utf-8")
             agent_env["TRACEPILOT_INPUT_LIST"]=str(listing)
             agent_env["TRACEPILOT_INPUT_TOOL"]=str(Path(input_store.__file__).resolve())
+        repository=task.get("git") if task.get("git") and git_runtime.install(tmp,root,agent_env,task["git"],base,deferred) else None
         input_versions=original.copy()
         if task.get("legacy_path") is not None and "input.csv" not in original and "input.csv" not in deferred:
             (root/"input.csv").write_text(task["legacy_path"])
@@ -789,6 +790,8 @@ def main():
                 'or omit both options for a full download. Pipe the binary output to an analysis tool or '
                 'a temporary file outside the workspace. Deferred input paths are read-only for this run.'
             )
+        if repository:
+            instruction += git_runtime.instruction(repository)
         instruction += memory_instruction(task.get("memory"))
         # Kept out of the system prompt so the cached prefix stays identical across turns.
         change_note = "\n\n".join(filter(None, (workspace_change_note(task.get("workspace_changes")),
@@ -802,7 +805,7 @@ def main():
         def update_previews():
             nonlocal previews
             if not planning:
-                previews = sync_previews(root, original, previews)
+                previews = sync_previews(root, {**git_runtime.untouched(tmp, root), **original}, previews)
 
         def prepare_prompt(prompt):
             nonlocal change_note
@@ -823,6 +826,7 @@ def main():
                           "WORKSPACE_RESPONSE": str(response_path), "PI_CODING_AGENT_DIR": str(agent)})
         def keep_partial_work():
             """Stage files written before a failure; the chat owner decides whether to use them."""
+            git_runtime.tidy(tmp,root,original,task.get("folders",[]))
             for path in root.rglob("*"):
                 if path.is_symlink() or not path.is_file() or path.stat().st_size>FILE_LIMIT:
                     continue
@@ -857,6 +861,7 @@ def main():
             call("/result", {"answer":answer,"transcript":history.read_text()})
             return
         reduce_history(history)
+        git_runtime.tidy(tmp,root,original,task.get("folders",[]))
         sync_previews(root,original,previews)
         current=set()
         generated_images=[]

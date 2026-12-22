@@ -1,4 +1,4 @@
-from . import change_sets, library, mcp_oauth, mcp_tools, run_modes, skill_files
+from . import change_sets, git_http, library, mcp_oauth, mcp_tools, run_modes, skill_files
 from .i18n import tr, set_language
 from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, user_skills, run_files
 from .model_usage import StreamUsage
@@ -153,6 +153,8 @@ def job_input(rid):
         row["seconds_left"]=allowed-(elapsed or 0)
         row["workspace_changes"]=run_files.changes_since_previous_turn(c,rid,row["sid"])
         row["memory"]=memory.for_run(c,row["sid"])
+        if row["execution_mode"]!="plan":
+            row["git"]=git_http.describe(c,row["storage_id"])
         row["instructions"]=library.instructions(c,row["sid"])
         row["folders"]=[r["path"] for r in c.execute("SELECT path FROM workspace_folder WHERE storage_id=%s",(row["storage_id"],))]
         if row["dataset_id"] and row["execution_mode"]!="plan":
@@ -567,6 +569,7 @@ def completions(rid):
 
 
 def init_app(app):
+    git_http.init_app(app)
     app.get("/internal/<uuid:pid>/probe")(probe_config)
     app.post("/internal/<uuid:pid>/probe")(probe_tools)
     app.post("/internal/<uuid:rid>/mcp-permission")(mcp_permission)
