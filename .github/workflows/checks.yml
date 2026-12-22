@@ -45,13 +45,13 @@ jobs:
           - suite: Access and conversations
             tests: workspace_access project_roles authorization shared_chats branches memory chat_search notifications integration_api site_integration skills connection_defaults personal_tokens external_notifications project_tools action_api team_roles account_lifecycle report_history
           - suite: Files and storage
-            tests: workspace_archive upload_locking upload_conflicts run_files run_restore retained_storage storage_quota artifact_history git_review
+            tests: workspace_archive upload_locking upload_conflicts run_files mcp_oauth agent_tasks run_restore retained_storage storage_quota artifact_history git_review
           - suite: Controller and usage
             tests: recovery runtime_capacity runtime_usage run_lifecycle active_jobs usage usage_admin schedules organization operations turn_usage roadmap_upgrade cancel_run system_settings runtime_profiles runtime_registry_admin monitoring schedule_workflows cost organization_policy workflow_templates runtime_inputs
           - suite: Chromium
             tests: download_browser run_notice_browser tabs_browser composer_browser cancel_browser settings_navigation storage_cleanup system_settings_browser product_navigation
           - suite: Pi worker
-            tests: smoke pi_recovery live_rpc runtime_pip skill_workflow execution_modes held_changes mcp_tools
+            tests: smoke pi_recovery live_rpc runtime_pip skill_workflow execution_modes held_changes mcp_tools skill_versions
           - suite: Connections
             tests: admin_connection_policy personal_http connection_drafts connection_help
           - suite: Registries

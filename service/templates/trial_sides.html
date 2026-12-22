@@ -1,0 +1,5 @@
+{% macro trial_sides(sides) %}{% set states={'queued':tr('Queued'),'running':tr('Analyzing…'),'succeeded':tr('Completed'),'failed':tr('Run failed'),'canceled':tr('Canceled')} %}
+<div class="trial-sides">{% for side in sides %}<section><h2>{{ tr('With the skill') if loop.index0 else tr('Without the skill') }}</h2>
+{% if side %}<p><small>{{states[side.status]}}{% if side.seconds is not none %} · {{ tr('{seconds} s').format(seconds=side.seconds) }}{% endif %} · {{ tr('Model calls') }} {{side.calls}}{% if loop.index0 and side.status=='succeeded' and not side.used %} · {{ tr('The model did not open the skill') }}{% endif %}</small></p>
+{% if side.failure_reason %}<p>{{side.failure_reason}}</p>{% endif %}<pre>{{side.answer or ''}}</pre>{% if side.session_id %}<a href="{{url_for('conversation',sid=side.session_id)}}">{{ tr('Open chat') }}</a>{% endif %}
+{% else %}<p>{{ tr('This chat is no longer available.') }}</p>{% endif %}</section>{% endfor %}</div>{% endmacro %}

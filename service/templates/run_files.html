@@ -11,6 +11,7 @@
 <dl>
   <dt>{{tr('Model')}}</dt><dd>{{run.model_id or tr('Unavailable')}}</dd>
   <dt>{{tr('Reasoning effort')}}</dt><dd>{{run.reasoning_effort or (tr('Default') if run.input_manifest_captured else tr('Unavailable'))}}</dd>
+  {% if run_skills %}<dt>{{tr('Skills')}}</dt><dd>{% for skill in run_skills %}{{skill.title or skill.name}}{% if skill.version %} {{tr('version {version}').format(version=skill.version)}}{% endif %}{% if skill.name in used_skills %} · {{tr('Used')}}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
 </dl>
 {% if run.status=='succeeded' %}
 {% for item in previews if item.kind in ('markdown','html','report') %}

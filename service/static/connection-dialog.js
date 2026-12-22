@@ -34,7 +34,7 @@
     save.disabled=true;test.disabled=false;tell(window.tpText("Test again after changing the settings."));
   }
   form.addEventListener('input',event=>{
-    if (!['label','is_default','new_chats'].includes(event.target.name) && !event.target.name.startsWith('tool:')) invalidate();
+    if (!['label','is_default','new_chats','description'].includes(event.target.name) && !event.target.name.startsWith('tool:')) invalidate();
   });
   form.addEventListener('click',event=>{
     if(event.target.matches('[data-remove],#add-argument')) invalidate();
@@ -65,7 +65,8 @@
       form.elements.proof.value=probe.id;
       save.disabled=false;
       const kind=form.elements.kind.value;
-      tell((kind==='servers' && tools!=null ? window.tpText('Tools')+' '+tools+' · ' : '')+window.tpText(kind==='servers' ? "MCP tool list received. You can save now." :
+      if(form.elements.auth_header?.value==='OAuth') tell(window.tpText("Sign-in information found. Save, then sign in from My connections."));
+      else tell((kind==='servers' && tools!=null ? window.tpText('Tools')+' '+tools+' · ' : '')+window.tpText(kind==='servers' ? "MCP tool list received. You can save now." :
         kind==='agents' ? "A2A response received. You can save now." : "Test passed · You can save now."));
     } catch(error){if(attempt===generation) tell(error.message,true);}
     finally{if(attempt===generation) test.disabled=false;}

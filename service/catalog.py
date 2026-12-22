@@ -83,23 +83,27 @@ def project_connections(c,storage):
 
 
 def available(c,owner,storage=None):
+    from . import mcp_oauth
     labels=choices()
     labels["agent_names"]=labels["agents"].copy()
     labels["connection_names"]={**labels["servers"],**labels["agents"]}
-    labels["skills"]=enabled_labels(c,owner)
+    labels["skills"]=enabled_labels(c,owner,storage)
     defaults={"model":os.environ.get("MODEL_ID",tr('Default model')),"servers":[],"agents":[],"skills":list(labels["skills"])}
     initial={key:entry.get("new_chats",True) is not False
              for entries in (servers,agents) for key,entry in entries.items()}
     personal=set()
     rows=c.execute("""SELECT id,kind,label,is_default,new_chats,owner_id FROM runtime_connection
         WHERE owner_id IS NULL OR owner_id=%s ORDER BY label,id""",(owner,)).fetchall()
+    logins=mcp_oauth.states(c,owner)
+    labels["logins"]={key:row["state"] for key,row in logins.items()}
     for row in rows:
         group=row["kind"]
         labels[group][row["id"]]=row["label"]+(tr(' · Personal') if row["owner_id"] else tr(' · Shared'))
         labels["connection_names"][row["id"]]=row["label"]
         if group=="agents": labels["agent_names"][row["id"]]=row["label"]
         if group!="models":
-            initial[row["id"]]=row["new_chats"]
+            # An unconnected sign-in would only fail, so it is never selected by default.
+            initial[row["id"]]=row["new_chats"] and logins.get(row["id"],{}).get("state")!="missing"
             if row["owner_id"]: personal.add(row["id"])
         elif row["is_default"]: defaults["model"]=row["label"]
     allowed = organization_resources(c, owner)

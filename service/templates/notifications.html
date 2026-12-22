@@ -54,7 +54,8 @@
     {% endif %}
   </div>
   <ul>
-    {% for note in notices %}
+    {% for item in reviews %}<li class="unread"><a href="{{url_for('skill_library')}}">{{ {'approved':tr('Your skill {name} was approved as version {version}'),'rejected':tr('Your skill {name} was not approved'),'withdrawn':tr('Your skill {name} was removed from the library')}[item.state].format(name=item.title or item.name,version=item.version) }}</a>{% if item.reason %}<p>{{item.reason}}</p>{% endif %}</li>{% endfor %}
+{% for note in notices %}
     {% set question = note.question is not none %}
     <li{% if not note.read_at %} class="unread"{% endif %}>
       <a href="{{url_for('conversation',sid=note.session_id,around=note.run_id,_anchor='run-'~note.run_id)}}">

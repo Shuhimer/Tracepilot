@@ -32,6 +32,9 @@ AUTH_HEADERS=("Authorization","X-API-Key","Api-Key","X-Auth-Token","Private-Toke
 
 
 def auth_headers(peer):
+    if peer.get("auth")=="oauth":
+        # The saved token is the client secret here. Only the user's own access token is sent.
+        return {"Authorization":"Bearer "+peer["access"]} if peer.get("access") else {}
     key=credential(peer)
     if not key: return {}
     name=peer.get("auth_header","Authorization")
@@ -44,16 +47,16 @@ def connection_json_fields(form,kind):
         cfg=json.loads(form["a2a_json" if agent else "mcp_json"])
         if not isinstance(cfg,dict): raise ValueError()
         transport=cfg["type"]
-        allowed={"type","exposure"} | ({"command","args"} if transport=="stdio" else {"url","authHeader"})
+        allowed={"type","exposure"} | ({"command","args"} if transport=="stdio" else {"url","authHeader","clientId","scopes"})
         if agent: allowed={"type","url","authHeader","capability","messageArgument"}
         if set(cfg)-allowed: raise ValueError()
         fields=form.copy()
-        for key in ("command","argument","args","url","auth_header","exposure","capability","message_argument"):
+        for key in ("command","argument","args","url","auth_header","exposure","capability","message_argument","oauth_client_id","oauth_scopes"):
             fields.poplist(key)
         if transport=="streamable-http": transport="http"
         if transport not in (("jsonrpc","stream") if agent else ("stdio","http","sse")): raise ValueError()
         fields["transport"]=transport
-        for key,target in (("command","command"),("url","url"),("authHeader","auth_header"),("exposure","exposure"),("capability","capability"),("messageArgument","message_argument")):
+        for key,target in (("command","command"),("url","url"),("authHeader","auth_header"),("exposure","exposure"),("clientId","oauth_client_id"),("scopes","oauth_scopes"),("capability","capability"),("messageArgument","message_argument")):
             if key in cfg:
                 if not isinstance(cfg[key],str): raise ValueError()
                 fields[target]=cfg[key]
@@ -120,6 +123,12 @@ def form_config(form, kind, personal, previous, *, connection=None):
         config["config"]["exposure"]=exposure
     if kind in ("servers","agents"):
         header=form.get("auth_header","Authorization")
+        if header=="OAuth" and kind=="servers" and not stdio:
+            client,scopes=(form.get(name,"").strip() for name in ("oauth_client_id","oauth_scopes"))
+            if not all(value.isascii() and value.isprintable() and len(value)<=500 for value in (client,scopes)): abort(400)
+            config["auth"]="oauth"
+            config["oauth"]={key:value for key,value in (("client_id",client),("scopes",scopes)) if value}
+            header="Authorization"
         if header not in AUTH_HEADERS: abort(400)
         if not stdio and header!="Authorization": config["auth_header"]=header
     token=form.get("token","")
@@ -130,7 +139,7 @@ def form_config(form, kind, personal, previous, *, connection=None):
         old_target=previous.get("config",previous)
         new_target=config.get("config",config)
         fields=("url","command","args")
-        if any(old_target.get(k)!=new_target.get(k) for k in fields) or previous.get("auth_header")!=config.get("auth_header"):
+        if any(old_target.get(k)!=new_target.get(k) for k in fields) or previous.get("auth_header")!=config.get("auth_header") or previous.get("auth")!=config.get("auth"):
             abort(400,description=tr('To change the destination or authentication header, re-enter the credential or choose to remove the saved token.'))
         config["token"]=previous["token"]
     if personal and not stdio and destination[0]=="http":
@@ -214,7 +223,7 @@ def endpoint_request(entry,method,url,*,model=False,**kwargs):
     try: destination=origin(url)
     except ValueError as exc: raise requests.ConnectionError("Invalid endpoint") from exc
     http, private, credentials = (False,False,False) if model else permissions(destination)
-    if destination[0]=="http" and (not http or (not credentials and (entry.get("token") or entry.get("key_env")))):
+    if destination[0]=="http" and (not http or (not credentials and (entry.get("token") or entry.get("key_env") or entry.get("access")))):
         raise EndpointBlocked("HTTPS required")
     with requests.Session() as session:
         session.trust_env=False

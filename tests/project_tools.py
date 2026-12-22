@@ -27,7 +27,7 @@ def main():
     assert call(project,{"profile":"tiny","instructions":"Project guide"}).status_code==303
     library="/settings/library"
     assert call(library).status_code==200
-    assert call(library,{"action":"instructions","instructions":"My guide"}).status_code==303
+    assert call("/settings/instructions",{"instructions":"My guide"}).status_code==303
     with db() as c:
         chat=c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES ('alice',%s) RETURNING id",(sid,)).fetchone()["id"]
         c.execute("SELECT submit_analysis('alice',%s,%s,'test')",(chat,uuid4()))

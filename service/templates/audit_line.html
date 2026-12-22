@@ -23,6 +23,6 @@
 {%- elif e.action == 'token_revoked' -%}{{ tr('{actor} revoked an access token').format(actor=e.actor) }}
 {%- elif e.action == 'account_cleanup' -%}{{ tr('{actor} stopped automation for {target}').format(actor=e.actor,target=e.target) }}
 {%- else -%}
-{% set names={'git_proposed':tr('Proposed Git change'),'git_approved':tr('Approved Git change'),'git_rejected':tr('Rejected Git change'),'git_sent':tr('Branch created'),'report_restored':tr('Restored publication'),'project_role_added':tr('Added project agent'),'project_role_removed':tr('Removed project agent')} %}
-{{ e.actor }} · {{ names.get(e.action,e.action) }} · {{d.name or d.path or e.target}}{%- endif -%}
+{% set names={'project_skill_set':tr('Set project skill'),'project_skill_removed':tr('Removed project skill'),'git_proposed':tr('Proposed Git change'),'git_approved':tr('Approved Git change'),'git_rejected':tr('Rejected Git change'),'git_sent':tr('Branch created'),'report_restored':tr('Restored publication'),'project_role_added':tr('Added project agent'),'project_role_removed':tr('Removed project agent')} %}
+{{ e.actor }} · {{ names.get(e.action,e.action) }} · {{d.name or d.path or e.target}}{% if d.version %} v{{d.version}}{% endif %}{%- endif -%}
 {%- endmacro %}

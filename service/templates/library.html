@@ -1,22 +1,35 @@
 {% extends 'base.html' %}
+{% from 'trial_sides.html' import trial_sides with context %}
 {% block title %}{{ tr('Skill library') }}{% endblock %}
 {% block body %}
 <div class="connections skills-page"><h1>{{ tr('Skill library') }}</h1>
 {% if not reviewing %}
 <details class="skill-card"><summary>{{ tr('Personal instructions') }}</summary>
-<form method="post" class="skill-editor"><textarea aria-label="{{ tr('Personal instructions') }}" name="instructions" rows="6" maxlength="3000">{{prefs.body or ''}}</textarea><button name="action" value="instructions">{{ tr('Save changes') }}</button></form></details>
+<form method="post" action="{{url_for('personal_instructions')}}" class="skill-editor"><textarea aria-label="{{ tr('Personal instructions') }}" name="instructions" rows="6" maxlength="3000">{{prefs.body or ''}}</textarea><button>{{ tr('Save changes') }}</button></form></details>
 {% if skills %}<details class="skill-card"><summary>{{tr('Submit for review')}}</summary>
-<p>{{ tr('Approved instructions become visible to all users. Remove private data before submitting.') }}</p>
-<form method="post" class="toolbar"><select aria-label="{{tr('Skill name')}}" name="name">{% for s in skills %}<option>{{s.name}}</option>{% endfor %}</select><button name="action" value="propose">{{tr('Submit for review')}}</button></form></details>{% endif %}
+<p>{{ tr('Approved instructions and files become visible to all users. Remove private data before submitting.') }}</p>
+{% for s in skills %}<details><summary>{{s.title or s.name}}</summary><form method="post" class="skill-editor"><input type="hidden" name="name" value="{{s.name}}">
+<label>{{tr('What changed (optional)')}}<textarea name="note" rows="2" maxlength="500"></textarea></label>
+{% if s.trials %}<label>{{tr('Trial result')}}<select name="trial"><option value="">{{tr('Do not attach')}}</option>{% for trial in s.trials %}<option value="{{trial.id}}">{{trial.prompt|truncate(60)}}</option>{% endfor %}</select><small>{{tr('Reviewers will see the request and both answers.')}}</small></label>{% else %}<small>{{tr('Try the skill in My skills to attach a comparison.')}}</small>{% endif %}
+<button name="action" value="propose">{{tr('Submit for review')}}</button></form></details>{% endfor %}</details>{% endif %}
+{% for item in reviews %}<p class="connection-notice"><strong>{{item.title or item.name}}</strong> · {{tr('Not approved') if item.state=='rejected' else tr('Removed from the library')}} · {{item.reviewed_at.strftime('%Y-%m-%d')}}{% if item.reason %}<br>{{item.reason}}{% endif %}</p>{% endfor %}
 <p>{{tr('Install a private copy, then enable it in My skills.')}}</p>
 {% endif %}
 {% for item in releases %}
-<details class="skill-card"><summary>{{item.name}} · {{item.author}} · {{tr('Awaiting review') if item.state=='pending' else tr('Approved')}}</summary>
-<p>{{item.description}}</p><pre>{{item.body}}</pre>
-<form class="toolbar" method="post"><input type="hidden" name="release" value="{{item.id}}">
+<details class="skill-card"><summary>{{item.title or item.name}} · {{item.author}} · {{tr('Awaiting review') if item.state=='pending' else tr('Version {version}').format(version=item.version)}}</summary>
+<p>{{item.description}}</p><code>/skill:{{item.name}}</code>{% if item.note %}<p>{{item.note}}</p>{% endif %}
+{% if item.usage %}<p><small>{{tr('Used in {runs} runs by {people} people').format(runs=item.usage.runs,people=item.usage.people)}}{% if item.usage.runs %} · {{tr('{percent}% failed').format(percent=(item.usage.failed*100/item.usage.runs)|round|int)}}{% endif %}</small></p>{% endif %}
+{% if item.diff %}<details open><summary>{{tr('Changes from the current version')}}</summary><pre class="skill-diff">{{item.diff}}</pre></details>{% endif %}
+<pre>{{item.body}}</pre>
+{% for file in item.files %}<details><summary><code>{{file.path}}</code> · {{file.size|filesizeformat(true)}}</summary>{% if file.text is not none %}<pre>{{file.text}}</pre>{% endif %}<a href="{{url_for('skill_file',digest=file.digest,path=file.path)}}">{{tr('Download')}}</a></details>{% endfor %}
+{% if item.trial %}<details><summary>{{tr('Trial result')}}</summary><pre>{{item.trial.prompt}}</pre>{{ trial_sides(item.trial.sides) }}</details>{% endif %}
+{% if item.versions|length>1 %}<details><summary>{{tr('Version history')}}</summary><ul>{% for version in item.versions %}<li>{{tr('Version {version}').format(version=version.version)}} · {{version.author}} · {{version.reviewed_at.strftime('%Y-%m-%d') if version.reviewed_at else ''}}{% if version.note %} · {{version.note}}{% endif %}{% if version.diff %}<pre class="skill-diff">{{version.diff}}</pre>{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+<form class="skill-editor" method="post"><input type="hidden" name="release" value="{{item.id}}">
 {% if reviewing %}
-{% if item.state=='pending' and item.author!=g.owner %}<button name="action" value="approve">{{tr('Approve release')}}</button>{% endif %}
-<button name="action" value="close">{{tr('Remove from library')}}</button>
-{% elif item.state=='approved' and not item.installed %}<button name="action" value="install">{{tr('Install copy')}}</button>{% endif %}
+<label>{{tr('Reason (shown to the author)')}}<textarea name="reason" rows="2" maxlength="500"></textarea></label>
+<div>{% if item.state=='pending' %}{% if item.author!=g.owner %}<button name="action" value="approve">{{tr('Approve release')}}</button> {% endif %}<button class="secondary" name="action" value="reject">{{tr('Do not approve')}}</button>
+{% else %}<button class="secondary" name="action" value="withdraw">{{tr('Remove from library')}}</button>{% endif %}</div>
+{% elif item.state=='pending' %}<div><button class="secondary" name="action" value="cancel">{{tr('Cancel request')}}</button></div>
+{% elif not item.installed %}<div><button name="action" value="install">{{tr('Install copy')}}</button></div>{% endif %}
 </form></details>{% else %}<p>{{tr('No skills available.')}}</p>{% endfor %}
 </div>{% endblock %}

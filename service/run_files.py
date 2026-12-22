@@ -33,18 +33,24 @@ def capture_inputs(c, rid, storage, dataset, model, effort, *, task=None):
     return [{"path": row["path"]} for row in rows]
 
 
+def mentioned(prompt):
+    """Paths that a prompt refers to with @, without agents."""
+    refs = set()
+    for match in re.finditer(r'(?:^|\s)@(?:("(?:[^"\\]|\\["\\])*")|([^\s"]+))', prompt):
+        if match[2] and match[2].startswith("agent:"):
+            continue
+        ref = json.loads(match[1], strict=False) if match[1] else match[2]
+        refs.add(ref.removeprefix("./").rstrip("/"))
+    return refs
+
+
 def input_plan(rows, prompt):
     """Only opt into selective loading for prompts with actual, matching references."""
     raw = os.getenv("TRACEPILOT_DEFER_INPUT_MIB", "0")
     threshold = int(raw) * 1024**2 if re.fullmatch(r"[0-9]{1,4}", raw) else 0
     selected = set()
     if threshold:
-        refs = set()
-        for match in re.finditer(r'(?:^|\s)@(?:("(?:[^"\\]|\\["\\])*")|([^\s"]+))', prompt):
-            if match[2] and match[2].startswith("agent:"):
-                continue
-            ref = json.loads(match[1], strict=False) if match[1] else match[2]
-            refs.add(ref.removeprefix("./").rstrip("/"))
+        refs = mentioned(prompt)
         for row in rows:
             path = row["path"]
             parts = path.split("/")

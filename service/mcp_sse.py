@@ -15,7 +15,7 @@ from . import mcp_tools
 from .mcp_http import headers_for, refuse, stream_chunks, visible_tools
 
 
-def events(stream, deadline=None):
+def events(stream, deadline=None, limit=1024*1024):
     pending=bytearray()
     data=[]
     size=0
@@ -37,9 +37,9 @@ def events(stream, deadline=None):
             elif line.startswith(b"data:"):
                 value=line[5:].removeprefix(b" ")
                 size+=len(value)+1
-                if size>1024*1024: raise ValueError("SSE event too large")
+                if size>limit: raise ValueError("SSE event too large")
                 data.append(value)
-        if len(pending)>1024*1024: raise ValueError("SSE line too large")
+        if len(pending)>limit: raise ValueError("SSE line too large")
 
 
 def destination(base, advertised):

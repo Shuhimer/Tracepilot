@@ -1,4 +1,4 @@
-from . import mcp_tools, run_modes
+from . import mcp_oauth, mcp_tools, run_modes
 from .i18n import tr, get_language
 from . import blobs, branches, catalog, memory, run_rpc, system_settings, user_skills, turn_usage, run_files
 from .authorization import EDITORS, READABLE_SESSION, accessible_storage, readable_params, record_workspace_access, visible_stores
@@ -64,6 +64,11 @@ def chat_prompt(c, sid=None):
 
 
 def submit_analysis(c,sid,key,prompt):
+    session=c.execute("SELECT tool_settings FROM analysis_session WHERE id=%s AND owner_id=%s",(sid,g.owner)).fetchone()
+    waiting=mcp_oauth.needing_login(c,g.owner,session["tool_settings"]) if session else []
+    if waiting:
+        abort(409,description=tr("Sign in to {names} in My connections, or turn it off in Tool settings.").format(
+            names=", ".join(row["label"] for row in waiting)))
     try:
         c.execute("SELECT submit_analysis(%s,%s,%s,%s)",(g.owner,sid,key,prompt))
     except psycopg.errors.InvalidParameterValue as exc:
@@ -199,6 +204,10 @@ def conversation(sid):
         if request.args.get("fragment")!="1":
             labels,defaults=catalog.available(c,g.owner,session["storage_id"])
             session.update(branches.lineage(c,session,g.owner))
+            session["agent_tasks"]=c.execute("""SELECT t.state,coalesce(n.label,t.connection_id) AS label FROM agent_task t
+                LEFT JOIN runtime_connection n ON n.id=t.connection_id WHERE t.session_id=%s AND t.task_id IS NOT NULL
+                ORDER BY 2""",(sid,)).fetchall()
+            session["logins"]=mcp_oauth.needing_login(c,g.owner,session["tool_settings"])
             draft=None
             if request.args.get("draft"):
                 try: draft_run=UUID(request.args["draft"])
@@ -358,6 +367,7 @@ def chat_image(rid,index):
 def init_app(app):
     run_modes.init_app(app)
     mcp_tools.init_app(app)
+    mcp_oauth.init_app(app)
     app.post("/sessions")(create_session)
     app.get("/sessions/<uuid:sid>")(conversation)
     app.get("/sessions/<uuid:sid>/shared")(shared_conversation)

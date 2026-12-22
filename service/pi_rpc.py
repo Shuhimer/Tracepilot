@@ -103,6 +103,7 @@ class PiRun:
         self.agent_labels = {}
         self.server_labels = {}
         self.tool_starts = {}
+        self.used_skills = set()
         self.stats_requested = False
         self.next_id = count()
         self.request = None
@@ -274,6 +275,10 @@ class PiRun:
             self.flush()
             args = record.get("args") or {}
             self.tool_starts[record.get("toolCallId")] = time.monotonic()
+            skill = re.search(r"/skills/([a-z0-9-]+)/SKILL\.md", str(args.get("path") or args.get("command") or ""))
+            if skill and skill[1] not in self.used_skills:
+                self.used_skills.add(skill[1])
+                self.emit("activity", "skill " + skill[1])
             prefix = next((p for p in self.server_labels if record["toolName"].startswith(p)), None)
             if record["toolName"] == "a2a_message":
                 key = args.get("agent")

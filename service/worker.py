@@ -4,7 +4,7 @@ import base64
 import json
 import hashlib
 from .file_limits import FILE_LIMIT
-from . import input_store
+from . import agent_call, input_store
 from .runtime_registries import validate_content
 from .i18n import tr, set_language, get_language
 import logging
@@ -22,6 +22,7 @@ import tempfile
 import shutil
 import signal
 import threading
+import time
 import stat
 from contextlib import contextmanager
 import urllib.request
@@ -524,6 +525,16 @@ def resume_note(state):
             + json.dumps(state, ensure_ascii=False))
 
 
+def write_skill_files(directory, files):
+    for item in files:
+        path = directory / item["path"]
+        if not path.resolve().is_relative_to(directory.resolve()) or path == directory / "SKILL.md":
+            raise RunFailure(tr("The selected skills are invalid."))
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_bytes(base64.b64decode(item["content"], validate=True))
+        path.chmod(0o500 if path.suffix in (".sh", ".py") else 0o400)
+
+
 def selected_skills(runtime, private_dir, prompt):
     """Materialize only run-selected skills, never under the user's workspace."""
     entries = runtime.get("skills")
@@ -556,6 +567,8 @@ def selected_skills(runtime, private_dir, prompt):
                             + json.dumps(description, ensure_ascii=True) + "\n---\n\n" + body,
                             encoding="utf-8")
             path.chmod(0o600)
+            if entry.get("bundle"):
+                write_skill_files(directory, json.loads(call("/skill-files/" + entry["bundle"]))["files"])
         arguments.extend(["--skill", str(path)])
     check_skill_command(prompt, selected)
     return arguments, selected
@@ -568,7 +581,15 @@ def check_skill_command(prompt, selected):
             raise RunFailure(tr("The specified skill is not enabled for this run."))
 
 
-def delegated_prompt(prompt, agents):
+def agent_task_note(tasks):
+    if not tasks:
+        return ""
+    return ('[Agent note] Remote agents still have unfinished tasks from this chat, listed as JSON data. "working" tasks: call '
+            'a2a_message with "check" to fetch the result. "input-required" tasks: your next message to that agent answers its '
+            'question. ' + json.dumps(tasks, ensure_ascii=False))
+
+
+def delegated_prompt(prompt, agents, root=None):
     # Quoted file mentions are consumed whole, including embedded @ characters.
     tokens = re.finditer(r'(?<!\S)@(?P<agent>agent:)?(?P<name>"(?:\\.|[^"\\])*"|[^"\s]+)', prompt)
     targets = {}
@@ -591,7 +612,8 @@ def delegated_prompt(prompt, agents):
         label = targets[key]
         call("/event", {"kind":"tool","body":f"A2A · {label}"})
         try:
-            result = json.loads(call("/a2a", {"agent":key,"message":prompt}))
+            # Files mentioned in the same request go to the agent with it.
+            result = agent_call.ask(call, {"agent":key,"message":prompt,"files":"mentioned"}, Path.cwd() if root is None else root)
         except urllib.error.HTTPError as exc:
             try:
                 reason = json.loads(exc.read(16384)).get("message")
@@ -604,6 +626,8 @@ def delegated_prompt(prompt, agents):
             result = {"error":reason or f"HTTP {exc.code}"}
         call("/event", {"kind":"tool_error" if "error" in result else "output",
                         "body":f"{label} · " + (result.get("error") or result.get("state") or tr("Response received"))})
+        if result.get("sent_files"):
+            call("/event", {"kind":"output","body":tr("Files sent to {name}: {files}").format(name=label,files=", ".join(result["sent_files"]))})
 
         return {"agent":label, **result}
 
@@ -768,7 +792,7 @@ def main():
         instruction += memory_instruction(task.get("memory"))
         # Kept out of the system prompt so the cached prefix stays identical across turns.
         change_note = "\n\n".join(filter(None, (workspace_change_note(task.get("workspace_changes")),
-            held_change_note(task.get("held_changes")), resume_note(task.get("resume")))))
+            held_change_note(task.get("held_changes")), agent_task_note(task.get("agent_tasks")), resume_note(task.get("resume")))))
         response_path = home/"response.json"
         previews={}
 
@@ -784,7 +808,7 @@ def main():
             nonlocal change_note
             check_skill_command(prompt, selected_skill_names)
             images = prompt_images(prompt, root, original) if vision else []
-            text = prompt if planning else delegated_prompt(prompt, runtime.get("agents", {}))
+            text = prompt if planning else delegated_prompt(prompt, runtime.get("agents", {}), root)
             # Command arguments must stay as typed; tell the first model prompt instead.
             if change_note and not prompt.startswith("/"):
                 text, change_note = text + "\n\n" + change_note, ""
@@ -792,6 +816,8 @@ def main():
 
         pi = PiRun(call, emit, update_previews, prepare_prompt)
         call("/phase", {"phase":"executing"})
+        if task.get("seconds_left"):
+            os.environ["TRACEPILOT_AGENT_DEADLINE"] = agent_env["TRACEPILOT_AGENT_DEADLINE"] = str(time.time() + max(task["seconds_left"] - 150, 0))
         agent_env.update({"TRACEPILOT_AGENTS": json.dumps(runtime.get("agents", {})),
                           "TRACEPILOT_SERVERS": json.dumps({key: server.get("description") or key for key, server in runtime.get("servers", {}).items()}),
                           "WORKSPACE_RESPONSE": str(response_path), "PI_CODING_AGENT_DIR": str(agent)})

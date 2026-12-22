@@ -5,7 +5,7 @@
 {% for key,title in [('servers','MCP'),('agents','A2A')] %}
 <fieldset><legend>{{title}}</legend>
 {% for id,label in catalog[key].items() %}
-<label><input type="checkbox" form="compose" name="{{key}}" value="{{id}}" data-label="{{catalog.connection_names[id]}}" data-display="{{label}}" {% if id in selected.get(key, defaults[key]) %}checked{% endif %}> {{label}}</label>
+<label><input type="checkbox" form="compose" name="{{key}}" value="{{id}}" data-label="{{catalog.connection_names[id]}}" data-display="{{label}}" {% if id in selected.get(key, defaults[key]) %}checked{% endif %}> {{label}}{% if key=='servers' and catalog.logins.get(id) in ('missing','expired') %} · <a href="{{url_for('manage_connections',scope='personal',group='servers')}}">{{ tr('Sign-in needed') }}</a>{% endif %}</label>
 {% else %}<small>{{ tr('No connections configured.') }}</small>{% endfor %}
 </fieldset>{% endfor %}
 <fieldset id="skills-settings"><legend>{{ tr('Skills') }}</legend>

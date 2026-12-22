@@ -5,6 +5,7 @@ import os
 from flask import abort, g, redirect, render_template, request, url_for
 
 from .i18n import get_language
+from .skill_library import unread_reviews
 
 
 PAGE_SIZE = 40
@@ -87,8 +88,9 @@ def init_app(app, db):
     @app.get("/notifications/unread")
     def notification_count():
         with db() as c:
-            return c.execute("SELECT count(*) AS unread " + VISIBLE + " AND n.read_at IS NULL",
-                             (g.owner,)).fetchone()
+            row = c.execute("SELECT count(*) AS unread " + VISIBLE + " AND n.read_at IS NULL",
+                            (g.owner,)).fetchone()
+            return {"unread": row["unread"] + len(unread_reviews(c, g.owner))}
 
     @app.get("/notifications")
     def notifications():
@@ -121,11 +123,12 @@ def init_app(app, db):
             summary = c.execute("SELECT count(*) AS unread,max(n.id) AS latest " + VISIBLE +
                                 " AND n.read_at IS NULL", (g.owner,)).fetchone()
             notices = c.execute(query + " LIMIT %s", [*params, PAGE_SIZE + 1]).fetchall()
+            reviews = unread_reviews(c, g.owner)
         more = len(notices) > PAGE_SIZE
         notices = notices[:PAGE_SIZE]
         if newer:
             notices.reverse()
-        return render_template("notifications.html", notices=notices, unread=unread, summary=summary,
+        return render_template("notifications.html", notices=notices, reviews=reviews, unread=unread, summary=summary,
                                channels=channels, webhook=webhook, events=EVENTS, subscriptions=subscriptions,
                                saved=request.args.get("saved") == "1",
                                has_newer=older or (newer and more), has_older=newer or more)

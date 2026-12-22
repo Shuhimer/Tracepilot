@@ -321,3 +321,13 @@ dialog.guide-beside {right:410px}
 .tool-permissions li>div{min-width:0;overflow-wrap:anywhere}
 .tool-permissions li small{display:block;color:var(--muted)}
 .tool-permissions mark{padding:1px 6px;border-radius:4px;background:var(--soft);color:inherit;font-size:.8rem}
+.trial-sides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+.trial-sides section{min-width:0}.trial-sides h2{font-size:1rem}
+.skill-files{padding-left:18px}.skill-files .check{display:inline-flex;margin-left:8px}
+.skills-page pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}
+.skills-page button.secondary{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.agent-card-import, #oauth-fields { grid-column: 1 / -1; }
+.agent-card-import > div { display: flex; gap: 8px; }
+.agent-card-import input { flex: 1; min-width: 0; }
+.agent-card-import [role=status]:empty { display: none; }
+.offered-connections h2 { margin-top: 0; }

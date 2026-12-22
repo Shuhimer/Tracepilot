@@ -5,6 +5,24 @@
   const editor=panel.querySelector('textarea');
   const toggle=document.querySelector('#toggle-a2a-json');
   const {transport,url,auth_header:header,capability,message_argument:argument}=form.elements;
+  const cardButton=document.querySelector('#load-agent-card');
+  if(cardButton) cardButton.onclick=async()=>{
+    const box=cardButton.parentElement, status=box.querySelector('[role=status]');
+    const body=new FormData();
+    body.set('address',box.querySelector('input').value);
+    cardButton.disabled=true;status.textContent=window.tpText("Reading the agent card…");
+    try{
+      const response=await fetch(box.dataset.url,{method:'POST',body});
+      const card=await response.json();
+      if(!response.ok) throw Error(card.message);
+      if(!editor.disabled) toggle.click();
+      form.elements.label.value=card.label;form.elements.description.value=card.description;
+      url.value=card.url;transport.value=card.transport;header.value=card.auth_header;
+      url.dispatchEvent(new Event('input',{bubbles:true}));
+      status.textContent=[card.url,card.skills.join(', '),card.note||(card.needs_key?window.tpText("This agent needs an API token."):'')].filter(Boolean).join(' · ');
+    }catch(error){status.textContent=error.message;}
+    finally{cardButton.disabled=false;}
+  };
   function parse(){
     const c=JSON.parse(editor.value);
     if(!c || !['jsonrpc','stream'].includes(c.type) || typeof c.url!=='string' ||

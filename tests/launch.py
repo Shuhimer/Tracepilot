@@ -127,6 +127,18 @@ class InstallerVerification(unittest.TestCase):
         self.assertEqual(endpoints.paths[-1], f"/sessions/{endpoints.key}?fragment=1")
 
 
+class PublicRoutes(unittest.TestCase):
+    def test_ingress_publishes_every_browser_route(self):
+        env = {"USERS_JSON": "{}", "WORKER_SECRET": "x" * 32, "PUBLIC_ORIGIN": ORIGIN, "TRACEPILOT_INTEGRATION_API": "true"}
+        with patch.dict("os.environ", env):
+            from service.app import app
+        rules = launch.ingress({"env": env, "ingress_class": "nginx", "tls_secret": "tls"})["spec"]["rules"]
+        prefixes = [entry["path"] for entry in rules[0]["http"]["paths"] if entry["path"] != "/"]
+        for rule in app.url_map.iter_rules():
+            if rule.rule != "/" and not rule.rule.startswith("/internal/"):
+                self.assertTrue(any((rule.rule + "/").startswith(prefix + "/") for prefix in prefixes), rule.rule)
+
+
 class InstallerConfiguration(unittest.TestCase):
     def config(self):
         config = json.loads(launch.TEMPLATE.read_text())

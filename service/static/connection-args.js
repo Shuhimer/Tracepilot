@@ -34,7 +34,9 @@ function showTransport(type=transport.value){
       input.disabled=section.hidden || (fields.hidden && fields.contains(input));
     }
   }
-  document.querySelector('#token-label').textContent=type==='stdio'?'MCP_TOKEN':window.tpText("Authentication key (optional)");
+  const oauth=type!=='stdio' && form.elements.auth_header.value==='OAuth';
+  document.querySelector('#oauth-fields').hidden=!oauth;
+  document.querySelector('#token-label').textContent=type==='stdio'?'MCP_TOKEN':oauth?window.tpText("Client secret"):window.tpText("Authentication key (optional)");
 }
 function config(){
   const value={type:transport.value,exposure:form.elements.exposure.value};
@@ -44,6 +46,10 @@ function config(){
   }else{
     value.url=form.elements.url.value;
     value.authHeader=form.elements.auth_header.value;
+    if(value.authHeader==='OAuth'){
+      if(form.elements.oauth_client_id.value) value.clientId=form.elements.oauth_client_id.value;
+      if(form.elements.oauth_scopes.value) value.scopes=form.elements.oauth_scopes.value;
+    }
   }
   return value;
 }
@@ -51,7 +57,7 @@ function parse(){
   const c=JSON.parse(editor.value);
   if(c?.type==='streamable-http') c.type='http';
   if(!['stdio','http','sse'].includes(c?.type)) throw Error(window.tpText("type must be stdio, http, or sse."));
-  const allowed=['type','exposure',...(c.type==='stdio'?['command','args']:['url','authHeader'])];
+  const allowed=['type','exposure',...(c.type==='stdio'?['command','args']:['url','authHeader','clientId','scopes'])];
   if(Object.keys(c).some(k=>!allowed.includes(k))) throw Error(window.tpText("Unsupported field. Enter the authentication key separately."));
   const endpoint=c.type==='stdio'?c.command:c.url;
   if(typeof endpoint!=='string') throw Error(window.tpText("Enter a command or server URL."));
@@ -85,6 +91,8 @@ toggle.onclick=()=>{
     }else{
       form.elements.url.value=c.url;
       form.elements.auth_header.value=c.authHeader||'Authorization';
+      form.elements.oauth_client_id.value=c.clientId||'';
+      form.elements.oauth_scopes.value=c.scopes||'';
     }
     editor.disabled=true;panel.hidden=true;showTransport();toggle.focus();
   }
@@ -92,4 +100,5 @@ toggle.onclick=()=>{
   toggle.setAttribute('aria-expanded',String(!editor.disabled));
 };
 transport.addEventListener('change',()=>showTransport());
+form.elements.auth_header.addEventListener('change',()=>showTransport());
 showTransport();

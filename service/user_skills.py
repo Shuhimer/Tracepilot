@@ -41,7 +41,14 @@ def validated_skill(value):
 
 
 def revision(skill):
-    return hashlib.sha256((skill["description"] + "\0" + skill["body"]).encode()).hexdigest()
+    parts = (skill["description"], skill["body"], skill.get("title") or "", skill.get("bundle") or "")
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
+def display_title(value):
+    """An optional name in the user's own language, shown beside the command name."""
+    value = (value or "").strip()
+    return value if len(value) <= 60 and value.isprintable() else None
 
 
 def compare_drafts(c, runs, owner):
@@ -53,7 +60,7 @@ def compare_drafts(c, runs, owner):
             drafts.setdefault(draft["name"], []).append((run, draft))
     if not drafts:
         return
-    for saved in c.execute("""SELECT name,description,body FROM personal_skill
+    for saved in c.execute("""SELECT name,title,description,body,bundle FROM personal_skill
             WHERE owner_id=%s AND name=ANY(%s)""", (owner, list(drafts))).fetchall():
         for run, draft in drafts[saved["name"]]:
             before, after = ([item["description"], "", *item["body"].splitlines()] for item in (saved, draft))
@@ -71,6 +78,13 @@ def entries(c, owner):
     return rows
 
 
-def enabled_labels(c, owner):
-    rows = c.execute('SELECT name,description,builtin FROM account_skills(%s) WHERE enabled ORDER BY name COLLATE "C"', (owner,))
-    return {row["name"]: tr(row["description"]) if row["builtin"] else row["description"] for row in rows}
+def enabled_labels(c, owner, storage=None):
+    labels = {}
+    for row in c.execute('SELECT * FROM account_skills(%s,%s) WHERE enabled ORDER BY name COLLATE "C"', (owner, storage)):
+        text = tr(row["description"]) if row["builtin"] else row["description"]
+        if row["title"]:
+            text = row["title"] + " · " + text
+        if row["project"]:
+            text += " · " + tr("Project version {version}").format(version=row["version"])
+        labels[row["name"]] = text
+    return labels

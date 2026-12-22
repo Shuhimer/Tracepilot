@@ -1,4 +1,4 @@
-from . import change_sets, library, mcp_tools, run_modes
+from . import change_sets, library, mcp_oauth, mcp_tools, run_modes, skill_files
 from .i18n import tr, set_language
 from . import blobs, catalog, answer_preview, connections, mcp_http, mcp_sse, memory, run_rpc, user_skills, run_files
 from .model_usage import StreamUsage
@@ -10,6 +10,8 @@ from .report_schema import parse_report_json, valid_report
 from uuid import uuid4
 from psycopg.types.json import Jsonb
 from flask import abort, jsonify, request
+import base64
+import mimetypes
 import re
 import hmac
 import psycopg
@@ -64,6 +66,14 @@ def mcp_permission(rid):
         if server not in settings.get("servers",[]): abort(403)
         remote=bool(catalog.entry(settings,catalog.servers,server)["config"].get("url"))
         return jsonify(mcp_tools.ask(c,rid,server,body,remote))
+
+
+@worker_credential
+def skill_bundle(rid,digest):
+    with db() as c:
+        skills=active_run(c,rid)["tool_settings"].get("skill_snapshot",[])
+        if not any(skill.get("bundle")==digest for skill in skills): abort(404)
+        return jsonify(files=skill_files.contents(c,digest))
 
 
 @worker_credential
@@ -135,6 +145,8 @@ def job_input(rid):
         else:
             row["files"]=run_files.capture_inputs(c,rid,row["storage_id"],row["dataset_id"],row["runtime"]["model"],settings.get("reasoning_effort"),task=row)
         row["held_changes"]=change_sets.previous_turn_note(c,row["sid"],rid)
+        row["agent_tasks"]=c.execute("""SELECT connection_id AS agent,state FROM agent_task WHERE session_id=%s
+            AND task_id IS NOT NULL AND connection_id=ANY(%s)""",(row["sid"],settings.get("agents",[]))).fetchall()
         row["resume"]=run_modes.resume_state(c,rid)
         elapsed=c.execute("SELECT extract(epoch FROM clock_timestamp()-started_at)::int AS seconds FROM analysis_run WHERE id=%s",(rid,)).fetchone()["seconds"]
         allowed=(row["profile_info"] or {}).get("timeout") or current_settings(c)["analysis_timeout_seconds"]
@@ -273,6 +285,13 @@ def worker_event(rid):
             c.execute("UPDATE analysis_run SET failure_reason=COALESCE(failure_reason,%s) WHERE id=%s",(event["body"][:512],rid))
             return "",204
         body = event["body"][:16000]
+        if event["kind"]=="activity" and body.startswith("skill "):
+            # Count one use per run, and only for a skill that the run received.
+            c.execute("""INSERT INTO skill_use(run_id,name,release_id)
+                SELECT x.id,s->>'name',r.id FROM analysis_run x
+                CROSS JOIN jsonb_array_elements(x.tool_settings->'skill_snapshot') s
+                LEFT JOIN skill_release r ON r.id::text=s->>'release'
+                WHERE x.id=%s AND s->>'name'=%s ON CONFLICT DO NOTHING""",(rid,body[6:]))
         c.execute("INSERT INTO chat_event(run_id,kind,body) VALUES (%s,%s,%s)",(rid,event["kind"],body))
         if event["kind"] == "text" and run["first_text_at"] is None and body.strip():
             c.execute("UPDATE analysis_run SET first_text_at=clock_timestamp() WHERE id=%s",(rid,))
@@ -364,12 +383,17 @@ def result(rid):
 @worker_credential
 def remote_mcp(rid,server):
     with db() as c:
-        settings=active_run(c,rid)["tool_settings"]
+        run=active_run(c,rid)
+        settings=run["tool_settings"]
         if server not in settings.get("servers",[]): abort(403)
         peer=catalog.entry(settings,catalog.servers,server)
         if not peer["config"].get("url"): abort(404)
-    transport=mcp_sse if peer["config"].get("type")=="sse" else mcp_http
-    return transport.relay(peer,rid,server)
+        owner=c.execute("SELECT owner_id FROM analysis_session WHERE id=%s",(run["sid"],)).fetchone()["owner_id"]
+    ready=mcp_oauth.attach(peer,server,owner)
+    if mcp_oauth.uses_oauth(peer) and not ready["access"]: abort(401)
+    if peer["config"].get("type")=="sse": return mcp_sse.relay(ready,rid,server)
+    renew=(lambda old: mcp_oauth.access_token(peer,server,owner,rejected=old)) if mcp_oauth.uses_oauth(peer) else None
+    return mcp_http.relay(ready,rid,server,renew)
 
 
 @worker_credential
@@ -381,24 +405,76 @@ def ask_agent(rid):
     if not isinstance(body,dict): abort(400)
     target=body.get("agent")
     message=body.get("message")
+    checking=body.get("check") is True
+    history=project_team.role_history(body.get("history"))
     with db() as c:
         run=active_run(c,rid,lock=True)
         settings=run["tool_settings"]
         if not isinstance(target,str) or target not in settings.get("agents",[]):
             return refused(tr("This agent is not selected for the run."),403)
-        if not isinstance(message,str) or not 0<len(message.strip())<=16000: abort(400)
-        budget=c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<%s RETURNING model_calls",(rid,run["call_limit"])).fetchone()
-        if not budget: return refused(tr('The model call limit ({limit}) was reached. Continue the run or split your request.').format(limit=run["call_limit"]),429)
+        if not checking and (not isinstance(message,str) or not 0<len(message.strip())<=16000): abort(400)
         role=settings.get("project_roles",{}).get(target)
+        known=c.execute("SELECT * FROM agent_task WHERE session_id=%s AND connection_id=%s",(run["sid"],target)).fetchone() or {}
+        waiting=known.get("state") in a2a_client.OPEN and known.get("task_id")
+        if checking and not waiting: return refused(tr("This agent has no unfinished task in this chat."),409)
+        # Waiting for a task that is already running costs no model call.
+        if not waiting:
+            budget=c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<%s RETURNING model_calls",(rid,run["call_limit"])).fetchone()
+            if not budget: return refused(tr('The model call limit ({limit}) was reached. Continue the run or split your request.').format(limit=run["call_limit"]),429)
+        try: selected,attachments=agent_files(c,rid,run,body.get("files"),names_only=bool(role)) if not waiting else ([],[])
+        except ValueError as error: return refused(str(error),400)
         if role:
-            selected=project_team.prepare(c,rid,target,role,budget["model_calls"])
+            call=project_team.prepare(c,rid,target,role,budget["model_calls"])
     if role:
-        try: return jsonify(project_team.delegate(rid,budget["model_calls"],selected,role,message))
+        try: return jsonify(project_team.delegate(rid,budget["model_calls"],call,role,message,selected,history,
+                                                  last=budget["model_calls"]>=run["call_limit"]-1))
         except a2a_client.AgentError as error: return jsonify(message=str(error),code=error.code),502
-    if target not in catalog.agents and target not in settings.get("connections",{}): abort(403)
     peer=catalog.entry(settings,catalog.agents,target)
-    try: return jsonify(a2a_client.send(peer,message))
-    except a2a_client.AgentError as error: return jsonify(message=str(error),code=error.code),502
+    try:
+        if waiting: result=a2a_client.check(peer,known["task_id"])
+        else:
+            result=a2a_client.send(peer,message,context=known.get("context_id"),
+                                   task=known.get("task_id") if known.get("state")=="input-required" else None,attachments=attachments)
+    except a2a_client.AgentError as error:
+        if error.code in ("rejected","unknown-task"):
+            # The remote conversation ended. Start a new one next time.
+            with db() as c: c.execute("DELETE FROM agent_task WHERE session_id=%s AND connection_id=%s",(run["sid"],target))
+        return jsonify(message=str(error),code=error.code),502
+    state=result["state"]
+    task=result.pop("task",None)
+    if state not in (*a2a_client.OPEN,"input-required"): task=None
+    context=result.pop("context",None) or known.get("context_id")
+    with db() as c:
+        c.execute("""INSERT INTO agent_task(session_id,connection_id,context_id,task_id,state) VALUES (%s,%s,%s,%s,%s)
+            ON CONFLICT(session_id,connection_id) DO UPDATE SET context_id=excluded.context_id,task_id=excluded.task_id,
+                state=excluded.state,updated_at=clock_timestamp()""",(run["sid"],target,context,task,state if task else None))
+    if not result.get("files"): result.pop("files",None)
+    if waiting and not checking and state not in a2a_client.OPEN: result["note"]="This is the result of the earlier task. The new message was not sent."
+    if attachments: result["sent_files"]=selected
+    return jsonify({**result,"label":peer.get("label",target),"pending":bool(task) and state in a2a_client.OPEN})
+
+
+def agent_files(c,rid,run,wanted,names_only=False):
+    """Only files that the user mentioned with @ in this run may leave the workspace."""
+    if not wanted: return [],[]
+    texts=[run["prompt"],*(row["text"] for row in c.execute("SELECT text FROM run_rpc_input WHERE run_id=%s AND text IS NOT NULL",(rid,)))]
+    allowed=set().union(*(run_files.mentioned(text) for text in texts))
+    # A mentioned folder includes its files.
+    rows={row["path"]:row for row in c.execute("SELECT path,blob,size_bytes FROM run_input_file WHERE run_id=%s AND blob IS NOT NULL",(rid,))
+          if allowed & {"/".join(row["path"].split("/")[:n]) for n in range(1,row["path"].count("/")+2)}}
+    if wanted=="mentioned": wanted=sorted(rows)
+    if not isinstance(wanted,list) or any(not isinstance(path,str) for path in wanted): abort(400)
+    for path in wanted:
+        if path not in rows: raise ValueError(tr("Agents can only receive files that the user mentioned with @: {path}").format(path=path[:200]))
+    if names_only: return wanted,[]
+    if len(wanted)>10 or sum(rows[path]["size_bytes"] for path in wanted)>5*1024*1024:
+        raise ValueError(tr("Send at most 10 files and 5 MiB to an agent."))
+    result=[]
+    for path in wanted:
+        source,_=blobs.open_blob(run["storage_id"],rows[path]["blob"])
+        with source:
+            result.append((path.rsplit("/",1)[-1],mimetypes.guess_type(path)[0] or "application/octet-stream",base64.b64encode(source.read()).decode()))
+    return wanted,result
 
 
 def wrap_up(body, remaining):
@@ -494,6 +570,7 @@ def init_app(app):
     app.get("/internal/<uuid:pid>/probe")(probe_config)
     app.post("/internal/<uuid:pid>/probe")(probe_tools)
     app.post("/internal/<uuid:rid>/mcp-permission")(mcp_permission)
+    app.get("/internal/<uuid:rid>/skill-files/<digest>")(skill_bundle)
     app.route("/internal/<uuid:rid>/preview",methods=["PUT","DELETE"])(stage_preview)
     app.get("/internal/<uuid:rid>/input")(job_input)
     app.post("/internal/<uuid:rid>/phase")(worker_phase)

@@ -41,10 +41,12 @@ def run_file_details(rid):
         previews=preview_items(run,preview_rows)
         store=accessible_storage(c,run["storage_id"])
         restore=run_revert.plan(c,rid,run["storage_id"]) if store["role"] in EDITORS and outputs else []
+        skills=c.execute("SELECT tool_settings->'skill_snapshot' AS s FROM analysis_run WHERE id=%s",(rid,)).fetchone()["s"] or []
+        used={row["name"] for row in c.execute("SELECT name FROM skill_use WHERE run_id=%s",(rid,))}
         record_workspace_access(c,store)
     result={key:request.args.get(key,type=int) for key in ("restored","skipped")} if "restored" in request.args else None
     return render_template("run_files.html",run=run,baseline=baseline,inputs=inputs,outputs=outputs,previews=previews,
-                           restore=restore,restore_result=result)
+                           restore=restore,restore_result=result,run_skills=skills,used_skills=used)
 
 
 def restore_run_files(rid):

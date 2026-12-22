@@ -39,7 +39,7 @@ def visible_tools(result,server):
     return result
 
 
-def relay(peer,rid,server):
+def relay(peer,rid,server,renew=None):
     message=None
     if request.method=="POST":
         message,answer=refuse(rid,server)
@@ -51,9 +51,15 @@ def relay(peer,rid,server):
     if "Mcp-Session-Id" in request.headers:
         try: headers["Mcp-Session-Id"]=signer.loads(request.headers["Mcp-Session-Id"])
         except BadSignature: abort(404)
+    def send():
+        return endpoint_request(peer,request.method,peer["config"]["url"],headers=headers,
+                                data=json.dumps(message).encode() if request.method=="POST" else None,stream=True,timeout=(5,90))
     try:
-        upstream=endpoint_request(peer,request.method,peer["config"]["url"],headers=headers,
-                                  data=json.dumps(message).encode() if request.method=="POST" else None,stream=True,timeout=(5,90))
+        upstream=send()
+        if upstream.status_code==401 and renew and (fresh:=renew(peer["access"])):
+            upstream.close()
+            headers["Authorization"]="Bearer "+fresh
+            upstream=send()
     except requests.RequestException: abort(502)
     content_type=upstream.headers.get("Content-Type","application/json")
     if 300<=upstream.status_code<400:

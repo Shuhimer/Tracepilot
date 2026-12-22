@@ -1,6 +1,6 @@
 from . import git_review
 from . import account_status, project_team
-from . import library, git_mirror
+from . import library, git_mirror, skill_library
 from .i18n import tr, init_app
 from . import (
     active_jobs, admin_routes, artifact_routes, audit_history, branches, chat_actions_routes,
@@ -39,6 +39,7 @@ audit_history.init_app(app, db)
 active_jobs.init_app(app, db)
 account_status.init_app(app)
 library.init_app(app)
+skill_library.init_app(app)
 project_team.init_app(app)
 git_mirror.init_app(app)
 git_review.init_app(app)

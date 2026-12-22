@@ -1,5 +1,6 @@
 from .i18n import tr
-from . import catalog, connections, mcp_http, mcp_sse, mcp_tools, user_skills, operations
+from .authorization import permits, visible_stores
+from . import a2a_client, catalog, connections, mcp_http, mcp_oauth, mcp_sse, mcp_tools, skill_files, skill_library, user_skills, operations
 from .db import db
 from uuid import UUID
 from psycopg.types.json import Jsonb
@@ -33,7 +34,11 @@ def test_connection(scope):
     tools=None
     queued=kind=="servers" and not config["config"].get("url")
     if not queued:
-        if kind=="servers":
+        if kind=="servers" and mcp_oauth.uses_oauth(config):
+            try: mcp_oauth.discover({**config,"personal":owner is not None})
+            except mcp_oauth.LoginError as error: ok,message=False,str(error)
+            else: ok,message=True,""
+        elif kind=="servers":
             transport=mcp_sse if config["config"]["type"]=="sse" else mcp_http
             ok,message,tools=transport.probe(config,owner is not None)
         else: ok,message=connections.test_http(kind,config,owner is not None)
@@ -48,6 +53,16 @@ def test_connection(scope):
         row=c.execute("""INSERT INTO connection_probe(actor,scope,kind,config,status,tools) VALUES (%s,%s,%s,%s,%s,%s)
             RETURNING id,status,jsonb_array_length(tools) AS tools""",(g.owner,scope,kind,Jsonb(config),"queued" if queued else "passed",Jsonb(tools) if tools is not None else None)).fetchone()
     return jsonify(row)
+
+
+def agent_card(scope):
+    owner=connection_owner(scope)
+    address=request.form.get("address","").strip()
+    try:
+        connections.origin(address)
+        return jsonify(a2a_client.read_card({"personal":owner is not None},address))
+    except ValueError: return jsonify(message=tr('Enter an HTTP or HTTPS endpoint without embedded credentials or a fragment.')),400
+    except a2a_client.AgentError as error: return jsonify(message=str(error)),422
 
 
 def probe_status(scope,pid):
@@ -102,17 +117,22 @@ def manage_connections(scope):
                     if not proof or not connections.same_config(config,proof["config"]):
                         abort(400,description=tr('The connection test expired or the settings changed. Test again.'))
                     tools=proof["tools"]
+                description=request.form.get("description",old["description"] if old else "").strip()
+                if len(description)>300 or "\0" in description: abort(400)
                 default=owner is None and kind=="models" and bool(request.form.get("is_default"))
                 new_chats=kind!="models" and bool(request.form.get("new_chats"))
                 if default and kind=="models":
                     c.execute("UPDATE runtime_connection SET is_default=false WHERE kind='models' AND is_default")
                 if old:
-                    c.execute("UPDATE runtime_connection SET label=%s,config=%s,is_default=%s,new_chats=%s WHERE id=%s",(label,Jsonb(config),default,new_chats,key))
+                    c.execute("UPDATE runtime_connection SET label=%s,config=%s,is_default=%s,new_chats=%s,description=%s WHERE id=%s",(label,Jsonb(config),default,new_chats,description,key))
+                    if mcp_oauth.moved(config,old["config"]): mcp_oauth.forget(c,key)
+                    if kind=="agents" and config["url"]!=old["config"]["url"]:
+                        c.execute("DELETE FROM agent_task WHERE connection_id=%s",(key,))
                     mcp_tools.save_permissions(c,key,request.form)
                     if tools is not None: mcp_tools.record(c,key,tools)
                 else:
-                    key=c.execute("""INSERT INTO runtime_connection(owner_id,kind,label,config,is_default,new_chats)
-                        VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",(owner,kind,label,Jsonb(config),default,new_chats)).fetchone()["id"]
+                    key=c.execute("""INSERT INTO runtime_connection(owner_id,kind,label,config,is_default,new_chats,description)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",(owner,kind,label,Jsonb(config),default,new_chats,description)).fetchone()["id"]
                     if tools is not None: mcp_tools.record(c,key,tools)
                     chat=suggested_chat(c,owner,request.args.get("source_run",type=UUID)) if owner else None
                     if chat and kind!="models":
@@ -128,6 +148,11 @@ def manage_connections(scope):
         _, connection_defaults = catalog.available(c, g.owner)
         key=request.args.get("edit") or request.args.get("remove")
         row=connection_row(c,key,owner) if key else None
+        offered=c.execute("""SELECT id,label,description,kind FROM runtime_connection WHERE owner_id IS NULL
+            AND kind IN ('servers','agents') ORDER BY kind DESC,label""").fetchall() if owner else []
+        allowed=catalog.organization_resources(c,g.owner)
+        offered=[row for row in offered if row["kind"] not in allowed or row["id"] in allowed[row["kind"]]]
+        logins=mcp_oauth.states(c,g.owner)
         tools=mcp_tools.rows(c,row["id"]) if row and row["kind"]=="servers" else []
         values={}
         source_chat=None
@@ -142,14 +167,24 @@ def manage_connections(scope):
     kind=row["kind"] if row else request.args.get("new","models")
     if kind not in ("models","agents","servers"): abort(404)
     notice={"created":tr('Connection added.'),"saved":tr('Changes saved.'),"deleted":tr('Connection deleted.')}.get(request.args.get("notice"))
-    return render_template("connections.html",scope=scope,entries=rows,tools=tools,source_chat=source_chat,group=group,mode=mode,kind=kind,row=row,
+    notice=notice or {"connected":tr('Signed in. The connection is ready to use.'),"declined":tr('Sign-in was not completed.'),
+        "failed":tr('The sign-in server did not accept the request. Try again.'),
+        "disconnected":tr('Signed out of the connection.')}.get(request.args.get("login"))
+    return render_template("connections.html",scope=scope,offered=offered,logins=logins,redirect_uri=mcp_oauth.redirect_uri(),entries=rows,tools=tools,source_chat=source_chat,group=group,mode=mode,kind=kind,row=row,
                            shared_default_model=connection_defaults["model"], values=values,arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
 
 
 def manage_skills():
     with db() as c:
         if request.method=="GET":
-            return render_template("skills.html",skills=user_skills.entries(c,g.owner))
+            skills=user_skills.entries(c,g.owner)
+            skill_library.add_updates(c,skills)
+            for skill in skills:
+                skill["files"]=skill_files.listing(c,skill["bundle"])
+                skill["trials"]=c.execute("""SELECT id,prompt,created_at,revision=%s AS current FROM skill_trial
+                    WHERE owner_id=%s AND name=%s ORDER BY created_at DESC LIMIT 5""",
+                    ("" if skill["builtin"] else user_skills.revision(skill),g.owner,skill["name"])).fetchall()
+            return render_template("skills.html",skills=skills,stores=[store for store in visible_stores(c) if permits(store["role"],"analyze")])
 
         action=request.form.get("action")
         name=request.form.get("name")
@@ -162,21 +197,26 @@ def manage_skills():
             if builtin:
                 abort(409,description=tr('A skill with this name already exists.'))
             draft=request.form.get("draft")=="1"
+            title=user_skills.display_title(request.form.get("title"))
+            if title is None: abort(400,description=tr('Enter a display name of at most 60 characters.'))
             if draft and request.form.get("replace"):
-                saved=c.execute("""SELECT description,body FROM personal_skill
+                saved=c.execute("""SELECT title,description,body,bundle FROM personal_skill
                     WHERE owner_id=%s AND name=%s FOR UPDATE""",(g.owner,name)).fetchone()
                 if not saved or user_skills.revision(saved)!=request.form["replace"]:
                     abort(409,description=tr('This skill changed after the draft was shown. Reload the chat and compare again.'))
                 c.execute("UPDATE personal_skill SET description=%s,body=%s,enabled=true WHERE owner_id=%s AND name=%s",
                           (skill["description"],skill["body"],g.owner,name))
             elif request.form.get("edit")=="1" and not draft:
-                updated=c.execute("""UPDATE personal_skill SET description=%s,body=%s WHERE owner_id=%s AND name=%s
-                    RETURNING name""",(skill["description"],skill["body"],g.owner,name)).fetchone()
-                if not updated: abort(404)
+                saved=c.execute("SELECT title,bundle FROM personal_skill WHERE owner_id=%s AND name=%s FOR UPDATE",(g.owner,name)).fetchone()
+                if not saved: abort(404)
+                bundle=skill_files.from_uploads(c,request.files.getlist("files"),saved["bundle"],request.form.getlist("remove_file"))
+                c.execute("""UPDATE personal_skill SET title=%s,description=%s,body=%s,bundle=%s WHERE owner_id=%s AND name=%s""",
+                    (title if "title" in request.form else saved["title"],skill["description"],skill["body"],bundle,g.owner,name))
             else:
-                created=c.execute("""INSERT INTO personal_skill(owner_id,name,description,body)
-                    VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING name""",
-                    (g.owner,name,skill["description"],skill["body"])).fetchone()
+                created=c.execute("""INSERT INTO personal_skill(owner_id,name,title,description,body,bundle)
+                    VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING name""",
+                    (g.owner,name,title,skill["description"],skill["body"],
+                     skill_files.from_uploads(c,request.files.getlist("files")))).fetchone()
                 if not created: abort(409,description=tr('A skill with this name already exists.'))
             if draft and request.form.get("source_session"):
                 try: sid=UUID(request.form["source_session"])
@@ -188,6 +228,8 @@ def manage_skills():
                     WHERE id=%s AND owner_id=%s AND expires_at>now() RETURNING id""",(name,name,sid,g.owner)).fetchone():
                     abort(404)
                 return redirect(url_for("conversation",sid=sid))
+        elif action=="update":
+            skill_library.update_copy(c,name,request.form["release"],request.form["digest"])
         elif action=="toggle":
             enabled=request.form.get("enabled")=="1"
             if builtin:
@@ -206,6 +248,7 @@ def manage_skills():
 
 def init_app(app):
     app.post("/settings/connections/<scope>/test")(test_connection)
+    app.post("/settings/connections/<scope>/agent-card")(agent_card)
     app.get("/settings/connections/<scope>/test/<uuid:pid>")(probe_status)
     app.route("/settings/connections/<scope>",methods=["GET","POST"])(manage_connections)
     app.route("/settings/skills",methods=["GET","POST"])(manage_skills)

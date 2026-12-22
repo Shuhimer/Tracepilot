@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Skill trial') }}{% endblock %}
+{% block body %}<div class="connections skills-page">{% if running %}<meta http-equiv="refresh" content="5">{% endif %}
+<h1>{{ tr('Skill trial') }} · {{trial.name}}</h1><p><a href="{{url_for('manage_skills')}}">{{ tr('My skills') }}</a></p>
+<pre>{{trial.prompt}}</pre>{% from 'trial_sides.html' import trial_sides with context %}{{ trial_sides(sides) }}
+{% if running %}<p role="status">{{ tr('Both runs share the workspace queue. This page refreshes until they finish.') }}</p>{% else %}<p>{{ tr('You can attach this result when you submit the skill for review.') }}</p>{% endif %}
+</div>{% endblock %}

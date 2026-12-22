@@ -29,8 +29,8 @@ def main():
         labels,_=catalog.available(c,"bob",sid)
         agents={k:v for k,v in labels["agent_names"].items() if k.startswith("project-")}
         assert set(agents.values())=={"planner","reviewer"}
-        release=c.execute("""INSERT INTO skill_release(author,name,description,body,state)
-            VALUES ('alice','weekly','Reports','Write a report','approved') RETURNING id""").fetchone()["id"]
+        release=c.execute("""INSERT INTO skill_release(author,name,description,body,state,version)
+            VALUES ('alice','weekly','Reports','Write a report','approved',1) RETURNING id""").fetchone()["id"]
     assert post(team,{"action":"pin","id":str(release)}).status_code==303
     assert post(team,{"action":"install","id":str(release)},"bob").status_code==303
     path=post("/sessions",{"storage":sid},"bob").location
@@ -50,7 +50,7 @@ def main():
     with patch("service.connections.post",return_value=result) as send:
         response=client.post(endpoint,json=payload,headers=headers)
         assert response.status_code==200 and response.json["text"]=="ok"
-        assert send.call_args.kwargs["json"]["messages"][0]["content"]=="Plan tasks"
+        assert send.call_args.kwargs["json"]["messages"][0]["content"].startswith("Plan tasks\n")
     with db() as c:
         assert c.execute("SELECT output_tokens FROM model_call_usage WHERE run_id=%s",(rid,)).fetchone()["output_tokens"]==2
     assert post(team,{"action":"remove","id":payload["agent"]}).status_code==303
