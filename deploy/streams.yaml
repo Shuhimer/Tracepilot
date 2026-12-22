@@ -1,0 +1,45 @@
+# Applied by scripts/launch.py when event_streams is set. Serves only /api/v1/streams.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: streams, namespace: analysis}
+spec:
+  replicas: 1
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector: {matchLabels: {app: analysis-streams}}
+  template:
+    metadata: {labels: {app: analysis-streams}}
+    spec:
+      automountServiceAccountToken: false
+      # Longer than preStop plus graceful_timeout in service/stream_server.py.
+      terminationGracePeriodSeconds: 40
+      initContainers:
+      - name: migrate
+        image: analysis-web:release
+        command: [python, -m, service.migrate]
+        env:
+        - name: DATABASE_URL
+          valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
+      containers:
+      - name: streams
+        image: analysis-web:release
+        command: [gunicorn, -c, "python:service.stream_server", "service.app:app"]
+        envFrom: [{secretRef: {name: analysis-config}}]
+        env:
+        - name: DATABASE_URL
+          valueFrom: {secretKeyRef: {name: analysis-config, key: DATABASE_URL}}
+        - {name: TRACEPILOT_API_STREAMS, value: "300"}
+        ports: [{containerPort: 8080}]
+        startupProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 3, failureThreshold: 40}
+        readinessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 5, timeoutSeconds: 5}
+        livenessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+        lifecycle: {preStop: {exec: {command: [sleep, "10"]}}}
+        # 1,000 open streams used about 120 MiB in a test.
+        resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 512Mi}}
+        securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: streams, namespace: analysis}
+spec:
+  selector: {app: analysis-streams}
+  ports: [{port: 8080, targetPort: 8080}]

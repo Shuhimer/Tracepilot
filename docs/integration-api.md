@@ -37,7 +37,9 @@ By default tokens work only on read routes. Expired and revoked tokens return 40
 
 The single-run GET adds `wait_reason`, `cancel_requested` and stage flags. A queued request may be waiting for a workspace, runtime capacity or an individual, workspace or organization quota. Budget warnings alone do not block work.
 
-A personal token can also GET `/api/v1/runs/{run_id}/events`. Consume the `text/event-stream` response as status snapshots. The service sends a `status` event immediately and when a stage changes. No prompt, tool output or answer is sent. Streams end on completion or after about eight seconds. Reconnect after two seconds while the run is active. Stop on a terminal state or access error. For many simultaneous clients prefer periodic status GETs to occupying web workers.
+A personal token can also GET `/api/v1/runs/{run_id}/events`. Consume the `text/event-stream` response as status snapshots. The service sends a `status` event immediately and when a stage changes. No prompt, tool output or answer is sent. Streams end on completion or after about eight seconds. While the run is active, reconnect after the time in `retry` (2 to 5 seconds). Stop on a terminal state or access error.
+
+These streams occupy web threads, so few can be open at once. For many clients, set up a [stream server](install-minio.md) and use `/api/v1/streams/runs/{run_id}`. It sends the same events and stays open for up to ten minutes, with a keepalive comment about every 15 seconds. The path also works without a stream server, with the limits of the web process, so a client can always use it. A stream ends within a few seconds after its token is revoked or its owner loses access, and within about 30 seconds after the account is disabled.
 
 ## Optional API actions
 
@@ -73,7 +75,7 @@ One token with the create chats, run and answer permissions covers the whole exc
 
 ### Request limits
 
-Each token can make 120 requests a minute. Beyond that the API returns 429 with `Retry-After`. Change the limit with `TRACEPILOT_API_REQUESTS_PER_MINUTE` in the web environment. A token can hold two event streams and each web process `TRACEPILOT_API_STREAMS` (default 3). Further streams return 429, so poll the status instead.
+Each token can make 120 requests a minute. Beyond that the API returns 429 with `Retry-After`. Change the limit with `TRACEPILOT_API_REQUESTS_PER_MINUTE` in the web environment. A token can hold two event streams and each web process `TRACEPILOT_API_STREAMS` (default 3). A stream server allows the number in `event_streams` and 50 for each token (`TRACEPILOT_API_STREAMS_PER_TOKEN`). Further streams return 429, so poll the status instead. Opening a stream counts as a request.
 
 ## Per-user webhook subscriptions
 

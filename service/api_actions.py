@@ -1,23 +1,16 @@
-"""Opt-in actions on one workspace and bounded status streams."""
-from collections import Counter
-import json
+"""Opt-in actions on one workspace."""
 import os
-import re
-from threading import Lock
-import time
 from uuid import UUID, uuid4
 
-from flask import Response, abort, current_app, g, jsonify, request, stream_with_context
+from flask import abort, current_app, g, jsonify, request
 from psycopg.errors import InvalidParameterValue, RaiseException
 from psycopg.types.json import Jsonb
-from werkzeug.exceptions import HTTPException, TooManyRequests
 
-from . import blobs, mcp_oauth, personal_tokens, run_rpc, schedules, system_settings
+from . import blobs, event_streams, mcp_oauth, personal_tokens, run_rpc, schedules, system_settings
 from .authorization import accessible_storage, audit, writable
 from .db import db
 from .file_limits import FILE_LIMIT, IO_CHUNK
 from .files_routes import check_destination, valid_path
-from .site_identity import ProviderUnavailable
 
 
 def scope():
@@ -47,50 +40,33 @@ def payload(*fields):
         abort(400)
 
 
-def status(c, rid, storage):
+def statuses(c, wanted):
+    """Statuses for (run, owner, workspace) entries by their index. Runs that an owner may not read are left out."""
     capacity = system_settings.current_settings(c)["max_runtimes"]
-    row = c.execute("""SELECT r.id,r.session_id,r.status,r.cancel_requested,
+    rows = c.execute("""WITH busy AS MATERIALIZED (SELECT (SELECT count(*) FROM analysis_run WHERE status='running')+
+             (SELECT count(*) FROM connection_probe WHERE status='running' AND kind IN ('runtime','servers')) AS runtimes)
+        SELECT w.position,r.id,r.session_id,r.status,r.cancel_requested,
             CASE WHEN r.status='queued' THEN coalesce(usage_block_reason(a.owner_id,r.storage_id),CASE
             WHEN EXISTS (SELECT FROM analysis_run b WHERE b.storage_id=r.storage_id AND b.status='running')
                 THEN 'workspace_busy'
             WHEN %s=0 THEN 'runtimes_paused'
-            WHEN %s<=(SELECT count(*) FROM analysis_run WHERE status='running')+
-             (SELECT count(*) FROM connection_probe WHERE status='running' AND kind IN ('runtime','servers'))
-                THEN 'runtime_capacity'
+            WHEN %s<=(SELECT runtimes FROM busy) THEN 'runtime_capacity'
             ELSE 'awaiting_admission' END) END AS wait_reason,
             r.started_at IS NOT NULL AS started,r.worker_started_at IS NOT NULL AS worker_ready,
             r.execution_started_at IS NOT NULL AS executing,r.finalizing_at IS NOT NULL AS finalizing
-        FROM analysis_run r JOIN authorized_session a ON a.id=r.session_id
-        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now()
-            AND NOT r.inherited AND NOT r.access_revoked AND (%s::uuid IS NULL OR r.storage_id=%s)""",
-        (capacity,capacity,rid,g.owner,storage,storage)).fetchone()
+        FROM unnest(%s::uuid[],%s::text[],%s::uuid[]) WITH ORDINALITY AS w(run,owner,storage,position)
+        JOIN analysis_run r ON r.id=w.run JOIN authorized_session a ON a.id=r.session_id
+        WHERE a.owner_id=w.owner AND a.expires_at>now()
+            AND NOT r.inherited AND NOT r.access_revoked AND (w.storage IS NULL OR r.storage_id=w.storage)""",
+        (capacity,capacity,*(list(column) for column in zip(*wanted)))).fetchall()
+    return {row.pop("position")-1: row for row in rows}
+
+
+def status(c, rid, storage):
+    row = statuses(c, [(rid,g.owner,storage)]).get(0)
     if not row:
         abort(404)
     return row
-
-
-class Streams:
-    """Each open stream occupies a web thread, so leave most threads to the browser."""
-
-    def __init__(self):
-        self.lock = Lock()
-        self.open = Counter()
-
-    def enter(self, token):
-        value = os.getenv("TRACEPILOT_API_STREAMS", "")
-        limit = int(value) if re.fullmatch(r"[1-9][0-9]{0,3}", value) else 3
-        with self.lock:
-            if self.open.total() >= limit or self.open[token] >= 2:
-                raise TooManyRequests(retry_after=5)
-            self.open[token] += 1
-
-    def leave(self, token):
-        with self.lock:
-            self.open[token] -= 1
-            self.open += Counter()
-
-
-streams = Streams()
 
 
 def outcome(c, rid, storage, replay):
@@ -229,7 +205,9 @@ def init_app(app):
             raise
         return jsonify(path=path,size_bytes=size),201
 
+    # The installer can send the second path to a separate stream server.
     @app.get("/api/v1/runs/<uuid:rid>/events")
+    @app.get("/api/v1/streams/runs/<uuid:rid>")
     def api_run_events(rid):
         if not personal_tokens.enabled():
             abort(404)
@@ -237,34 +215,4 @@ def init_app(app):
             abort(403)
         with db() as c:
             initial = status(c,rid,g.token_storage)
-        token = g.token_id
-        streams.enter(token)
-
-        @stream_with_context
-        def events():
-            # Short streams avoid monopolizing a synchronous web worker. Reconnect
-            # for a fresh snapshot while active. Never stream raw chat output.
-            previous = None
-            row = initial
-            for index in range(5):
-                if index:
-                    time.sleep(2)
-                    try:
-                        if not personal_tokens.active(g.owner):
-                            return
-                        with db() as c:
-                            recheck(c)
-                            row = status(c,rid,g.token_storage)
-                    except (HTTPException,ProviderUnavailable):
-                        return
-                if row!=previous:
-                    yield "retry: 2000\nevent: status\ndata: "+json.dumps(row, default=str)+"\n\n"
-                    previous = row
-                else:
-                    yield ": keepalive\n\n"
-                if row["status"] not in ("running","queued"):
-                    return
-        response = Response(events(),mimetype="text/event-stream",headers={"X-Accel-Buffering":"no"})
-        # Runs even when the client leaves before the first event.
-        response.call_on_close(lambda: streams.leave(token))
-        return response
+        return event_streams.respond(rid,g.owner,g.token_storage,g.token_id,initial)

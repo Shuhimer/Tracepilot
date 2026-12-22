@@ -23,4 +23,4 @@ done
 if [ -z "${S3_BUCKET:-}" ]; then
     k auth can-i create persistentvolumeclaims -n analysis-runs --as=system:serviceaccount:analysis:controller
 fi
-k apply --dry-run=server -f deploy/service.yaml
+k apply --dry-run=server -f deploy/service.yaml -f deploy/streams.yaml

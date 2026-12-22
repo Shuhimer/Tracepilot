@@ -69,6 +69,8 @@ PATHS = {
     "/runs/{rid}": {"get": operation("One run with its progress", {"allOf": [ref("Run"), ref("RunStatus")]})},
     "/runs/{rid}/answer": {"get": operation("Answer of a run", ref("Answer"), scope="answers")},
     "/runs/{rid}/events": {"get": operation("Status changes for about 8 seconds", TEXT, media="text/event-stream")},
+    "/streams/runs/{rid}": {"get": operation("Status changes for up to 10 minutes with a stream server, otherwise about 8 seconds",
+                                             TEXT, media="text/event-stream")},
     "/runs/{rid}/cancel": {"post": operation("Request cancellation", ref("RunStatus"), scope="run")},
     "/runs/{rid}/files": {"get": operation("Output files", items(ref("File"), "next_after"), scope="files", query=(LIMIT, ("after", TEXT)))},
     "/runs/{rid}/files/download": {"get": operation("Download an output file", {"type": "string", "format": "binary"}, scope="files",

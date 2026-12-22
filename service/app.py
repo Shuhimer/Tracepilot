@@ -1,5 +1,5 @@
 from . import git_review, quality, rating_files
-from . import account_status, project_team
+from . import account_status, event_streams, project_team
 from . import library, git_mirror, skill_library
 from .i18n import tr, init_app
 from . import (
@@ -58,6 +58,8 @@ runtime_profiles.init_app(app, db)
 
 @app.before_request
 def authenticate():
+    if event_streams.dedicated() and request.endpoint not in {"health", "api_run_events"}:
+        abort(404)
     if request.endpoint in {"health", "static", "locale_script", "auth_login", "auth_callback"}:
         return
     if request.path.startswith("/internal/"):

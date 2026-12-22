@@ -258,6 +258,38 @@ class InstallerConfiguration(unittest.TestCase):
         self.assertIn("/api/v1", {p["path"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]})
 
 
+    def test_stream_server(self):
+        config = self.config()
+        for value in (-1, 1001, True, "300"):
+            config["event_streams"] = value
+            with self.assertRaisesRegex(ValueError, "event_streams"):
+                launch.validate(config)
+        config["event_streams"] = 500
+        with self.assertRaisesRegex(ValueError, "requires"):
+            launch.validate(config)
+        config["env"].update(TRACEPILOT_INTEGRATION_API="true", TRACEPILOT_PERSONAL_TOKENS="true")
+        config["database_secret"] = {"name": "database", "key": "url"}
+        del config["env"]["DATABASE_URL"]
+        launch.validate(config)
+        paths = {p["path"]: p["backend"]["service"]["name"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]}
+        self.assertEqual((paths["/api/v1/streams"], paths["/api/v1"]), ("streams", "web"))
+        text = launch.service_manifests(config)
+        self.assertNotIn("key: DATABASE_URL", text)
+        documents = [d for d in yaml.safe_load_all(text) if d]
+        pod, = [d["spec"]["template"] for d in documents if d["kind"] == "Deployment" and d["metadata"]["name"] == "streams"]
+        self.assertIn("tracepilot-config", pod["metadata"]["annotations"])
+        # Run pods may reach only the web service.
+        self.assertNotEqual(pod["metadata"]["labels"]["app"], "analysis-web")
+        container, = pod["spec"]["containers"]
+        self.assertEqual(container["image"], config["web_image"])
+        self.assertIn({"name": "TRACEPILOT_API_STREAMS", "value": "500"}, container["env"])
+        wait = int(container["lifecycle"]["preStop"]["exec"]["command"][1])
+        graceful = int(re.search(r"^graceful_timeout = (\d+)$", Path("service/stream_server.py").read_text(), re.M)[1])
+        self.assertGreater(pod["spec"]["terminationGracePeriodSeconds"], wait + graceful)
+        del config["event_streams"]
+        self.assertNotIn("streams", launch.service_manifests(config))
+        self.assertNotIn("/api/v1/streams", {p["path"] for p in launch.ingress(config)["spec"]["rules"][0]["http"]["paths"]})
+
     def test_service_manifests(self):
         config = self.config()
         for replicas, budgets in ((None, 0), (3, 1)):

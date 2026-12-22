@@ -69,6 +69,11 @@ def validate(config):
     replicas = config.get("web_replicas", 1)
     if type(replicas) is not int or not 1 <= replicas <= 20:
         raise ValueError("web_replicas must be a whole number from 1 to 20.")
+    streams = config.get("event_streams", 0)
+    if type(streams) is not int or not 0 <= streams <= 1000:
+        raise ValueError("event_streams must be a whole number from 0 to 1000.")
+    if streams and not all(str(env.get(key, "")).lower() in ("1", "true") for key in ("TRACEPILOT_INTEGRATION_API", "TRACEPILOT_PERSONAL_TOKENS")):
+        raise ValueError("event_streams requires TRACEPILOT_INTEGRATION_API and TRACEPILOT_PERSONAL_TOKENS.")
     identity_provider = env.get("TRACEPILOT_IDENTITY_PROVIDER", "")
     external_identity = isinstance(identity_provider, str) and bool(identity_provider.strip())
     database_secret = config.get("database_secret")
@@ -153,6 +158,10 @@ def ingress(config):
         public.append("/api/v1")
     paths = [{"path": path, "pathType": "Exact" if path == "/" else "Prefix",
               "backend": {"service": {"name": "web", "port": {"number": 8080}}}} for path in public]
+    if config.get("event_streams"):
+        # The longest matching prefix wins over /api/v1.
+        paths.append({"path": "/api/v1/streams", "pathType": "Prefix",
+                      "backend": {"service": {"name": "streams", "port": {"number": 8080}}}})
     return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",
             "metadata": {"name": "tracepilot", "namespace": "analysis",
                          "annotations":{"nginx.ingress.kubernetes.io/proxy-body-size":"1025m",
@@ -306,12 +315,19 @@ def service_manifests(config):
     """Render deploy/service.yaml for this configuration."""
     env = config["env"]
     manifests = (DEPLOY / "service.yaml").read_text()
+    references = 3
+    if config.get("event_streams"):
+        streams, limit = (DEPLOY / "streams.yaml").read_text(), '{name: TRACEPILOT_API_STREAMS, value: "300"}'
+        if streams.count(limit) != 1:
+            raise ValueError("Expected one stream limit in stream manifest.")
+        manifests += "---\n" + streams.replace(limit, limit.replace("300", str(config["event_streams"])))
+        references = 5
     manifests = manifests.replace("image: analysis-web:release", "image: " + json.dumps(config["web_image"]))
     reference = config.get("database_secret", {"name": "analysis-config", "key": "DATABASE_URL"})
     old_ref = "{name: analysis-config, key: DATABASE_URL}"
     new_ref = "{name: " + json.dumps(reference["name"]) + ", key: " + json.dumps(reference["key"]) + "}"
-    if manifests.count(old_ref) != 3:
-        raise ValueError("Expected three DATABASE_URL Secret references in service manifest.")
+    if manifests.count(old_ref) != references:
+        raise ValueError(f"Expected {references} DATABASE_URL Secret references in service manifest.")
     manifests = manifests.replace(old_ref, new_ref)
     revision = hashlib.sha256(json.dumps({"env": env, "database_secret": reference}, sort_keys=True).encode()).hexdigest()
     manifests = manifests.replace("    metadata: {labels:", '    metadata: {annotations: {tracepilot-config: "' + revision + '"}, labels:')
@@ -367,7 +383,7 @@ def launch(action, config, run_timeout=None):
             raise ValueError("Failed to apply the analysis-config Secret. Check deployment account permissions and field ownership.")
         k("apply", "-f", "-", input=manifests, text=True)
         k("apply", "-f", "-", input=json.dumps(ingress(config)), text=True)
-    for name in ("web", "controller"):
+    for name in ("web", "controller", *(("streams",) if config.get("event_streams") else ())):
         k("-n", "analysis", "rollout", "status", "deployment/" + name, "--timeout=300s")
     k("-n", "analysis", "get", "ingress", "tracepilot")
     print("Deployment status verified. Access URL:", env["PUBLIC_ORIGIN"])

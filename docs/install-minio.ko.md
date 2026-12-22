@@ -87,6 +87,8 @@ PVC 구성에서는 `launch.py deploy`를 나중에 실행하지 않는다. 이 
 
 **웹 복제본**. 설정 파일 최상위에 `"web_replicas": 2`를 추가하고 `python3 scripts/launch.py deploy`를 실행하세요(기본 1, 최대 20). 2 이상이면 노드 점검 중에도 웹이 남도록 PodDisruptionBudget을 함께 적용합니다. 배포할 때는 새 Pod가 준비된 뒤 이전 Pod가 멈추고, 처리 중인 요청은 60초까지 마칩니다. 브라우저 업로드는 새 Pod에서 이어지고, 파일 하나의 다운로드는 끊겨도 이어 받을 수 있습니다. 더 오래 걸리는 ZIP 다운로드와 API 업로드는 처음부터 다시 해야 합니다. 파일을 ReadWriteOnce PVC에 두면 복제본을 1로 유지하세요. [service.yaml](../deploy/service.yaml)의 CPU와 메모리는 시작값이므로 실제 부하에 맞추세요.
 
+**스트림 서버(선택)**. 많은 프로그램이 API로 실행 상태를 받는다면 설정 파일 최상위에 `"event_streams": 300`을 추가하고 다시 배포한다. 값은 동시에 열 수 있는 스트림 수(최대 1000)이며, API와 개인 토큰을 켜야 한다. [streams.yaml](../deploy/streams.yaml)을 적용하고 `/api/v1/streams`를 연결하므로 스트림이 웹 스레드를 차지하지 않는다. 모든 스트림은 2초마다 한 번의 상태 조회를 함께 쓴다. 시험에서 스트림 1,000개는 메모리를 약 120 MiB 사용했다. 교체 배포 중에는 열린 스트림이 끝나고 클라이언트가 다시 연결한다. 제거하려면 설정을 지우고 다시 배포한 뒤 `kubectl -n analysis delete deployment,service streams`를 실행한다. 별도 프록시를 쓰면 `/api/v1/streams`를 `streams` 서비스로 보내고, 응답 버퍼링을 끄고, 데이터가 없는 시간을 60초 이상 허용한다.
+
 새 한도와 권한 기록 자동 삭제는 기본적으로 꺼져 있습니다. [조직 한도](organization-quotas.ko.md)는 별도 동기화합니다. [API와 웹훅](integration-api.ko.md)은 선택 기능입니다. API를 사용할 때만 웹 환경의 `TRACEPILOT_INTEGRATION_API=true`와 Ingress의 `/api/v1`을 함께 설정하세요. 웹훅은 별도 발송 프로세스가 필요합니다.
 
 계정 상태 연동, API 쓰기, 대용량 입력 지연 전송, Git 변경 제안은 개별적으로 켜야 합니다. 기본값으로 먼저 배포한 뒤 아래 가이드에 따라 필요한 항목만 활성화하세요.
