@@ -34,7 +34,7 @@ def tree(repo, revision):
             continue
         meta, raw=entry.split(b"\t",1)
         mode,kind,oid,size=meta.split()
-        if mode not in (b"100644",b"100755") or kind!=b"blob" or int(size)>1048576:
+        if mode not in (b"100644",b"100755") or kind!=b"blob":
             continue
         try:
             name=raw.decode("utf8")
@@ -99,12 +99,15 @@ def init_app(app):
         with db() as c:
             store=accessible_storage(c,sid,edit=True)
         repo=mirror(sid)
+        if enabled() and not mapped(sid) and not (repo and request.args.get("path")):
+            # A connected repository is part of the workspace, so there is nothing to import.
+            if request.method!="GET":
+                abort(404)
+            return redirect(url_for("files.explore",sid=sid,folder="repo") if repo else url_for("git_connection",sid=sid),303)
         if not repo:
-            if enabled() and request.method=="GET":
-                return redirect(url_for("git_connection",sid=sid),303)
             abort(404)
         revision=git(repo,"rev-parse","--verify","HEAD^{commit}").decode().strip()
-        entries=tree(repo,revision)
+        entries={path:entry for path,entry in tree(repo,revision).items() if entry[1]<=1048576}
         if request.method=="POST":
             if request.form.get("revision")!=revision:
                 abort(409)
@@ -122,6 +125,8 @@ def init_app(app):
                 WHERE storage_id=%s AND path=ANY(%s::text[])""",(sid,visible))}
             if path:
                 if path not in rows:
+                    rows.update({r["path"]:r for r in c.execute("SELECT path,blob,size_bytes FROM workspace_file WHERE storage_id=%s AND path=%s",(sid,path))})
+                if path not in rows or path not in entries:
                     abort(404)
                 diff=compare(sid,repo,path,entries[path],rows[path])
         return render_template("git_files.html",store=store,paths=visible,rows=rows,revision=revision,

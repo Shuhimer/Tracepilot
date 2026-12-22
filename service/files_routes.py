@@ -73,7 +73,28 @@ def explore(sid):
         else: files.append(dict(row,name=name))
     for grant, profile in zip(grants, directory_profiles(grant["member_id"] for grant in grants)):
         grant.update(name=profile.name, department=profile.department)
-    return render_template("files.html",store=store,current=store,grants=grants,shared_chats=shared_chats[:50],chat_more=len(shared_chats)>50,
+    from . import git_mount
+    mount, mounted=git_mount.mounted(store), set()
+    if mount and (query or not folder or prefix.startswith("repo/")):
+        with db() as c:
+            own=git_mount.hidden(c,sid)
+            if query and mount["repo"]:
+                matches=sorted({*matches,*git_mount.search(c,sid,mount["repo"],query,40)})[:40]
+        if not folder:
+            if "repo" not in dirs: mounted.add("repo")
+            dirs.add("repo")
+        elif mount["repo"]:
+            for path,(_,size) in git_mount.entries(mount["repo"],folder).items():
+                name=path[len(prefix):]
+                if size is None and name not in dirs:
+                    dirs.add(name)
+                    mounted.add(name)
+                elif size is not None and path not in own:
+                    files.append({"path":path,"name":name,"size_bytes":size})
+                    mounted.add(name)
+            files.sort(key=lambda item: item["path"])
+    if mount and "repo" not in [row["name"] for row in root_dirs]: root_dirs.append({"name":"repo"})
+    return render_template("files.html",mount=mount,mounted=mounted,store=store,current=store,grants=grants,shared_chats=shared_chats[:50],chat_more=len(shared_chats)>50,
                            chat_query=chat_query,chat_page=chat_page,history=history,folder=folder,prefix=prefix,root_dirs=root_dirs,dirs=sorted(dirs),files=files,query=query,matches=matches)
 
 
@@ -140,9 +161,19 @@ def download(sid):
     path=valid_path(request.args["path"])
     with db() as c:
         store=accessible_storage(c,sid,read_lock=True)
-        response=download_response(sid,workspace_row(c,sid,path),PurePosixPath(path).name)
+        row=workspace_row(c,sid,path)
+        opened=None if row else mounted_file(c,store,path)
+        response=file_response(opened,name=PurePosixPath(path).name) if opened else download_response(sid,row,PurePosixPath(path).name)
         record_workspace_access(c,store)
         return response
+
+
+def mounted_file(c,store,path):
+    """A file of the connected Git repository, as (stream, size)."""
+    from . import git_mount
+    mount=git_mount.mounted(store) if path.startswith("repo/") else None
+    found=mount and mount["repo"] and git_mount.visible(c,store["id"],mount["repo"],path)
+    return (git_mount.Content(mount["repo"],found[0]),found[1]) if found else None
 
 
 @bp.post("/storage/<uuid:sid>/archive")
@@ -159,6 +190,14 @@ def download_archive(sid):
     with db() as c:
         store = accessible_storage(c, sid, read_lock=True)
         manifest = workspace_archive.entries(c, sid, prefix, names)
+        wanted = {prefix + name for name in names if (prefix + name + "/").startswith("repo/")}
+        if wanted:
+            from . import git_mount
+            mount = git_mount.mounted(store)
+            own = git_mount.hidden(c, sid)
+            for path, (oid, size) in (git_mount.entries(mount["repo"], "repo", recursive=True) if mount and mount["repo"] else {}).items():
+                if path not in own and any(path == name or path.startswith(name + "/") for name in wanted):
+                    manifest.append({"member": path[len(prefix):], "blob": None, "legacy_id": None, "size_bytes": size, "git": (mount["repo"], oid)})
         found = set()
         for entry in manifest:
             member = valid_path(entry["member"])
@@ -195,8 +234,10 @@ def image_response(data):
 @bp.get("/storage/<uuid:sid>/image")
 def preview(sid):
     with db() as c:
-        accessible_storage(c,sid,read_lock=True)
-        return file_response(open_workspace_file(c,sid,valid_path(request.args["path"])),image=True)
+        store=accessible_storage(c,sid,read_lock=True)
+        path=valid_path(request.args["path"])
+        row=workspace_row(c,sid,path)
+        return file_response(not row and mounted_file(c,store,path) or open_manifest_file(sid,row),image=True)
 
 
 def referenced_blobs(c,sid):
@@ -396,9 +437,13 @@ def matching_files(c,sid,query):
 @bp.get("/storage/<uuid:sid>/search")
 def search_files(sid):
     with db() as c:
-        accessible_storage(c,sid)
+        store=accessible_storage(c,sid)
         query=request.args.get("q","")[:1024]
-        if request.args.get("folders")!="1": return jsonify(matching_files(c,sid,query))
+        folders=request.args.get("folders")=="1"
+        from . import git_mount
+        mount=git_mount.mounted(store)
+        extra=git_mount.search(c,sid,mount["repo"],query,40,folders) if mount and mount["repo"] else []
+        if not folders: return jsonify(sorted({*matching_files(c,sid,query),*extra})[:40])
         rows=c.execute("""WITH entries AS (
             SELECT path,false AS directory FROM workspace_file WHERE storage_id=%s
             UNION ALL SELECT path,true FROM workspace_folder WHERE storage_id=%s
@@ -408,7 +453,7 @@ def search_files(sid):
                 CASE WHEN n<cardinality(names) OR directory THEN '/' ELSE '' END AS path
             FROM parts CROSS JOIN LATERAL generate_series(1,cardinality(names)) n
         ) SELECT DISTINCT path FROM paths WHERE strpos(lower(path),lower(%s))>0 ORDER BY path LIMIT 40""",(sid,sid,query)).fetchall()
-        return jsonify([row["path"] for row in rows])
+        return jsonify(sorted({*(row["path"] for row in rows),*extra})[:40])
 
 
 @bp.post("/storage/<uuid:sid>/manage")

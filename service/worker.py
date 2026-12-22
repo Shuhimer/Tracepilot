@@ -43,7 +43,7 @@ def transfer(name,method,data=None):
     with urllib.request.urlopen(req,timeout=60) as response: response.read()
 
 
-def sync_previews(root, original, sent):
+def sync_previews(root, original, sent, skip=()):
     """Snapshot changed, renderable artifacts at tool boundaries."""
     current = {}
     for path in sorted(root.rglob("*")):
@@ -51,7 +51,7 @@ def sync_previews(root, original, sent):
         suffix = path.suffix.lower()
         if name != "report.json" and suffix not in (".html",".htm",".md",".markdown",".png",".jpg",".jpeg",".webp",".gif"):
             continue
-        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root): continue
+        if name in skip or path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root): continue
         limit = 500000 if name=="report.json" or suffix in (".html",".htm") else 128000 if suffix in (".md",".markdown") else 2*1024*1024
         if path.stat().st_size > limit: continue
         data = path.read_bytes()
@@ -698,7 +698,8 @@ def main():
             listing.write_text(json.dumps(deferred),encoding="utf-8")
             agent_env["TRACEPILOT_INPUT_LIST"]=str(listing)
             agent_env["TRACEPILOT_INPUT_TOOL"]=str(Path(input_store.__file__).resolve())
-        repository=task.get("git") if task.get("git") and git_runtime.install(tmp,root,agent_env,task["git"],base,deferred) else None
+        repository=task.get("git")
+        mounted=bool(repository) and git_runtime.mount(tmp,root,agent_env,repository,base,deferred)
         input_versions=original.copy()
         if task.get("legacy_path") is not None and "input.csv" not in original and "input.csv" not in deferred:
             (root/"input.csv").write_text(task["legacy_path"])
@@ -791,7 +792,7 @@ def main():
                 'a temporary file outside the workspace. Deferred input paths are read-only for this run.'
             )
         if repository:
-            instruction += git_runtime.instruction(repository)
+            instruction += git_runtime.instruction(repository, mounted)
         instruction += memory_instruction(task.get("memory"))
         # Kept out of the system prompt so the cached prefix stays identical across turns.
         change_note = "\n\n".join(filter(None, (workspace_change_note(task.get("workspace_changes")),
@@ -805,12 +806,12 @@ def main():
         def update_previews():
             nonlocal previews
             if not planning:
-                previews = sync_previews(root, {**git_runtime.untouched(tmp, root), **original}, previews)
+                previews = sync_previews(root, original, previews, git_runtime.untouched(tmp, root))
 
         def prepare_prompt(prompt):
             nonlocal change_note
             check_skill_command(prompt, selected_skill_names)
-            images = prompt_images(prompt, root, original) if vision else []
+            images = prompt_images(prompt, root, {*original, *git_runtime.untouched(tmp, root)}) if vision else []
             text = prompt if planning else delegated_prompt(prompt, runtime.get("agents", {}), root)
             # Command arguments must stay as typed; tell the first model prompt instead.
             if change_note and not prompt.startswith("/"):

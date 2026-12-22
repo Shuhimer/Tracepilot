@@ -3,19 +3,21 @@ from contextlib import contextmanager
 import hashlib
 import hmac
 import base64
+import ipaddress
 import logging
 import os
 from pathlib import Path
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from . import blobs
+from . import blobs, git_mount
 from .db import db
-from .git_connections import discard, enabled, folder, known_hosts, remote
+from .git_connections import discard, enabled, folder, host_name, known, known_hosts, remote, trusted
 
 LEASE_MINUTES = 10
 INTERVAL_MINUTES = 5
@@ -23,7 +25,7 @@ MAX_BYTES = 200 * 1024**2
 
 
 class Problem(Exception):
-    """What the owner has to solve: access, host, branch or size."""
+    """What the owner has to solve: access, host, host_key, private, branch or size."""
 
 
 def ready():
@@ -60,7 +62,8 @@ def credentials(item):
         key, hosts = Path(temp, "key"), Path(temp, "known_hosts")
         key.touch(mode=0o600)
         key.write_bytes(cipher(item).decrypt(item["sealed_key"].encode()))
-        hosts.write_text(known_hosts())
+        confirmed = item["host_keys"].splitlines() if not known(item["host"]) and trusted(item) else []
+        hosts.write_text(known_hosts() + "".join(f"{item['host']} {line}\n" for line in confirmed))
         options = {"IdentitiesOnly": "yes", "IdentityAgent": "none", "BatchMode": "yes", "StrictHostKeyChecking": "yes",
                    "UserKnownHostsFile": str(hosts), "GlobalKnownHostsFile": os.devnull, "UpdateHostKeys": "no", "ConnectTimeout": "10",
                    "ServerAliveInterval": "15"}
@@ -80,8 +83,53 @@ def git(env, *args, timeout=60, limit=None):
 def reason(error):
     text = (getattr(error, "stderr", None) or b"").decode(errors="replace")
     denied = r"permission denied|not found|does not appear to be a git repository|access denied|marked as read only|could not read from remote"
-    offline = r"host key verification|could not resolve|timed out|connection (refused|reset|closed)|no route|network is unreachable"
+    if re.search(r"host key verification failed|host identification has changed", text, re.I):
+        return "host_key"
+    offline = r"could not resolve|timed out|connection (refused|reset|closed)|no route|network is unreachable"
     return "host" if re.search(offline, text, re.I) else "access" if re.search(denied, text, re.I) else "host"
+
+
+def server_address(host):
+    """Resolve a server that the owner entered. Private networks need the consent of the operator."""
+    from .connections import PRIVATE_NETWORKS, public_address
+    name, port = host_name(host)
+    listed = {entry.strip().lower() for entry in os.getenv("TRACEPILOT_GIT_HOSTS", "").split(",")}
+    try:
+        found = [ipaddress.ip_address(record[4][0].partition("%")[0]) for record in socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)]
+    except OSError:
+        raise Problem("host") from None
+    private = {name, f"{name}:{port}"} & listed
+    if not found or not all(public_address(ip) or private and any(ip in network for network in PRIVATE_NETWORKS) for ip in found):
+        raise Problem("private")
+    return str(found[0]), port
+
+
+def scan(item):
+    """Return the keys that a server presents, for the owner to compare."""
+    address, port = server_address(item["host"])
+    try:
+        output = subprocess.run(["ssh-keyscan", "-T", "8", "-p", str(port), "-t", "ed25519,ecdsa,rsa", address],
+                                capture_output=True, timeout=40, env={"PATH": os.environ.get("PATH", os.defpath)}).stdout.decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        output = ""
+    keys = {" ".join(line.split()[1:3]) for line in output.splitlines()
+            if re.fullmatch(r"\S+ (ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp\d+) [A-Za-z0-9+/=]{40,2000}", line)}
+    if not keys:
+        raise Problem("host")
+    return "\n".join(sorted(keys, key=lambda line: ("ed25519" not in line, line)))
+
+
+def meet(item):
+    """First contact with a server that nobody verified. Nothing is sent to it before the owner confirms its key."""
+    keys = problem = None
+    try:
+        keys = scan(item)
+    except Problem as error:
+        problem = str(error)
+    with db() as c:
+        c.execute("""UPDATE git_connection SET host_keys=%s,host_confirmed=false,problem=%s,requested=false,checked_at=now(),next_at=NULL
+            WHERE storage_id=%s AND id=%s AND NOT host_confirmed""", (keys, problem, item["storage_id"], item["id"]))
+    return problem is None
 
 
 def latest(env, item):
@@ -120,7 +168,8 @@ def copy(env, item, branch, commit):
         bundle = uuid4()
         with file.open("rb") as source:
             blobs.put(item["storage_id"], bundle, source)
-    return bundle, git(env, "--git-dir", str(cache), "rev-parse", ref).strip()
+        size = file.stat().st_size
+    return bundle, git(env, "--git-dir", str(cache), "rev-parse", ref).strip(), size
 
 
 def can_write(env, item, commit):
@@ -134,7 +183,7 @@ def can_write(env, item, commit):
             text = error.stderr.decode(errors="replace")
             if "remote ref does not exist" in text or "unable to delete" in text:
                 return True
-            if reason(error) == "host":
+            if reason(error) != "access":
                 raise
             return False
     return True
@@ -151,7 +200,7 @@ def read(item):
     """Bring one connection up to date. Returns the values to save and a bundle made for them."""
     from . import github_pulls
     found, bundle = {"writable": item["writable"], "pull_requests": item["pull_requests"], "current_branch": item["current_branch"],
-                     "revision": item["revision"], "bundle": item["bundle"]}, None
+                     "revision": item["revision"], "bundle": item["bundle"], "bundle_bytes": item["bundle_bytes"]}, None
     with credentials(item) as env:
         branch, commit = latest(env, item)
         if item["requested"] or not item["bundle"]:
@@ -159,8 +208,8 @@ def read(item):
             found["pull_requests"] = found["writable"] and github_pulls.installed(item)
         # An owner who asks also gets a copy back that was lost.
         if (branch, commit) != (item["current_branch"], item["revision"]) or item["requested"] and not stored(item):
-            bundle, commit = copy(env, item, branch, commit)
-            found.update(current_branch=branch, revision=commit, bundle=bundle)
+            bundle, commit, size = copy(env, item, branch, commit)
+            found.update(current_branch=branch, revision=commit, bundle=bundle, bundle_bytes=size)
     return found, bundle
 
 
@@ -186,7 +235,9 @@ def sync_one():
         return None
     if not item["public_key"]:
         create_key(item)
-        return True
+        return trusted(item) or meet(item)
+    if not trusted(item):
+        return meet(item)
     found = bundle = problem = None
     try:
         found, bundle = read(item)
@@ -200,14 +251,14 @@ def sync_one():
         problem = "host"
     if problem:
         logging.warning("The repository of workspace %s is not available: %s", item["storage_id"], problem)
-    values = found or {name: item[name] for name in ("writable", "pull_requests", "current_branch", "revision", "bundle")}
+    values = found or {name: item[name] for name in ("writable", "pull_requests", "current_branch", "revision", "bundle", "bundle_bytes")}
     # A key that is no longer accepted cannot send either.
     if problem == "access":
         values.update(writable=False, pull_requests=False)
     with db() as c:
         # Until the first success only the owner knows when the key is registered, so do not keep asking.
         saved = c.execute("""UPDATE git_connection SET writable=%(writable)s,pull_requests=%(pull_requests)s,current_branch=%(current_branch)s,
-                revision=%(revision)s,bundle=%(bundle)s,problem=%(problem)s,checked_at=now(),requested=false,
+                revision=%(revision)s,bundle=%(bundle)s,bundle_bytes=%(bundle_bytes)s,problem=%(problem)s,checked_at=now(),requested=false,
                 attempts=CASE WHEN %(problem)s::text IS NULL THEN 0 ELSE attempts END,
                 next_at=CASE WHEN %(bundle)s::uuid IS NOT NULL THEN now()+make_interval(mins=>CASE WHEN %(problem)s::text IS NULL THEN %(interval)s
                     ELSE least(60,%(interval)s*power(2,least(attempts,5)-1))::integer END) END
@@ -215,6 +266,8 @@ def sync_one():
                                                        "sid": item["storage_id"], "id": item["id"]}).rowcount
     if bundle:
         # Drop the previous copy, or the new one if the connection has ended meanwhile.
+        if saved and item["revision"]:
+            git_mount.settle(item["storage_id"], item["revision"])
         old = item["bundle"] if saved else bundle
         if old:
             discard(item["storage_id"], old)

@@ -15,21 +15,24 @@ The project can select a default runtime profile from its assigned profiles. An 
 3. People install an approved skill as a personal copy. **My skills** shows when a newer version is available, and each person updates their own copy.
 4. Owners and project administrators can pin an approved version in **Project team** and apply it to every member's chats, with nothing to install. Each run records the skill versions it used.
 
-## Connect a Git repository from the workspace
+## Mount a Git repository in the workspace
 
-The owner of a workspace connects one repository on GitHub, or on another server that the operator allows, under **Workspace settings → Git repository**. The workspace gets an Ed25519 key pair of its own.
+The owner of a workspace connects one repository under **Workspace settings → Git repository**. Its files then appear in the folder `repo/` of the workspace and of every run. Any Git server that offers SSH works: GitHub, GitLab, Bitbucket, Gitea or your own.
 
-1. Enter the repository, such as `git@github.com:team/sales.git`, and a branch if it is not the default one. A public key appears within seconds.
-2. A repository administrator adds the public key on GitHub under **Settings → Deploy keys**. Select **Allow write access** only if the workspace should send change proposals. An organization can disable deploy keys.
-3. Choose **Check connection**. The page shows the branch, the commit, and whether the key may write.
+1. Enter the SSH address, such as `git@git.example.com:team/sales.git` or `ssh://git@git.example.com:7999/team/sales.git`, and a branch if it is not the default one. An Ed25519 key pair is created for the workspace, and its public key appears.
+2. GitHub, GitLab.com and Bitbucket are recognized by their published host keys. For any other server the page shows its fingerprint. Compare it with the one that the server publishes and confirm it. The key of the workspace is not used before that.
+3. Add the public key to the repository, usually under **Deploy keys** or **Access keys** in its settings. Reading is enough for the files. Allow writing only if the workspace should send change proposals. Some servers offer read-only keys only.
+4. Choose **Check connection**.
 
-**Everyone who can edit files in the workspace can read the connected branch**, even without access to the repository. Other branches are not copied. The branch is copied again within about 5 minutes after a change and may be up to 200 MiB. Import files, compare them and propose changes under **Git**, as described below.
+**Files.** `repo/` shows the connected branch and follows it within about 5 minutes. You can browse, search, download and mention these files in a chat, and they do not use workspace storage. **Everyone who can edit files in the workspace can read them**, even without access to the repository. Viewers see only the files that were changed here.
 
-**The key.** The private key is created in the separate Git process and stored encrypted. It never appears on a page, in the logs or in a run. The web process cannot open it. A deploy key opens only this repository, belongs to no person and has no expiry date, so it keeps working after the person who registered it leaves. Choose **Replace the key** after a suspected leak or a change of owner, and delete the old key on GitHub. After **Disconnect**, also delete it there. A key with write access can write to every branch that GitHub does not protect. TracePilot only creates `tracepilot/*` branches, but protect the default branch anyway.
+A file that you or a run changes under `repo/` is saved in the workspace and hides the version of the repository. **Git → Change proposals** lists these changes. Propose them, or choose **Use repository version** to drop them. When a change has arrived in the branch, the copy in the workspace is removed and the file follows the repository again.
 
-**Git in a chat.** When a repository is connected, git commands work in `repo/` of a run: status, history, diff, commits, branches and clone. The run does not receive the key. Its git commands go through TracePilot with the credential of the run, which ends with the run and reads only the stored copy of the branch. Other repositories cannot be reached. Changed and new files are saved to the workspace afterwards. Commits and branches are not, and untouched repository files do not use storage.
+**Runs.** The repository is mounted before the analysis starts, with its history, so git commands such as `status`, `log`, `diff`, `commit` and `clone` work in `repo/`. Changed and new files are saved afterwards. Commits, branches and deletions of unchanged files are not. A run leaves the repository out and says so when its history needs more than 40% of the temporary storage of the runtime profile, or its files more than 1 GiB. Plan mode does not mount it. Submodules and Git LFS contents are not loaded, and symbolic links do not appear in the file list.
 
-`git push` does not write to the repository. It turns the changes into one change proposal, under the limits for proposals below, and somebody else approves it. The commits of the run become a single commit. A newer push from the same chat replaces an open proposal for the same files. In review mode a push needs the approval for external connections, and plan mode has no Git.
+**The key.** The private key is created in the separate Git process and stored encrypted. It never appears on a page, in the logs or in a run, and the web process cannot open it. Git commands of a run go through TracePilot with the credential of the run, which ends with the run and reads only the stored copy of the branch. Register the key for one repository only. It belongs to no person, so it keeps working after the person who registered it leaves. Choose **Replace the key** after a suspected leak or a change of owner, and delete the old key on the server. After **Disconnect**, also delete it there. Protect the default branch, because a key with write access may write to every unprotected branch. TracePilot itself only creates `tracepilot/*` branches.
+
+**Sending changes.** Nothing reaches the repository without the approval of a second person. `git push` in a run creates a change proposal, under the limits for proposals below, and the commits of the run become a single commit. A newer push from the same chat replaces an open proposal for the same files. In review mode a push needs the approval for external connections. After approval the page links to the new pull or merge request on GitHub, GitLab.com and Bitbucket, and shows the branch name for other servers.
 
 ### Turn on repository connections
 
@@ -43,14 +46,15 @@ Add these at the top level of the launcher configuration and deploy again:
 
 - The launcher adds Git and SSH to the web image and runs one `git-connections` pod from [git-connections.yaml](../deploy/git-connections.yaml). Only this pod receives the secret. The worker image contains Git as well. Update web and worker together.
 - **Keep `git_key_secret` with the recovery data.** Without it the stored keys cannot be opened, and every workspace has to replace its key.
-- The pod needs outbound SSH to `github.com` on port 22. If only port 443 is open, connect `ssh://git@ssh.github.com:443/team/sales.git`.
-- GitHub is allowed with its published host keys. For another server add its verified lines in `known_hosts` format to `TRACEPILOT_GIT_KNOWN_HOSTS` in `env`. Servers that are not listed are refused.
-- `github_app` is optional. A deploy key cannot open pull requests, so without the app a sent proposal shows a link to open one on GitHub. With the [app](#open-github-pull-requests) installed on the repository, pull requests open automatically, and `TRACEPILOT_GITHUB_REPOSITORIES` is not needed.
+- The pod needs outbound SSH to the Git servers. If only port 443 is open, GitHub also works as `ssh://git@ssh.github.com:443/team/sales.git`.
+- **Servers on an internal network are refused until you list them** in `TRACEPILOT_GIT_HOSTS` in `env`, for example `"git.corp.example,git.corp.example:7999"`. An entry without a port allows every port of that server. Loopback and link-local addresses stay blocked.
+- To spare owners the fingerprint check, add verified lines in `known_hosts` format to `TRACEPILOT_GIT_KNOWN_HOSTS` in `env`. These servers are allowed on any network.
+- `github_app` is optional and only for GitHub. A deploy key cannot open pull requests. With the [app](#open-github-pull-requests) installed on the repository, pull requests open automatically, and `TRACEPILOT_GITHUB_REPOSITORIES` is not needed.
 - A mirror mapped by the operator takes precedence over a connection. To turn connections off, remove the settings, deploy again and run `kubectl -n analysis delete deployment,secret git-connections`.
 
 ## Connect a read-only Git mirror
 
-Use this in air-gapped installations, or for branches over 200 MiB.
+Use this when the Git server cannot be reached over SSH, or for branches over 200 MiB. Files of a mirror are imported by hand and are not mounted.
 
 This optional integration works offline. Prepare a complete, trusted bare repository outside the service and refresh it with your existing internal mirror job. Review the entire HEAD tree for secrets. Each member who can edit the workspace can read and import the mapped source. Any imported file is subsequently subject to normal workspace sharing.
 

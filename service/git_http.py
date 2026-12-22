@@ -20,7 +20,7 @@ from io import BytesIO
 from . import blobs
 from .authorization import audit
 from .db import db, token
-from .git_connections import connection, enabled, folder, mapped, mirror, sendable, web_host
+from .git_connections import connection, enabled, addresses, folder, label, mapped, mirror, sendable
 from .git_mirror import git
 from .git_review import MAX_BYTES, MAX_FILES, allowed, change, head, open_files
 from .i18n import tr
@@ -33,13 +33,12 @@ def describe(c, sid):
     item = connection(c, sid) if enabled() and not mapped(sid) else None
     if not item or not item["bundle"]:
         return None
-    host, name = web_host(item["host"]), item["repository"]
     # Imported files that were deleted from the workspace are not checked out again.
     deleted = [row["path"].removeprefix("repo/") for row in c.execute("""SELECT DISTINCT path FROM workspace_blob_name b
         WHERE storage_id=%s AND starts_with(path,'repo/') AND NOT EXISTS (SELECT 1 FROM workspace_file f
             WHERE f.storage_id=b.storage_id AND f.path=b.path) LIMIT 1000""", (sid,))]
-    urls = [f"https://{host}/{name}.git", f"https://{host}/{name}", f"git@{host}:{name}.git", f"git@{host}:{name}", f"ssh://git@{host}/{name}.git"]
-    return {"name": f"{host}/{name}", "branch": item["current_branch"], "urls": urls, "deleted": deleted, "push": item["writable"]}
+    return {"name": label(item), "branch": item["current_branch"], "urls": addresses(item), "deleted": deleted, "push": item["writable"],
+            "bytes": item["bundle_bytes"] or 0}
 
 
 def git_credential(handler):
@@ -199,7 +198,7 @@ def propose(run, repo, base, files, title, description):
         with db() as c:
             c.execute("SELECT id FROM personal_storage WHERE id=%s FOR NO KEY UPDATE", (sid,))
             if not sendable(c, sid):
-                raise Rejected(tr("The deploy key of this workspace can only read. Allow write access for it in the repository and check the connection again."))
+                raise Rejected(tr("The key of this workspace can only read. Allow write access for it in the repository and check the connection again."))
             c.execute("""UPDATE git_proposal p SET state='rejected',problem='replaced' WHERE storage_id=%s AND session_id=%s AND pushed AND state='pending'
                 AND EXISTS (SELECT 1 FROM git_proposal_file f WHERE f.proposal_id=p.id AND f.path=ANY(%s))""", (sid, run["sid"], paths))
             if open_files(c, sid, paths):

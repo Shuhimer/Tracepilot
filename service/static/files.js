@@ -26,7 +26,8 @@ function updateSelection() {
   }
   for (const id of ['open','rename','delete','copy','cut']) {
     const button = byId(id);
-    if (button) button.disabled = !selected;
+    // Files that come from the connected Git repository change through a proposal.
+    if (button) button.disabled = !selected || (id !== 'open' && 'mounted' in selected.dataset);
   }
   const download = byId('download');
   download.disabled = !count;
@@ -113,8 +114,8 @@ for (const [index,row] of rows.entries()) {
     } else if (selection.size <= 1) {
       select(row);
       if (e.key==='Enter') openRow(row);
-      if (e.key==='F2' && canChange) manage('rename');
-      if (e.key==='Delete' && byId('delete')) manage('delete');
+      if (e.key==='F2' && canChange && !byId('rename').disabled) manage('rename');
+      if (e.key==='Delete' && byId('delete') && !byId('delete').disabled) manage('delete');
     }
   });
 }
@@ -156,7 +157,7 @@ document.addEventListener('keydown',event=>{
   if (!canChange || !(event.ctrlKey || event.metaKey) || event.target.closest('input, textarea, select, dialog') || window.getSelection().toString()) return;
   const key=event.key.toLowerCase();
   if (key==='v' && clipboard()) {event.preventDefault();paste();}
-  if (selected && ['c','x'].includes(key)) {event.preventDefault();remember(key==='c'?'copy':'move');}
+  if (selected && !byId('copy').disabled && ['c','x'].includes(key)) {event.preventDefault();remember(key==='c'?'copy':'move');}
 });
 function showMenu(row,x,y) {
   if (!selection.has(row)) select(row);

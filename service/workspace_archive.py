@@ -44,6 +44,9 @@ class _Output:
 
 
 def _source(storage, entry):
+    if entry.get("git"):
+        from .git_mount import Content
+        return Content(*entry["git"]), entry["size_bytes"]
     if entry["blob"]:
         return blobs.open_blob(storage, entry["blob"])
     # Pre-blob CSVs are stored in PostgreSQL. Load only the current CSV.

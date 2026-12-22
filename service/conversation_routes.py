@@ -2,7 +2,7 @@ from . import mcp_oauth, mcp_tools, run_modes
 from .i18n import tr, get_language
 from . import blobs, branches, catalog, memory, run_rpc, system_settings, user_skills, turn_usage, run_files
 from .authorization import EDITORS, READABLE_SESSION, accessible_storage, readable_params, record_workspace_access, visible_stores
-from .files_routes import file_response, personal_space
+from .files_routes import file_response, mounted_file, personal_space
 from .db import db
 from itertools import groupby
 from uuid import UUID, uuid4
@@ -85,7 +85,9 @@ def create_session():
             store=personal_space(c)
         reference=request.form.get("reference","")
         if reference and not c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND path=%s",(store["id"],reference)).fetchone():
-            abort(404)
+            opened=mounted_file(c,store,reference)
+            if not opened: abort(404)
+            opened[0].close()
         if "prompt" in request.form:
             prompt=chat_prompt(c)
             try: key=UUID(request.form["key"])

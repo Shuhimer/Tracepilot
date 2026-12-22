@@ -67,8 +67,12 @@ def connection():
         space = c.execute("INSERT INTO personal_storage(owner_id,name) VALUES ('alice','Connected') RETURNING id").fetchone()["id"]
         c.execute("""INSERT INTO git_connection(storage_id,host,repository,created_by,public_key,sealed_key,problem,current_branch,revision,bundle,checked_at,next_at)
             VALUES (%s,'github.com','team/sales','alice','ssh-ed25519 AAAA tracepilot-test','sealed','access','main',repeat('a',40),gen_random_uuid(),now(),NULL)""", (space,))
+        other = c.execute("INSERT INTO personal_storage(owner_id,name) VALUES ('alice','New server') RETURNING id").fetchone()["id"]
+        c.execute("""INSERT INTO git_connection(storage_id,host,repository,address,created_by,public_key,sealed_key,host_keys,next_at)
+            VALUES (%s,'[git.example.com]:7999','team/sales','ssh://git@git.example.com:7999/team/sales.git','alice','ssh-ed25519 AAAA tracepilot-test','sealed',
+                'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl',NULL)""", (other,))
     os.environ["TRACEPILOT_GIT_CONNECTIONS"] = "true"
-    return space
+    return space, other
 
 
 def main():
@@ -77,10 +81,10 @@ def main():
     space, chat, comparison, report = content()
     repository = TemporaryDirectory()
     proposals(space, repository.name)
-    connected = connection()
+    connected, unconfirmed = connection()
     pages = [("alice", path) for path in (
         "/", f"/sessions/{chat}", "/?view=files", "/?view=chats", "/?view=reports", f"/storage/{space}", f"/storage/{space}/preferences",
-        "/schedules", "/jobs", "/notifications", "/settings/skills", "/settings/connections/personal", "/settings/library", "/settings/memory", "/settings/tokens", f"/runs/{report}/rating/files", f"/storage/{space}/changes", f"/storage/{connected}/git/connection")] + [("operator", path) for path in (
+        "/schedules", "/jobs", "/notifications", "/settings/skills", "/settings/connections/personal", "/settings/library", "/settings/memory", "/settings/tokens", f"/runs/{report}/rating/files", f"/storage/{space}/changes", f"/storage/{connected}/git/connection", f"/storage/{unconfirmed}/git/connection", f"/storage/{connected}?folder=repo")] + [("operator", path) for path in (
         "/admin/system", "/admin/operations", "/admin/storage", "/admin/usage", "/admin/accounts", "/admin/audit", "/admin/skills", "/admin/quality", f"/admin/quality/{comparison}", "/admin/storage-quotas", "/settings/connections/shared")]
     problems = []
     with sync_playwright() as pw:

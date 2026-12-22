@@ -14,9 +14,9 @@ from service import blobs
 
 observed = []
 COMMAND = """set -e
+cat repo/totals.py
 cd repo
 git log --format='LOG %s'
-cat totals.py
 git switch -qc fix
 echo 'print(2)' > totals.py
 echo '# New' > notes.md

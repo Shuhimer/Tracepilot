@@ -133,7 +133,7 @@ def current(c, sid, files):
 
 def require_sendable(c, sid):
     if not git_connections.sendable(c,sid):
-        abort(409,description=tr("The deploy key of this workspace can only read. Allow write access for it in the repository and check the connection again."))
+        abort(409,description=tr("The key of this workspace can only read. Allow write access for it in the repository and check the connection again."))
 
 
 def open_files(c, sid, paths):
@@ -170,6 +170,23 @@ def propose(c, sid, repo):
     for item in chosen:
         c.execute("INSERT INTO git_proposal_file VALUES (%s,%s,%s,%s)",(pid,item["path"],item["action"],item["blob"]))
     audit(c,sid,"git_proposed",str(pid),files=len(chosen))
+
+
+def reset(c, sid, repo):
+    """Drop the selected changes, so that the files follow the repository again."""
+    entries=tree(repo,head(repo))
+    found={f"{item['blob'] or 'deleted'}:{item['path']}":item["path"] for item in candidates(c,sid,entries)}
+    paths=[found.get(key) for key in dict.fromkeys(request.form.getlist("change"))]
+    if not paths:
+        abort(400,description=tr("Select 1 to {count} files.").format(count=MAX_FILES))
+    if None in paths:
+        abort(409,description=tr("Source or workspace version changed."))
+    if not set(paths)<=entries.keys():
+        abort(409,description=tr("A new file has no version in the repository. Delete it in the file list instead."))
+    if open_files(c,sid,paths):
+        abort(409,description=tr("An open proposal already contains one of these files."))
+    for table in ("workspace_file","workspace_blob_name"):
+        c.execute("DELETE FROM "+table+" WHERE storage_id=%s AND path=ANY(%s)",(sid,paths))
 
 
 def decide(c, sid, repo, action, manager):
@@ -235,7 +252,9 @@ def init_app(app):
             manager=permits(store["role"],"manage")
             if request.method=="POST":
                 action=request.form["action"]
-                if action=="propose":
+                if action=="reset":
+                    reset(c,sid,repo)
+                elif action=="propose":
                     propose(c,sid,repo)
                 elif action in ("approve","reject","retry"):
                     decide(c,sid,repo,action,manager)
@@ -252,10 +271,10 @@ def init_app(app):
             linked=git_connections.connection(c,sid)
             target=github_pulls.target(linked,sid)
             for item in items:
-                # Without a GitHub App, someone opens the pull request from this page of GitHub.
-                if (item["state"]=="sent" and item["id"] not in pulls and linked and item["created_at"]>linked["created_at"]
-                        and git_connections.web_host(linked["host"])==github_pulls.web_host()):
-                    item["new_pull"]=f"https://{github_pulls.web_host()}/{linked['repository']}/pull/new/tracepilot/{item['id']}"
+                # Unless a GitHub App does it, someone opens the pull or merge request from this page of the server.
+                if item["state"]=="sent" and item["id"] not in pulls and linked and item["created_at"]>linked["created_at"]:
+                    item["branch"]=f"tracepilot/{item['id']}"
+                    item["new_pull"]=git_connections.pages(linked).get("pull")
                 item["files"]=files_of(c,item["id"])
                 item["pull"]=pulls.get(item["id"])
                 if str(item["id"])==request.args.get("review"):

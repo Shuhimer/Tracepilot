@@ -15,6 +15,7 @@ import time
 from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from werkzeug.security import generate_password_hash
 from werkzeug.serving import make_server
@@ -100,19 +101,41 @@ PidFile none
 
 
 def parsing():
-    accepted = {"git@github.com:team/sales.git": ("github.com", "team/sales"), "https://github.com/team/sales": ("github.com", "team/sales"),
-                "https://GitHub.com/team/sales.git/": ("github.com", "team/sales"), " team/sales ": ("github.com", "team/sales"),
-                "ssh://git@github.com/team/a.b.git": ("github.com", "team/a.b"), "ssh://git@ssh.github.com:443/team/sales.git": ("[ssh.github.com]:443", "team/sales")}
+    accepted = {
+        "git@github.com:team/sales.git": ("github.com", "team/sales", "git@github.com:team/sales.git"),
+        " https://GitHub.com/team/sales/tree/main ": ("github.com", "team/sales", "git@github.com:team/sales.git"),
+        "ssh://git@ssh.github.com:443/team/a.b.git": ("[ssh.github.com]:443", "team/a.b", "ssh://git@ssh.github.com:443/team/a.b.git"),
+        "https://gitlab.com/group/sub/app/-/tree/main": ("gitlab.com", "group/sub/app", "git@gitlab.com:group/sub/app.git"),
+        "ssh://git@bitbucket.corp.example:7999/proj/repo.git": ("[bitbucket.corp.example]:7999", "proj/repo", "ssh://git@bitbucket.corp.example:7999/proj/repo.git"),
+        "git@ssh.dev.azure.com:v3/org/project/repo": ("ssh.dev.azure.com", "v3/org/project/repo", "git@ssh.dev.azure.com:v3/org/project/repo"),
+        "deploy@10.0.0.5:/srv/git/app.git": ("10.0.0.5", "srv/git/app", "deploy@10.0.0.5:/srv/git/app.git"),
+        "gitea.example:app": ("gitea.example", "app", "git@gitea.example:app"),
+        "ssh://host.example/~me/app.git": ("host.example", "~me/app", "ssh://git@host.example/~me/app.git")}
     for value, expected in accepted.items():
-        assert git_connections.parse(value) == expected, value
-    for value in ("", "team", "git@evil.example:team/sales.git", "https://user:secret@github.com/team/sales", "file:///etc/passwd", "git@github.com:../x",
-                  "git@github.com:team/..", "ssh://root@github.com/team/x", "http://github.com/team/x", "git@github.com:-x/y", "ssh://git@github.com:22222/a/b",
-                  "ssh://git@github.com:x/a/b", "team/sales;id", "team/sa les", "https://github.com/team/sales?x=1", "https://github.com/a/b/c", "ssh://-oProxyCommand=x/a/b"):
+        assert git_connections.parse(value) == expected, (value, git_connections.parse(value))
+    for value in ("", "team", "team/sales", "https://user:secret@github.com/team/sales", "file:///etc/passwd", "git@github.com:../x", "git@github.com:team/..",
+                  "http://github.com/team/x", "git@github.com:-x/y", "ssh://git@github.com:x/a/b", "git@host:team/sales;id", "git@host:team/sa les", "ssh://git@host:0/a",
+                  "https://github.com/team/sales?x=1", "ssh://-oProxyCommand=x/a/b", "-oProxyCommand=x@host:a/b", "git@-oProxyCommand=x:a/b", "ext::sh -c id", "git@host:a//b"):
         try:
             raise AssertionError((value, git_connections.parse(value)))
         except ValueError:
             pass
-    assert git_connections.web_host("[ssh.github.com]:443") == "github.com"
+    pages = {host: git_connections.pages({"host": host, "repository": "a/b"}) for host in ("[ssh.github.com]:443", "gitlab.com", "bitbucket.org", "git.example.com")}
+    assert pages["[ssh.github.com]:443"]["register"] == "https://github.com/a/b/settings/keys/new" and pages["gitlab.com"]["pull"].startswith("https://gitlab.com/a/b/-/merge_requests/new")
+    assert pages["bitbucket.org"] and not pages["git.example.com"]
+    # Rows of the previous version have no address.
+    assert git_connections.remote({"host": "[h.example]:22022", "repository": "a/b", "address": None}) == "ssh://git@h.example:22022/a/b.git"
+    # Only published addresses, unless the operator lists a server of a private network. Loopback and link-local never.
+    def allowed(ip, listed="", host="git.example.com"):
+        with patch("socket.getaddrinfo", lambda *args, **options: [(2, 1, 6, "", (value, 22)) for value in ip.split()]), patch.dict(os.environ, TRACEPILOT_GIT_HOSTS=listed):
+            try:
+                return git_sync.server_address(host)
+            except git_sync.Problem as error:
+                return str(error)
+    assert allowed("8.8.8.8") == ("8.8.8.8", 22) and allowed("10.1.2.3") == allowed("8.8.8.8 10.1.2.3") == "private"
+    assert allowed("10.1.2.3", "other, git.example.com") == ("10.1.2.3", 22) and allowed("10.1.2.3", "git.example.com:7999") == "private"
+    assert allowed("10.1.2.3", "git.example.com:7999", "[git.example.com]:7999") == ("10.1.2.3", 7999)
+    assert allowed("127.0.0.1", "git.example.com") == allowed("169.254.169.254", "git.example.com") == "private"
 
 
 def main():
@@ -171,7 +194,7 @@ def main():
                 assert get(page, user).status_code == status
             assert post(page, {"action": "connect", "repository": address}, "bob").status_code == 403
             assert post(page, {"action": "connect", "repository": address}, "dave").status_code == 404
-            assert act("connect", repository="git@evil.example:team/sales.git").status_code == 400
+            assert act("connect", repository="file:///etc").status_code == 400
             for branch in ("-x", "a..b", "a b", "x.lock", "/x"):
                 assert act("connect", repository=address, branch=branch).status_code == 400
             assert page in get(root).text and page not in get(root, "bob").text
@@ -185,7 +208,14 @@ def main():
             first = sync()
             assert first["public_key"].startswith("ssh-ed25519 ") and first["next_at"] is None and git_sync.sync_one() is None
             shown = get(page).text
-            assert first["public_key"] in shown and "/settings/keys/new" in shown
+            assert first["public_key"] in shown and "Confirm the server" not in shown
+            # Only servers with a known page get a link to register the key.
+            assert "noopener" not in shown.split("<h2>Public key</h2>")[1].split("</section>")[0]
+            with db() as c:
+                c.execute("UPDATE git_connection SET host='gitlab.com'")
+            assert 'href="https://gitlab.com/team/sales/-/settings/repository' in get(page).text
+            with db() as c:
+                c.execute("UPDATE git_connection SET host=%s", (f"[127.0.0.1]:{server.port}",))
             assert first["sealed_key"] not in shown and first["public_key"] not in get(page, "bob").text and "PRIVATE" not in shown
             assert "PRIVATE" not in first["sealed_key"]
             with patch.dict(os.environ, TRACEPILOT_GIT_KEY_SECRET="other" * 10):
@@ -204,19 +234,24 @@ def main():
             wrong = f"[127.0.0.1]:{server.port} " + git_connections.GITHUB_KEYS.splitlines()[0].strip()
             with patch.dict(os.environ, TRACEPILOT_GIT_KNOWN_HOSTS=wrong):
                 act("check")
-                assert sync()["problem"] == "host"
+                assert sync()["problem"] == "host_key" and "another key than before" in get(page).text
 
             # A read-only key gives the files of the default branch to every editor.
             act("check")
             ready = sync()
             assert (ready["problem"], ready["current_branch"], ready["writable"], ready["requested"]) == (None, "trunk", False, False), ready
             assert ready["revision"] == git("rev-parse", "HEAD") and not ready["due"]
-            files = get(root + "/git", "carol")
-            assert "src/total.py" in files.text and get(root + "/git", "dave").status_code == 404
-            assert f"{root}/git" in get(root, "carol").text
+            assert get(root + "/git", "carol").location.endswith(root + "?folder=repo") and get(root + "/git", "dave").status_code == 404
+            assert post(root + "/git", {"revision": ready["revision"], "path": "repo/src/old.py"}).status_code == 404
+            mount(client, post, get, root)
             assert "Read only" in get(page, "carol").text and 'value="connect"' not in get(page, "carol").text
             assert "can only read the repository" in get(root + "/changes").text
-            assert post(root + "/git", {"revision": ready["revision"], "path": ["repo/src/total.py", "repo/src/old.py"]}).status_code == 303
+            # One copy that nobody changed, one deletion and one change, as runs and uploads leave them.
+            for name, content in (("total.py", b"print(1)\n"), ("old.py", b"old\n")):
+                assert post(root + "/files", {"folder": "repo/src", "file": (BytesIO(content), name)}).status_code == 302
+            assert post(root + "/files", {"folder": "repo", "file": (BytesIO(b"mine\n"), "README.md")}).status_code == 302
+            assert post(root + "/manage", {"folder": "repo/src", "action": "delete", "source": "old.py"}).status_code == 302
+            assert "old.py" not in get(root + "?folder=repo/src").text and get(root + "/download?path=repo/src/old.py").status_code == 404
             # The stored copy is not offered for cleanup.
             assert str(ready["bundle"]) not in get(root + "/cleanup").text and str(ready["bundle"]) in app.view_functions["files.cleanup_storage"].__globals__["referenced_blobs"](db().__enter__(), sid)
             local = Path(git_connections.mirror(sid))
@@ -231,6 +266,17 @@ def main():
                 c.execute("UPDATE git_connection SET next_at=now()")
             newer = sync()
             assert newer["revision"] == git("rev-parse", "HEAD") and newer["bundle"] != ready["bundle"]
+            # The unchanged copy follows the repository again. The change and the deletion stay.
+            assert get(root + "/download?path=repo/src/total.py").data == b"print(2)\n"
+            assert get(root + "/download?path=repo/README.md").data == b"mine\n" and get(root + "/download?path=repo/src/old.py").status_code == 404
+            offers = re.findall(r'name="change" value="([^"]+)"', get(root + "/changes").text)
+            assert sorted(value.split(":", 1)[1] for value in offers) == ["repo/README.md", "repo/src/old.py"]
+            compared = get(root + "/git?path=repo/README.md").text
+            assert "+mine" in compared and "Import" not in compared
+            assert post(root + "/changes", {"action": "reset", "change": "deleted:repo/README.md"}).status_code == 409
+            assert post(root + "/changes", {"action": "reset", "change": [value for value in offers if "README" in value]}, "dave").status_code == 404
+            assert post(root + "/changes", {"action": "reset", "change": offers}, "carol").status_code == 303
+            assert get(root + "/download?path=repo/README.md").data == b"# Sales\n" and get(root + "/download?path=repo/src/old.py").data == b"old\n"
             from service import blobs
             assert {str(item[0]) for item in blobs.inventory(sid)} & {str(ready["bundle"]), str(newer["bundle"])} == {str(newer["bundle"])}
             # Nothing is copied again without a change. A copy that got lost comes back when the owner checks.
@@ -243,7 +289,7 @@ def main():
             assert again["bundle"] != newer["bundle"] and git_connections.mirror(sid)
             # A missing branch and an oversized one keep the last files.
             act("connect", repository=address, branch="nope")
-            assert row()["public_key"] == key and sync()["problem"] == "branch" and get(root + "/git").status_code == 200
+            assert row()["public_key"] == key and sync()["problem"] == "branch" and get(root + "?folder=repo").status_code == 200
             assert "stay available" in get(page).text
             act("connect", repository=address)
             (work / "large.bin").write_bytes(os.urandom(3_000_000))
@@ -275,10 +321,12 @@ def main():
             assert post(root + "/changes", {"action": "approve", "id": pid}, "bob").status_code == 303
             assert git_sender.send_one() is True and git("--git-dir", str(bare), "show", f"tracepilot/{pid}:src/new.py") == "print(3)"
             assert proposal()["state"] == "sent"
-            # On GitHub, anyone can open the pull request from a link when no GitHub App does it.
-            with db() as c:
-                c.execute("UPDATE git_connection SET host='github.com'")
-            assert f"https://github.com/team/sales/pull/new/tracepilot/{pid}" in get(root + "/changes").text
+            # Anyone can open the pull or merge request from a link, or from the name of the branch on other servers.
+            assert f"<code>tracepilot/{pid}</code>" in get(root + "/changes").text
+            for host, link in (("github.com", "/pull/new/"), ("gitlab.com", "/-/merge_requests/new?merge_request%5Bsource_branch%5D=")):
+                with db() as c:
+                    c.execute("UPDATE git_connection SET host=%s", (host,))
+                assert f"https://{host}/team/sales{link}tracepilot/{pid}" in get(root + "/changes").text
             with db() as c:
                 c.execute("UPDATE git_connection SET host=%s", (f"[127.0.0.1]:{server.port}",))
 
@@ -292,7 +340,7 @@ def main():
             assert post(page, {"action": "disconnect", "id": stale}).status_code == 409
             fresh = sync()
             assert fresh["public_key"] not in (None, key) and fresh["sealed_key"] != sealed and not fresh["writable"]
-            assert get(root + "/git").status_code == 200
+            assert "README.md" in get(root + "?folder=repo").text
             assert post(root + "/changes", {"action": "propose", "revision": base, "change": "x"}).status_code == 409
             server.register((fresh["public_key"], "write"))
             act("check")
@@ -302,11 +350,13 @@ def main():
             assert post(root + "/changes", {"action": "propose", "revision": row()["revision"], "change": offered("x.txt")}).status_code == 303
             pid = str(proposal()["id"])
             # Another repository gets another key, and proposals for the previous one end.
-            assert act("connect", repository="team/other").status_code == 303
+            assert act("connect", repository="git@git.example.com:team/other").status_code == 303
             assert proposal()["state"] == "failed" and row()["public_key"] is None and row()["bundle"] is None and get(root + "/git").status_code == 303
             assert not [item for item in blobs.inventory(sid) if str(item[0]) == str(fresh["bundle"])]
             # A result for the previous connection is dropped with its files.
-            late = sync()
+            with patch("socket.getaddrinfo", lambda *args, **options: [(2, 1, 6, "", ("10.0.0.7", 22))]):
+                late = sync()
+            assert late["public_key"] and late["problem"] == "private" and "TRACEPILOT_GIT_HOSTS" in get(page).text
             act("connect", repository=address)
             late = sync()
             server.register((late["public_key"], "read"))
@@ -321,8 +371,9 @@ def main():
             with patch.object(git_sync, "read", replaced):
                 assert git_sync.sync_one() is True
             assert len(list(blobs.inventory(sid))) == count
+            stranger(server, act, sync, row, get, page, address)
             # As deployed, up to disconnecting.
-            assert act("connect", repository=address).status_code == 303
+            assert act("disconnect").status_code == 303 and act("connect", repository=address).status_code == 303
             once = [sys.executable, "-m", "service.git_sender", "--once"]
             assert run(once, capture_output=True).returncode == 0
             server.register((row()["public_key"], "read"))
@@ -342,6 +393,71 @@ def main():
     print("Workspace keys, repository copies, write access, proposals and Git in runs passed.")
 
 
+def mount(client, post, get, root):
+    """The repository is a folder of the workspace for everyone who can edit it."""
+    assert "?folder=repo" in get(root, "carol").text and "folder=repo" not in get(root, "dave").text
+    listing = get(root + "?folder=repo", "carol").text
+    assert "README.md" in listing and 'data-name="src" data-mounted' in listing and "trunk" in listing and "total.py" not in listing
+    assert "total.py" in get(root + "?folder=repo/src").text and get(root + "?folder=repo/none").status_code == 200
+    # Viewers see the files of the workspace only.
+    assert "README.md" not in get(root + "?folder=repo", "dave").text
+    file = root + "/download?path=repo/docs/분석 자료.md"
+    assert get(file, "carol").data == b"text\n" and get(file, "dave").status_code == 404 and get(file, "operator").status_code == 404
+    for path in ("repo/none", "repo/src", "repo/../x", "repo"):
+        assert get(root + "/download?path=" + path).status_code in (400, 404), path
+    assert get(root + "/image?path=repo/README.md").status_code == 415
+    assert get(root + "/search?q=TOTAL").json == ["repo/src/total.py"] and get(root + "/search?q=total", "dave").json == []
+    assert get(root + "/search?folders=1&q=repo/s").json == ["repo/src/", "repo/src/old.py", "repo/src/total.py"]
+    assert "repo/src/total.py" in get(root + "?find=total").text
+    with ZipFile(BytesIO(post(root + "/archive", {"folder": "", "name": "repo"}).data)) as archive:
+        assert set(archive.namelist()) == {"repo/README.md", "repo/src/total.py", "repo/src/old.py", "repo/docs/분석 자료.md"}
+        assert archive.read("repo/src/total.py") == b"print(1)\n"
+    assert post(root + "/archive", {"folder": "", "name": "repo"}, "dave").status_code == 404
+    sid = root.split("/")[-1]
+    assert post("/sessions", {"storage": sid, "reference": "repo/README.md"}).status_code == 302
+    assert post("/sessions", {"storage": sid, "reference": "repo/none"}).status_code == 404
+    # The files of the repository change through proposals only.
+    assert post(root + "/manage", {"folder": "repo", "action": "delete", "source": "README.md"}).status_code == 404
+
+
+def stranger(server, act, sync, row, get, page, address):
+    """A server that nobody verified. The owner confirms its fingerprint before the key of the workspace is used."""
+    known = os.environ.pop("TRACEPILOT_GIT_KNOWN_HOSTS")
+    try:
+        act("disconnect")
+        assert act("connect", repository=address).status_code == 303
+        with patch("service.connections.public_address", return_value=True):
+            met = sync()
+        assert met["public_key"] and met["problem"] is None and git_sync.sync_one() is None
+        shown = check_output(["ssh-keygen", "-lf", str(server.folder / "host.pub")], text=True).split()[1]
+        text = get(page).text
+        assert shown.startswith("SHA256:") and shown in text and "Confirm the server" in text and shown not in get(page, "bob").text
+        server.register((met["public_key"], "read"))
+        attempts = server.log.read_text()
+        # Nothing is sent before, whatever the page is asked for.
+        act("check")
+        with patch("service.connections.public_address", return_value=True):
+            sync()
+        assert server.log.read_text() == attempts and not row()["bundle"]
+        assert act("trust", fingerprint="SHA256:other").status_code == 409 and act("trust", "bob", fingerprint=shown).status_code == 403
+        assert act("trust", fingerprint=shown).status_code == 303 and "The fingerprint matches" not in get(page).text
+        act("check")
+        assert sync()["bundle"]
+        # Another key later stops the connection until the owner looks again.
+        with db() as c:
+            c.execute("UPDATE git_connection SET host_keys=%s", (git_connections.GITHUB_KEYS.splitlines()[0].strip(),))
+        act("check")
+        assert sync()["problem"] == "host_key" and "Check the server again" in get(page).text
+        assert act("scan").status_code == 303 and not row()["host_confirmed"]
+        with patch("service.connections.public_address", return_value=True):
+            assert shown.split(":")[1] in [value.split(":")[1] for _, value in git_connections.fingerprints(sync()["host_keys"])]
+        # Another repository on a confirmed server does not ask again.
+        assert act("trust", fingerprint=shown).status_code == 303 and act("connect", repository=address.replace("sales", "other")).status_code == 303
+        assert row()["host_confirmed"] and row()["public_key"] is None
+    finally:
+        os.environ["TRACEPILOT_GIT_KNOWN_HOSTS"] = known
+
+
 def runtime(client, post, get, root, sid, git, bare, temp, proposal):
     """What the worker sets up, with the real git command against the real service."""
     server = make_server("127.0.0.1", 0, app, threaded=True)
@@ -351,25 +467,27 @@ def runtime(client, post, get, root, sid, git, bare, temp, proposal):
         chat = c.execute("INSERT INTO analysis_session(owner_id,storage_id) VALUES ('alice',%s) RETURNING id", (sid,)).fetchone()["id"]
         rid = str(c.execute("SELECT submit_analysis('alice',%s,gen_random_uuid(),'Change it') AS id", (chat,)).fetchone()["id"])
         c.execute("UPDATE analysis_run SET status='running',started_at=now() WHERE id=%s", (rid,))
-        c.execute("DELETE FROM workspace_file WHERE path='repo/src/old.py'")
+        # A copy of this file was deleted in the workspace.
+        c.execute("INSERT INTO workspace_blob_name VALUES (%s,gen_random_uuid(),'repo/src/old.py')", (sid,))
     url = f"{host}/internal/{rid}"
     task = client.get(f"/internal/{rid}/input", headers={"Authorization": "Bearer " + token(rid)}).json
     connection = task["git"]
-    assert connection["branch"] == "trunk" and connection["deleted"] == ["src/old.py"] and connection["push"]
+    assert connection["branch"] == "trunk" and connection["bytes"] > 0 and connection["deleted"] == ["src/old.py"] and connection["push"]
     assert not {"public_key", "sealed_key"} & connection.keys() and "ssh-ed25519" not in json.dumps(task)
     endpoint = f"/internal/{rid}/git/repo.git/info/refs?service=git-upload-pack"
     assert client.get(endpoint).status_code == 401 and client.get(endpoint, auth=("run", "wrong")).status_code == 401
     assert client.get(endpoint, headers={"Authorization": "Basic é"}).status_code == 401
     assert client.get(endpoint.replace("upload", "other"), auth=("run", token(rid))).status_code == 403
 
-    def start(name, files):
+    def start(name, files, mounted=True):
         home, space = temp / f"home-{name}", temp / f"space-{name}"
         home.mkdir()
         for path, content in files.items():
             (space / path).parent.mkdir(parents=True, exist_ok=True)
             (space / path).write_text(content)
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUN_TOKEN": token(rid), "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
-        assert git_runtime.install(home, space, env, connection, url, ["repo/README.md"])
+        space.mkdir(exist_ok=True)
+        assert git_runtime.mount(home, space, env, connection, url, ["repo/README.md"]) is mounted
 
         def command(*args, code=0, cwd=space / "repo"):
             done = run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
@@ -378,12 +496,11 @@ def runtime(client, post, get, root, sid, git, bare, temp, proposal):
         return home, space, env, command
     original = {"repo/src/total.py": hashlib.sha256(b"print('mine')\n").digest()}
     home, space, env, command = start("one", {"repo/src/total.py": "print('mine')\n", "data.csv": "a\n"})
-    # No Git command, no checkout.
-    assert not git_runtime.untouched(home, space) and sorted(path.name for path in (space / "repo").iterdir()) == ["src"]
+    # The files are there before the first command.
+    assert (space / "repo/docs/분석 자료.md").read_text() == "text\n" and not (space / "repo/README.md").exists()
     status = command("status", "--short")
     # Deferred README.md looks unchanged, src/old.py stays deleted, and the file of the workspace wins.
     assert status == "M src/total.py\n D src/old.py".strip() or set(line.strip() for line in status.splitlines()) == {"M src/total.py", "D src/old.py"}, status
-    assert (space / "repo/docs/분석 자료.md").read_text() == "text\n" and not (space / "repo/README.md").exists()
     assert command("log", "--format=%s") == "second\nbase" and command("rev-parse", "--abbrev-ref", "HEAD@{upstream}") == "origin/trunk"
     assert set(git_runtime.untouched(home, space)) == {"repo/docs/분석 자료.md"}
     # The credential is only in the environment. Every usual address leads to the service, others lead nowhere.
@@ -501,11 +618,17 @@ def runtime(client, post, get, root, sid, git, bare, temp, proposal):
     assert left == {"data.csv", "repo/src/total.py", "repo/tool.py", "nested/keep.txt"}, left
     assert not list(space.rglob(".git")) and not (space / "repo/docs").exists()
     # A file of the workspace in the way is reported, and Git still works elsewhere.
-    home, space, env, command = start("two", {"repo": "a file"})
-    assert "could not be checked out" in run(["git", "status"], cwd=space, env=env, capture_output=True, text=True).stderr
+    home, space, env, command = start("two", {"repo": "a file"}, mounted=False)
     command("clone", "-q", connection["urls"][0], "copy", cwd=space)
     git_runtime.tidy(home, space, {})
     assert (space / "repo").read_text() == "a file"
+    # A repository that does not fit is left out, and only the files of the workspace remain.
+    with patch.object(git_runtime, "CHECKOUT_BYTES", 10):
+        home, space, env, command = start("large", {"repo/src/total.py": "mine"}, mounted=False)
+    assert [path.name for path in (space / "repo").rglob("*")] == ["src", "total.py"] and not (home / "repository").exists()
+    with patch.object(git_runtime, "room", side_effect=OSError("full")):
+        home, space, env, command = start("none", {}, mounted=False)
+    assert not list(space.iterdir())
     with db() as c:
         c.execute("UPDATE analysis_run SET status='succeeded',answer='x',finished_at=now() WHERE id=%s", (rid,))
     assert run(["git", "ls-remote", connection["urls"][0]], env=env, capture_output=True).returncode != 0
