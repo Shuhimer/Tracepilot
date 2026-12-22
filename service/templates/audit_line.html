@@ -14,6 +14,7 @@
 {%- elif e.action == 'files_restored' -%}{{ tr("{actor} undid a run's file changes ({restored} files)").format(actor=e.actor, restored=d.restored) }}
 {%- elif e.action == 'changes_applied' -%}{{ tr("{actor} applied a run's proposed changes ({count} files)").format(actor=e.actor, count=d.files) }}
 {%- elif e.action == 'changes_discarded' -%}{{ tr("{actor} discarded a run's proposed changes ({count} files)").format(actor=e.actor, count=d.files) }}
+{%- elif e.action == 'report_files_shared' -%}{{ tr('{actor} shared {count} files with administrators in an answer report').format(actor=e.actor, count=d.files) }}
 {%- elif e.action == 'api_run' -%}{{ tr('{actor} submitted an API run').format(actor=e.actor) }} · {{e.target}}
 {%- elif e.action == 'api_chat' -%}{{ tr('{actor} created a chat via API').format(actor=e.actor) }} · {{e.target}}
 {%- elif e.action == 'api_cancel' -%}{{ tr('{actor} requested cancellation via API').format(actor=e.actor) }} · {{e.target}}

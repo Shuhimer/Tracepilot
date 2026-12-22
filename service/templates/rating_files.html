@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}{{ tr('Share files with your report') }}{% endblock %}
+{% block body %}<div class="connections skills-page"><p><a href="{{url_for('conversation',sid=run.session_id,_anchor='run-'~run.id)}}">← {{ tr('Back to the chat') }}</a></p>
+<h1>{{ tr('Share files with your report') }}</h1>
+<section class="skill-card"><p>{{ tr('Administrators will see your request, the answer and only the files you select here, as they were when this analysis started. Remove or skip files with personal or confidential data.') }}</p>
+<p>{{ tr('Copies are deleted when you stop sharing, an administrator closes the report or this chat is deleted. If an administrator turns your report into a test question first, copies made for testing remain until administrators delete them.') }}</p>
+{% if files %}<form method="post" id="rating-files" class="quality-form"><label hidden>{{ tr('Filter by name') }}<input type="search" autocomplete="off"></label>
+<fieldset><legend>{{ tr('Files · up to {count}, 1 MiB in total').format(count=most) }}</legend>{% for file in files %}<label class="check"><input type="checkbox" name="path" value="{{file.path}}" data-size="{{file.size_bytes}}" {% if file.path in shared %}checked{% endif %}> <span>{{file.path}} <small>{{file.size_bytes|filesizeformat(true)}}{% if file.mentioned %} · {{ tr('Named in your request') }}{% endif %}</small></span></label>{% endfor %}</fieldset>
+<p><output data-files="{{most}}" data-bytes="{{limit}}"></output></p>
+<div class="toolbar"><button name="action" value="share">{{ tr('Share selected files') }}</button>{% if shared %} <button class="secondary" name="action" value="remove">{{ tr('Stop sharing files') }}</button>{% endif %}</div></form>
+<script src="/static/rating-files.js" defer></script>{% else %}<p>{{ tr('This analysis had no files that can be shared.') }}</p>{% endif %}
+{% if hidden %}<p>{{ tr('{count} more files are not listed.').format(count=hidden) }}</p>{% endif %}
+{% if unusable %}<p>{{ tr('{count} files cannot be shared because of their size, type or folder depth. Describe the affected rows in the report instead.').format(count=unusable) }}</p>{% endif %}</section></div>{% endblock %}

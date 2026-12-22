@@ -103,7 +103,8 @@ def create_session():
 
 def add_run_lifecycle(c, runs):
     turn_usage.add_turn_usage(c, runs)
-    ratings = {row["run_id"]: row for row in c.execute("SELECT * FROM answer_rating WHERE run_id=ANY(%s)", ([run["id"] for run in runs],))}
+    ratings = {row["run_id"]: row for row in c.execute("""SELECT q.*,ARRAY(SELECT path FROM answer_rating_file f
+        WHERE f.run_id=q.run_id ORDER BY path) AS files FROM answer_rating q WHERE run_id=ANY(%s)""", ([run["id"] for run in runs],))}
     for run in runs:
         run["rating"] = ratings.get(run["id"])
     queue_reason = None

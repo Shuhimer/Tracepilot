@@ -33,10 +33,19 @@ def capture_inputs(c, rid, storage, dataset, model, effort, *, task=None):
     return [{"path": row["path"]} for row in rows]
 
 
+REFERENCE = re.compile(r'(?:^|(?<=\s))@(?:("(?:[^"\\]|\\["\\])*")|([^\s"]+))')
+
+
+def without_markers(prompt):
+    """The same request with plain file names, for use where the files are in another folder."""
+    return REFERENCE.sub(lambda match: match[0] if (match[2] or "").startswith("agent:") else
+                         json.loads(match[1], strict=False) if match[1] else match[2], prompt)
+
+
 def mentioned(prompt):
     """Paths that a prompt refers to with @, without agents."""
     refs = set()
-    for match in re.finditer(r'(?:^|\s)@(?:("(?:[^"\\]|\\["\\])*")|([^\s"]+))', prompt):
+    for match in REFERENCE.finditer(prompt):
         if match[2] and match[2].startswith("agent:"):
             continue
         ref = json.loads(match[1], strict=False) if match[1] else match[2]

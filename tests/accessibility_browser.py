@@ -34,16 +34,19 @@ def content():
         c.execute("""INSERT INTO quality_result(evaluation_id,position,round,side,name,prompt,expected,outcome)
             SELECT %s,p,1,s,'Sample '||p,'1+1?','2',jsonb_build_object('status','succeeded','answer','It is 2','correct',s=1 OR p=1,'missing','["2"]'::jsonb)
             FROM generate_series(1,8) p,generate_series(0,1) s""", (comparison,))
-    return space, chat, comparison
+        c.execute("INSERT INTO answer_rating(run_id,helpful,reason) SELECT id,false,'number' FROM analysis_run WHERE status='succeeded'")
+        c.execute("INSERT INTO run_input_file SELECT run_id,'data.csv',gen_random_uuid(),NULL,10,false FROM answer_rating")
+        report = c.execute("SELECT run_id FROM answer_rating").fetchone()["run_id"]
+    return space, chat, comparison, report
 
 
 def main():
     source, host = axe_source(), serve(app)
     os.environ.update(PUBLIC_ORIGIN=host, TRACEPILOT_INTEGRATION_API="true", TRACEPILOT_PERSONAL_TOKENS="true")
-    space, chat, comparison = content()
+    space, chat, comparison, report = content()
     pages = [("alice", path) for path in (
         "/", f"/sessions/{chat}", "/?view=files", "/?view=chats", "/?view=reports", f"/storage/{space}", f"/storage/{space}/preferences",
-        "/schedules", "/jobs", "/notifications", "/settings/skills", "/settings/connections/personal", "/settings/library", "/settings/memory", "/settings/tokens")] + [("operator", path) for path in (
+        "/schedules", "/jobs", "/notifications", "/settings/skills", "/settings/connections/personal", "/settings/library", "/settings/memory", "/settings/tokens", f"/runs/{report}/rating/files")] + [("operator", path) for path in (
         "/admin/system", "/admin/operations", "/admin/storage", "/admin/usage", "/admin/accounts", "/admin/audit", "/admin/skills", "/admin/quality", f"/admin/quality/{comparison}", "/admin/storage-quotas", "/settings/connections/shared")]
     problems = []
     with sync_playwright() as pw:

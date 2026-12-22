@@ -49,7 +49,7 @@ jobs:
           - suite: Controller and usage
             tests: recovery runtime_capacity controller_load quality quality_samples runtime_usage run_lifecycle active_jobs usage usage_admin schedules organization operations turn_usage roadmap_upgrade cancel_run system_settings runtime_profiles runtime_registry_admin monitoring schedule_workflows cost organization_policy workflow_templates runtime_inputs
           - suite: Chromium
-            tests: download_browser transfer_browser run_notice_browser tabs_browser composer_browser cancel_browser settings_navigation storage_cleanup system_settings_browser product_navigation accessibility_browser
+            tests: download_browser transfer_browser rating_files run_notice_browser tabs_browser composer_browser cancel_browser settings_navigation storage_cleanup system_settings_browser product_navigation accessibility_browser
           - suite: Pi worker
             tests: smoke pi_recovery live_rpc runtime_pip skill_workflow execution_modes held_changes mcp_tools skill_versions
           - suite: Connections

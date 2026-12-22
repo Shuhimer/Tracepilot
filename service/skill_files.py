@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 import zipfile
 
 from flask import abort, g, make_response
+from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 
 from .db import db
@@ -26,10 +27,21 @@ def refuse(name, reason):
     abort(400, description=f"{name}: {reason}")
 
 
+def allowed_path(name):
+    path = PurePosixPath(name)
+    return not (not name or len(name) > 200 or not name.isprintable() or "\\" in name or path.is_absolute() or len(path.parts) > 4
+                or any(part in ("", ".", "..") or part.startswith(".") for part in name.split("/")))
+
+
+def supported(name):
+    """Whether a file with this name could be accepted, before reading it."""
+    path = PurePosixPath(name)
+    return allowed_path(name) and path.name.casefold() != "skill.md" and path.suffix.lower() in TEXT | BINARY
+
+
 def checked(name, data):
     path = PurePosixPath(name)
-    if (not name or len(name) > 200 or not name.isprintable() or "\\" in name or path.is_absolute() or len(path.parts) > 4
-            or any(part in ("", ".", "..") or part.startswith(".") for part in name.split("/"))):
+    if not allowed_path(name):
         refuse(name[:200], tr("Use a relative path without hidden files, at most four levels deep."))
     if path.name.casefold() == "skill.md":
         refuse(name, tr("Enter the instructions in the form. Attach only supporting files."))
@@ -72,9 +84,9 @@ def unpack(name, data):
     return result
 
 
-def from_uploads(c, uploads, previous=None, remove=()):
+def from_uploads(c, uploads, previous=None, remove=(), base=()):
     """Return the digest for the kept and uploaded files, or None without files."""
-    files = {item["path"]: item for item in contents(c, previous) if item["path"] not in remove}
+    files = {item["path"]: item for item in [*contents(c, previous), *base] if item["path"] not in remove}
     for upload in uploads:
         if not upload.filename:
             continue
@@ -86,14 +98,31 @@ def from_uploads(c, uploads, previous=None, remove=()):
             files[name] = checked(name, content)
     if not files:
         return None
-    if len(files) > MAX_FILES:
-        abort(400, description=tr("Attach at most {count} files.").format(count=MAX_FILES))
-    if sum(item["size"] for item in files.values()) > MAX_BYTES:
-        abort(400, description=tr("The files are larger than 1 MiB in total."))
-    if len({path.casefold() for path in files}) != len(files) or any(
-            other.startswith(path + "/") for path in files for other in files):
-        abort(400, description=tr("Two files have the same path."))
+    check_set(files.values())
     return save_bundle(c, [files[path] for path in sorted(files)])
+
+
+def check_set(items):
+    paths = [item["path"] for item in items]
+    if len(paths) > MAX_FILES:
+        abort(400, description=tr("Attach at most {count} files.").format(count=MAX_FILES))
+    if sum(item["size"] for item in items) > MAX_BYTES:
+        abort(400, description=tr("The files are larger than 1 MiB in total."))
+    if len({path.casefold() for path in paths}) != len(paths) or any(
+            other.startswith(path + "/") for path in paths for other in paths):
+        abort(400, description=tr("Two files have the same path."))
+
+
+def remove_unused(c, digest):
+    """Delete a set of files once no skill, sample, comparison or waiting run needs it."""
+    if not digest or c.execute("""SELECT 1 FROM analysis_run WHERE status IN ('queued','running')
+            AND tool_settings->'skill_snapshot' @> %s LIMIT 1""", (Jsonb([{"bundle": digest}]),)).fetchone():
+        return
+    try:
+        with c.transaction():
+            c.execute("DELETE FROM skill_bundle WHERE digest=%s", (digest,))
+    except ForeignKeyViolation:
+        pass
 
 
 def save_bundle(c, ordered):

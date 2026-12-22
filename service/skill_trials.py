@@ -55,7 +55,8 @@ def init_app(app):
         sample = None
         if request.form.get("sample"):
             with db() as c:
-                sample = c.execute("SELECT * FROM quality_sample WHERE id::text=%s", (request.form["sample"],)).fetchone()
+                sample = c.execute("SELECT * FROM quality_sample WHERE id::text=%s AND (%s OR NOT reported)", (request.form["sample"], g.is_admin)).fetchone()
+            # Questions and files that someone reported are for administrators only.
             if not sample:
                 abort(404)
             prompt = sample["prompt"]

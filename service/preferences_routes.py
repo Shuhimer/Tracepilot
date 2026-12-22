@@ -184,7 +184,7 @@ def manage_skills():
                 skill["trials"]=c.execute("""SELECT id,prompt,created_at,revision=%s AS current FROM skill_trial
                     WHERE owner_id=%s AND name=%s ORDER BY created_at DESC LIMIT 5""",
                     ("" if skill["builtin"] else user_skills.revision(skill),g.owner,skill["name"])).fetchall()
-            return render_template("skills.html",skills=skills,samples=c.execute("SELECT id,name FROM quality_sample ORDER BY name").fetchall(),stores=[store for store in visible_stores(c) if permits(store["role"],"analyze")])
+            return render_template("skills.html",skills=skills,samples=c.execute("SELECT id,name FROM quality_sample WHERE %s OR NOT reported ORDER BY name",(g.is_admin,)).fetchall(),stores=[store for store in visible_stores(c) if permits(store["role"],"analyze")])
 
         action=request.form.get("action")
         name=request.form.get("name")

@@ -10,10 +10,11 @@ from uuid import uuid4
 from flask import abort, current_app, g, redirect, render_template, request, url_for
 from psycopg.types.json import Jsonb
 
-from . import blobs, catalog, run_modes, skill_files
+from . import blobs, catalog, rating_files, run_modes, skill_files
 from .authorization import require_site_admin
 from .db import db
 from .i18n import get_language, tr
+from .run_files import without_markers
 
 SCALES = {"만": 10**4, "억": 10**8, "천": 10**3, "万": 10**4, "億": 10**8, "千": 10**3,
           "k": 10**3, "m": 10**6, "b": 10**9, "thousand": 10**3, "million": 10**6, "billion": 10**9}
@@ -276,6 +277,16 @@ def submit(c, evaluation, samples, first, rounds):
                      sample["reported"], key))
 
 
+def delete(c, evaluation):
+    if c.execute("""SELECT 1 FROM quality_result q JOIN analysis_run r ON r.id=q.run_id
+            WHERE q.evaluation_id=%s AND r.status IN ('queued','running') LIMIT 1""", (evaluation["id"],)).fetchone():
+        abort(409, description=tr("Wait until the current runs finish."))
+    bundles = c.execute("SELECT DISTINCT bundle FROM quality_result WHERE evaluation_id=%s", (evaluation["id"],)).fetchall()
+    c.execute("DELETE FROM quality_evaluation WHERE id=%s", (evaluation["id"],))
+    for row in bundles:
+        skill_files.remove_unused(c, row["bundle"])
+
+
 def stop(c, evaluation):
     c.execute("""UPDATE analysis_run SET cancel_requested=true,status=CASE WHEN status='queued' THEN 'canceled' ELSE status END
         WHERE id IN (SELECT run_id FROM quality_result WHERE evaluation_id=%s) AND status IN ('queued','running') AND NOT cancel_requested""",
@@ -318,6 +329,8 @@ def init_app(app):
                 ON CONFLICT(run_id) DO UPDATE SET helpful=excluded.helpful,reason=excluded.reason,note=excluded.note,
                     shared=excluded.shared,updated_at=now()""", (rid, helpful, reason, "" if helpful else note,
                     not helpful and "shared" in request.form))
+        if not helpful and request.form.get("next") == "files":
+            return redirect(url_for("rating_files", rid=rid), 303)
         return redirect(url_for("conversation", sid=run["session_id"], _anchor=f"run-{rid}"), 303)
 
     @app.route("/admin/quality", methods=["GET", "POST"])
@@ -329,20 +342,27 @@ def init_app(app):
                 if action == "defaults":
                     add_defaults(c)
                 elif action == "delete":
-                    c.execute("DELETE FROM quality_sample WHERE id::text=%s", (request.form["id"],))
+                    removed = c.execute("DELETE FROM quality_sample WHERE id::text=%s RETURNING bundle", (request.form["id"],)).fetchone()
+                    if removed:
+                        skill_files.remove_unused(c, removed["bundle"])
                 elif action == "dismiss":
                     c.execute("UPDATE answer_rating SET shared=false WHERE run_id::text=%s", (request.form["id"],))
                 elif action == "save":
                     name, prompt = request.form["name"].strip(), request.form["prompt"].strip()
                     if not 1 <= len(name) <= 100 or not name.isprintable() or not 1 <= len(prompt) <= 8000 or "\0" in prompt or prompt.startswith("/"):
                         abort(400, description=tr("Enter a request without a leading slash command."))
-                    bundle = skill_files.from_uploads(c, request.files.getlist("files"))
-                    reported = c.execute("UPDATE answer_rating SET shared=false WHERE run_id::text=%s AND shared RETURNING run_id",
-                                         (request.form.get("source", ""),)).fetchone() is not None
+                    source = request.form.get("source", "")
+                    reported = c.execute("SELECT 1 FROM answer_rating WHERE run_id::text=%s AND shared FOR UPDATE", (source,)).fetchone() is not None
+                    if source and not reported:
+                        abort(409, description=tr("The author no longer shares this report."))
+                    shared = rating_files.shared_items(c, source, request.form.getlist("shared_file")) if reported else []
+                    bundle = skill_files.from_uploads(c, request.files.getlist("files"), base=shared)
                     if not c.execute("""INSERT INTO quality_sample(name,prompt,expected,bundle,reported) VALUES (%s,%s,%s,%s,%s)
                             ON CONFLICT(name) DO NOTHING RETURNING id""",
                             (name, prompt, expected_field(request.form["expected"]), bundle, reported)).fetchone():
                         abort(409, description=tr("A sample with this name already exists."))
+                    # Only now: this also removes the author's shared copies.
+                    c.execute("UPDATE answer_rating SET shared=false WHERE run_id::text=%s", (source,))
                 elif action == "evaluate":
                     evaluation = start(c)
                     return redirect(url_for("show_evaluation", eid=evaluation), 303)
@@ -353,9 +373,12 @@ def init_app(app):
                 FROM answer_rating q LEFT JOIN LATERAL (SELECT model_id AS model FROM model_call_usage
                     WHERE run_id=q.run_id ORDER BY call_number DESC LIMIT 1) u ON true
                 WHERE q.updated_at>now()-interval '90 days' GROUP BY 1 ORDER BY 2 DESC""").fetchall()
-            candidates = c.execute("""SELECT q.run_id,q.reason,q.note,q.updated_at,r.prompt,r.answer FROM answer_rating q
+            candidates = c.execute("""SELECT q.run_id,q.reason,q.note,q.updated_at,r.prompt,r.answer,
+                    ARRAY(SELECT path FROM answer_rating_file f WHERE f.run_id=q.run_id ORDER BY path) AS files FROM answer_rating q
                 JOIN analysis_run r ON r.id=q.run_id WHERE q.shared ORDER BY q.updated_at DESC LIMIT 50""").fetchall()
             source = next((row for row in candidates if str(row["run_id"]) == request.args.get("from")), None)
+            if source:
+                source["prompt"] = without_markers(source["prompt"])
             samples = c.execute("""SELECT q.*,(SELECT array_agg(f->>'path') FROM jsonb_array_elements(b.files) f) AS files
                 FROM quality_sample q LEFT JOIN skill_bundle b ON b.digest=q.bundle ORDER BY q.name""").fetchall()
             evaluations = c.execute("SELECT id,name,created_at,created_by FROM quality_evaluation ORDER BY created_at DESC LIMIT 50").fetchall()
@@ -375,6 +398,9 @@ def init_app(app):
                     repeat(c, evaluation)
                 elif request.form["action"] == "stop":
                     stop(c, evaluation)
+                elif request.form["action"] == "delete":
+                    delete(c, evaluation)
+                    return redirect(url_for("admin_quality"), 303)
                 else:
                     abort(400)
                 return redirect(url_for("show_evaluation", eid=eid), 303)
