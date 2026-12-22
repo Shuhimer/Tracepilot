@@ -1,5 +1,6 @@
 """Large uploads and downloads continue after an interruption, without repeating data or skipping checks."""
 from contextlib import contextmanager
+from hashlib import sha256
 import os
 from io import BytesIO
 from pathlib import Path
@@ -15,12 +16,13 @@ from service import blobs
 from service.file_limits import UPLOAD_PART as PART
 
 DATA = os.urandom(PART * 2 + 12345)
+HASHES = [sha256(DATA[i:i+PART]).hexdigest() for i in range(0, len(DATA), PART)]
 client = app.test_client()
 alice, bob = auth("alice"), auth("bob")
 
 
 def begin(base, path="big.bin", who=alice, **values):
-    return client.post(base + "/uploads", headers=who, json={"folder": "", "path": path, "size": len(DATA), "modified": 7, **values})
+    return client.post(base + "/uploads", headers=who, json={"folder": "", "path": path, "size": len(DATA), "modified": 7, "partHashes": HASHES, **values})
 
 
 def send(base, uid, offset, who=alice, data=None):
@@ -67,6 +69,16 @@ def check_uploads(base, sid):
     assert send(base, uid, PART, data=b"x" * (PART + 1)).status_code == 413
     assert finish(base, uid).status_code == 409
     # Choosing the same file again continues. Another file or person starts over.
+    # A different file with identical metadata and even the same first part must not
+    # share an upload. A wrong part cannot advance the original session either.
+    other = begin(base, partHashes=[*HASHES[:-1], "0"*64])
+    assert other.status_code == 201 and other.json["received"] == 0 and other.json["id"] != uid
+    assert send(base, uid, PART, data=b"x"*PART).status_code == 422
+    assert begin(base, partHashes=HASHES[:-1]).status_code == 400
+    assert begin(base, partHashes=["bad"]*len(HASHES)).status_code == 400
+    legacy = begin(base, partHashes=None).json["id"]
+    assert send(base, legacy, 0).status_code == 200
+    assert begin(base, partHashes=None).json["received"] == 0
     same = begin(base)
     assert same.status_code == 200 and same.json["id"] == uid and same.json["received"] == PART
     assert begin(base, modified=8).json["id"] != uid
@@ -103,6 +115,10 @@ def check_uploads(base, sid):
         raise OSError("The server stopped after storing the object")
     with patch.object(blobs, "finish", crash), patch.dict(app.config, PROPAGATE_EXCEPTIONS=False):
         assert finish(base, uid).status_code == 500
+    from service.files_routes import referenced_blobs
+    with db() as c:
+        interrupted = c.execute("SELECT blob,state FROM file_upload WHERE id=%s", (uid,)).fetchone()
+        assert interrupted["state"] == "receiving" and str(interrupted["blob"]) in referenced_blobs(c, sid)
     assert finish(base, uid).status_code == 200
 
     # A withdrawn permission ends the upload.
@@ -121,7 +137,6 @@ def check_uploads(base, sid):
     with db() as c:
         c.execute("DELETE FROM workspace_storage_limit WHERE storage_id=%s", (sid,))
     # The complete object is not offered for deletion while it waits.
-    from service.files_routes import referenced_blobs
     with db() as c:
         row = c.execute("SELECT blob,state FROM file_upload WHERE id=%s", (uid,)).fetchone()
         assert row["state"] == "stored" and str(row["blob"]) in referenced_blobs(c, sid)

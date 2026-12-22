@@ -68,9 +68,10 @@ def mount(home, root, env, connection, url, deferred=()):
     home, repo, branch = Path(home), Path(root, "repo"), connection["branch"]
     data, wanted, written = home / "repository", [], {}
     created = not repo.exists()
+    initializing = False
     try:
         configure(home, env, connection, url)
-        if repo.is_symlink() or repo.exists() and not repo.is_dir() or (repo / ".git").exists():
+        if repo.is_symlink() or repo.exists() and not repo.is_dir() or os.path.lexists(repo / ".git"):
             raise OSError("repo/ is used by other files")
         existing = {path.relative_to(repo).as_posix() for path in repo.rglob("*") if not path.is_dir()} if repo.exists() else set()
 
@@ -79,6 +80,7 @@ def mount(home, root, env, connection, url, deferred=()):
                                   stderr=subprocess.PIPE, timeout=300).stdout
         repo.mkdir(parents=True, exist_ok=True)
         limit = room(connection, home, repo)
+        initializing = True
         git("init", "-q", "--separate-git-dir", str(data))
         git("remote", "add", "origin", connection["urls"][0])
         git("fetch", "-q", "origin")
@@ -113,10 +115,11 @@ def mount(home, root, env, connection, url, deferred=()):
         for name in wanted:
             if (repo / name).is_file() or (repo / name).is_symlink():
                 (repo / name).unlink()
-        shutil.rmtree(data, ignore_errors=True)
+        if initializing:
+            shutil.rmtree(data, ignore_errors=True)
         if created and repo.is_dir() and not repo.is_symlink():
             shutil.rmtree(repo, ignore_errors=True)
-        elif (repo / ".git").is_file():
+        elif initializing and (repo / ".git").is_file():
             (repo / ".git").unlink()
         return False
 

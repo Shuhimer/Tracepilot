@@ -251,7 +251,7 @@ def end_proposals(c, sid):
     if c.execute("SELECT 1 FROM git_proposal WHERE storage_id=%s AND state='approved' AND sending_until>now()", (sid,)).fetchone():
         abort(409, description=tr("The branch is being created. Try again in a few minutes."))
     c.execute("""UPDATE git_proposal SET state='failed',problem='changed',sending_until=NULL
-        WHERE storage_id=%s AND state IN ('pending','approved')""", (sid,))
+        WHERE storage_id=%s AND state IN ('pending','approved','failed')""", (sid,))
 
 
 def change(c, sid, item, action):

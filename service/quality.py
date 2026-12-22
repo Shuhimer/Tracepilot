@@ -346,20 +346,21 @@ def init_app(app):
                     if removed:
                         skill_files.remove_unused(c, removed["bundle"])
                 elif action == "dismiss":
+                    rating_files.lock_report(c, request.form["id"], request.form.get("report_version"))
                     c.execute("UPDATE answer_rating SET shared=false WHERE run_id::text=%s", (request.form["id"],))
                 elif action == "save":
                     name, prompt = request.form["name"].strip(), request.form["prompt"].strip()
                     if not 1 <= len(name) <= 100 or not name.isprintable() or not 1 <= len(prompt) <= 8000 or "\0" in prompt or prompt.startswith("/"):
                         abort(400, description=tr("Enter a request without a leading slash command."))
                     source = request.form.get("source", "")
-                    reported = c.execute("SELECT 1 FROM answer_rating WHERE run_id::text=%s AND shared FOR UPDATE", (source,)).fetchone() is not None
-                    if source and not reported:
-                        abort(409, description=tr("The author no longer shares this report."))
-                    shared = rating_files.shared_items(c, source, request.form.getlist("shared_file")) if reported else []
+                    shared = []
+                    if source:
+                        rating_files.lock_report(c, source, request.form.get("report_version"))
+                        shared = rating_files.shared_items(c, source, request.form.getlist("shared_file"))
                     bundle = skill_files.from_uploads(c, request.files.getlist("files"), base=shared)
                     if not c.execute("""INSERT INTO quality_sample(name,prompt,expected,bundle,reported) VALUES (%s,%s,%s,%s,%s)
                             ON CONFLICT(name) DO NOTHING RETURNING id""",
-                            (name, prompt, expected_field(request.form["expected"]), bundle, reported)).fetchone():
+                            (name, prompt, expected_field(request.form["expected"]), bundle, bool(source))).fetchone():
                         abort(409, description=tr("A sample with this name already exists."))
                     # Only now: this also removes the author's shared copies.
                     c.execute("UPDATE answer_rating SET shared=false WHERE run_id::text=%s", (source,))

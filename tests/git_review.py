@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from smoke import app, db
-from service import git_sender
+from service import git_connections, git_sender
 from service.git_sender import push
 
 
@@ -125,9 +125,14 @@ def main():
             c.execute("UPDATE workspace_share SET role='editor' WHERE member_id='bob'")
         assert git_sender.send_one() is False and proposal()["problem"]=="access"
         assert git("--git-dir",dest,"branch","--list","tracepilot/"+pid)==""
-        # A proposed file that changed in the mirror cannot be approved.
+        # Ending a connection also invalidates failed proposals, even with identical files.
         with db() as c:
             c.execute("UPDATE workspace_share SET role='admin' WHERE member_id='bob'")
+            git_connections.end_proposals(c,sid)
+        assert proposal()["problem"]=="changed"
+        assert 'value="retry"' not in client.get(url+"?review="+pid,auth=("bob","pw")).text
+        assert post(url,{"action":"retry","id":pid},"bob").status_code==409
+        # A proposed file that changed in the mirror cannot be approved.
         assert post(url,{"action":"reject","id":pid},"bob").status_code==303
         assert post(url,dict(form,revision=base2,change=[files()["repo/"+path]])).status_code==303
         (Path(folder)/path).write_text("moved on\n")

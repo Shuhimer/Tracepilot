@@ -36,7 +36,7 @@ def describe(c, sid):
     # Imported files that were deleted from the workspace are not checked out again.
     deleted = [row["path"].removeprefix("repo/") for row in c.execute("""SELECT DISTINCT path FROM workspace_blob_name b
         WHERE storage_id=%s AND starts_with(path,'repo/') AND NOT EXISTS (SELECT 1 FROM workspace_file f
-            WHERE f.storage_id=b.storage_id AND f.path=b.path) LIMIT 1000""", (sid,))]
+            WHERE f.storage_id=b.storage_id AND f.path=b.path)""", (sid,))]
     return {"name": label(item), "branch": item["current_branch"], "urls": addresses(item), "deleted": deleted, "push": item["writable"],
             "bytes": item["bundle_bytes"] or 0}
 

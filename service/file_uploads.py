@@ -1,6 +1,8 @@
 """Uploads of large files in parts. A lost connection or a replaced web server costs one part at most.
 
 Parts go to the shared storage and their state to the database, so any web replica can continue."""
+from hashlib import sha256
+import re
 from uuid import uuid4
 
 from flask import Blueprint, current_app, g, jsonify, request
@@ -72,6 +74,10 @@ def start(sid):
         abort(400)
     if size > FILE_LIMIT:
         abort(413)
+    hashes = data.get("partHashes")
+    if hashes is not None and (not isinstance(hashes, list) or len(hashes) != (size + UPLOAD_PART - 1) // UPLOAD_PART
+                               or any(not isinstance(h, str) or not re.fullmatch("[0-9a-f]{64}", h) for h in hashes)):
+        abort(400)
     folder = valid_path(folder, empty=True)
     path = valid_path(path)
     path = valid_path(folder + "/" + path if folder else path)
@@ -81,11 +87,13 @@ def start(sid):
             sid = personal_space(c)["id"]
         writable(c, sid, lock=False)
         check_target(c, sid, path, data.get("replacement"))
-        # The same file chosen again, for example after the page was reloaded.
-        row = c.execute(f"""UPDATE file_upload SET updated_at=now() WHERE id=(SELECT id FROM file_upload
+        # A NULL manifest never matches, even for two legacy clients with identical metadata.
+        # Match every part so concurrent requests cannot advance each other across different files.
+        row = c.execute(f"""UPDATE file_upload SET updated_at=now() WHERE state<>'recorded'
+                AND id=(SELECT id FROM file_upload
                 WHERE owner_id=%s AND storage_id=%s AND path=%s AND size_bytes=%s AND modified=%s
-                    AND state<>'recorded' AND updated_at>now()-interval '{KEPT}'
-                ORDER BY updated_at DESC LIMIT 1) RETURNING *""", (g.owner, sid, path, size, modified)).fetchone()
+                    AND part_hashes=%s::text[] AND state<>'recorded' AND updated_at>now()-interval '{KEPT}'
+                ORDER BY updated_at DESC LIMIT 1) RETURNING *""", (g.owner, sid, path, size, modified, hashes)).fetchone()
         if row:
             return progress(row)
         # The final check decides. This one avoids sending a file that cannot be kept.
@@ -96,8 +104,8 @@ def start(sid):
     remote = blobs.begin(sid, blob)
     try:
         with db() as c:
-            row = c.execute("""INSERT INTO file_upload(storage_id,owner_id,path,size_bytes,modified,blob,remote_id)
-                VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""", (sid, g.owner, path, size, modified, blob, remote)).fetchone()
+            row = c.execute("""INSERT INTO file_upload(storage_id,owner_id,path,size_bytes,modified,blob,remote_id,part_hashes)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""", (sid, g.owner, path, size, modified, blob, remote, hashes)).fetchone()
     except Exception:
         blobs.abandon(sid, blob, remote)
         raise
@@ -119,6 +127,8 @@ def part(sid, uid):
             return progress(row, 409)
         if len(data) != min(UPLOAD_PART, row["size_bytes"] - offset) or not data:
             abort(400)
+        if row["part_hashes"] is not None and sha256(data).hexdigest() != row["part_hashes"][len(row["parts"])]:
+            return tr("The file changed or can no longer be read. Select it again."), 422
         saved = blobs.append(sid, row["blob"], row["remote_id"], len(row["parts"]) + 1, offset, data)
         row = c.execute("""UPDATE file_upload SET received=received+%s,parts=parts||%s,updated_at=now()
             WHERE id=%s RETURNING *""", (len(data), Jsonb([saved]), uid)).fetchone()

@@ -60,6 +60,15 @@ def share(c, run, paths):
     audit(c, run["storage_id"], "report_files_shared", str(run["id"]), files=len(files))
 
 
+def lock_report(c, rid, version):
+    """Keep the report and its files unchanged until the admin action commits."""
+    row = c.execute("SELECT updated_at FROM answer_rating WHERE run_id::text=%s AND shared FOR UPDATE", (rid,)).fetchone()
+    if not row:
+        abort(409, description=tr("The author no longer shares this report."))
+    if row["updated_at"].isoformat() != version:
+        abort(409, description=tr("This version is no longer the current one. Reload the page."))
+
+
 def shared_items(c, rid, paths):
     """The chosen copies in the form of sample files."""
     rows = c.execute("SELECT path,content FROM answer_rating_file WHERE run_id::text=%s AND path=ANY(%s) ORDER BY path", (rid, list(paths))).fetchall()
@@ -73,7 +82,8 @@ def init_app(app):
             run = reported_answer(c, rid, lock=request.method == "POST")
             if request.method == "POST":
                 if request.form["action"] == "remove":
-                    c.execute("DELETE FROM answer_rating_file WHERE run_id=%s", (rid,))
+                    if c.execute("DELETE FROM answer_rating_file WHERE run_id=%s", (rid,)).rowcount:
+                        c.execute("UPDATE answer_rating SET updated_at=now() WHERE run_id=%s", (rid,))
                 elif request.form["action"] == "share":
                     paths = list(dict.fromkeys(request.form.getlist("path")))
                     if not 1 <= len(paths) <= skill_files.MAX_FILES:

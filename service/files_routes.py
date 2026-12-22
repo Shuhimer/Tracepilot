@@ -251,8 +251,8 @@ def referenced_blobs(c,sid):
         -- Versions a run started from stay while its chat exists, so its file changes can be undone.
         UNION SELECT i.blob::text FROM run_input_file i JOIN analysis_run r ON r.id=i.run_id
             WHERE r.storage_id=%s AND i.blob IS NOT NULL
-        -- Complete uploads that wait to be added to the workspace.
-        UNION SELECT blob::text FROM file_upload WHERE storage_id=%s AND state='stored'
+        -- finish() may have made the object visible before the state transition committed.
+        UNION SELECT blob::text FROM file_upload WHERE storage_id=%s AND state<>'recorded'
         -- The connected Git repository and files of proposals that can still be sent.
         UNION SELECT bundle::text FROM git_connection WHERE storage_id=%s AND bundle IS NOT NULL
         UNION SELECT f.blob::text FROM git_proposal_file f JOIN git_proposal p ON p.id=f.proposal_id

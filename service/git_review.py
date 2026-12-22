@@ -189,6 +189,11 @@ def reset(c, sid, repo):
         c.execute("DELETE FROM "+table+" WHERE storage_id=%s AND path=ANY(%s)",(sid,paths))
 
 
+def retryable(item, linked):
+    # Older failures may predate the current repository even without a 'changed' marker.
+    return item["problem"]!="changed" and (not linked or item["created_at"]>linked["created_at"])
+
+
 def decide(c, sid, repo, action, manager):
     item=c.execute("""SELECT * FROM git_proposal WHERE storage_id=%s AND id::text=%s
         AND state IN ('pending','approved','failed') FOR UPDATE""",(sid,request.form["id"])).fetchone()
@@ -203,6 +208,8 @@ def decide(c, sid, repo, action, manager):
     else:
         if item["state"]!={"approve":"pending","retry":"failed"}[action]:
             abort(409)
+        if action=="retry" and not retryable(item,git_connections.connection(c,sid)):
+            abort(409,description=tr("Source or workspace version changed."))
         require_sendable(c,sid)
         files=files_of(c,item["id"])
         try:
@@ -278,6 +285,8 @@ def init_app(app):
                 item["files"]=files_of(c,item["id"])
                 item["pull"]=pulls.get(item["id"])
                 if str(item["id"])==request.args.get("review"):
+                    if item["state"]=="failed" and not retryable(item,linked):
+                        continue
                     try:
                         if item["state"]=="failed" or item["pushed"] or current(c,sid,item["files"]):
                             _,item["diff"]=change(repo,sid,item["files"],item["revision"])

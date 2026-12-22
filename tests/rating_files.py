@@ -85,21 +85,40 @@ def sharing(space):
     assert post(rate, "alice", rating="wrong", reason="number", shared="1").status_code == 303 and get(file + "other.csv").status_code == 200
     assert post(page, "alice", action="remove").status_code == 303 and get(file + "other.csv").status_code == 404
     for withdraw in (lambda: post(rate, "alice", rating="wrong", reason="number"), lambda: post(rate, "alice", rating="helpful"),
-                     lambda: post("/admin/quality", action="dismiss", id=str(run))):
+                     lambda: post("/admin/quality", action="dismiss", id=str(run), report_version=report_version(get("/admin/quality").text))):
         assert post(rate, "alice", rating="wrong", reason="number").status_code == 303
         assert post(page, "alice", action="share", path=["other.csv"]).status_code == 303 and one("SELECT 1 FROM answer_rating_file")
         assert withdraw().status_code == 303 and not one("SELECT 1 FROM answer_rating_file")
     return run
 
 
+def report_version(form):
+    return re.search(r'name="report_version" value="([^"]+)"', form).group(1)
+
+
 def samples(run):
     page, rate = f"/runs/{run}/rating/files", f"/runs/{run}/rating"
-    post(rate, "alice", rating="wrong", reason="number")
+    post(rate, "alice", rating="wrong", reason="number", shared="1")
+    fields = dict(action="save", name="Reported total", prompt="Total of data/sales.csv?", source=str(run))
+    url = f"/admin/quality?from={run}"
+    # Even an empty selection belongs to the report version shown to the administrator.
+    empty = report_version(get(url).text)
+    assert post(page, "alice", action="share", path=["data/sales.csv"]).status_code == 303
+    assert post("/admin/quality", **fields, report_version=empty, expected="30").status_code == 409
+    first = report_version(get(url).text)
+    assert post(page, "alice", action="remove").status_code == 303
+    assert post("/admin/quality", **fields, report_version=first, shared_file="data/sales.csv", expected="30").status_code == 409
+    assert post(page, "alice", action="share", path=["other.csv"]).status_code == 303
+    previous = report_version(get(url).text)
     assert post(page, "alice", action="share", path=["data/sales.csv", "other.csv"]).status_code == 303
-    form = get(f"/admin/quality?from={run}").text
+    assert post("/admin/quality", action="dismiss", id=str(run), report_version=previous).status_code == 409
+    assert post("/admin/quality", **fields, report_version=previous, shared_file="other.csv", expected="30").status_code == 409
+    assert post("/admin/quality", **fields, expected="30").status_code == 409
+    assert not one("SELECT 1 FROM quality_sample")
+    form = get(url).text
     assert form.count('name="shared_file"') == 2 and ">Total of data/sales.csv?</textarea>" in form
     # A refused sample keeps the report, and only selected copies are taken.
-    fields = dict(action="save", name="Reported total", prompt="Total of data/sales.csv?", source=str(run), shared_file=["data/sales.csv", "not-shared.csv"])
+    fields.update(report_version=report_version(form), shared_file=["data/sales.csv", "not-shared.csv"])
     assert post("/admin/quality", **fields, expected="").status_code == 400 and one("SELECT 1 FROM answer_rating_file")
     assert post("/admin/quality", **fields, expected="30").status_code == 303
     row = one("SELECT q.id::text,q.reported,q.bundle,b.files FROM quality_sample q JOIN skill_bundle b ON b.digest=q.bundle")

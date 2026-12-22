@@ -125,12 +125,26 @@ if (uploadBox) {
     throw failed();
   }
   const partSize=5*1024*1024;
+  // Read one part at a time. Without Web Crypto a new selection starts a fresh upload.
+  async function manifest(file){
+    if (!window.crypto?.subtle) return null;
+    const hashes=[];
+    for (let pos=0;pos<file.size;pos+=partSize){
+      const bytes=await file.slice(pos,pos+partSize).arrayBuffer();
+      const hash=await crypto.subtle.digest('SHA-256',bytes);
+      hashes.push(Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join(''));
+    }
+    return hashes;
+  }
   // A large file arrives in parts. The server knows how much it has, also after this page was reloaded.
   async function sendParts(path,file,replacement,label){
+    let partHashes;
+    try {partHashes=await manifest(file);}
+    catch {throw Error(window.tpText("The file changed or can no longer be read. Select it again."));}
     const alive={at:Date.now()};
     const post=(url,data)=>insist(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,replacement})},alive);
     let response=await post(uploadBox.action.replace(/\/files$/,'/uploads'),
-      {folder:uploadBox.elements.folder.value,path,size:file.size,modified:Math.max(0,file.lastModified)});
+      {folder:uploadBox.elements.folder.value,path,partHashes,size:file.size,modified:Math.max(0,file.lastModified)});
     if (!response.ok) await refuse(response);
     let state=await response.json();
     const url='/storage/'+state.storage+'/uploads/'+state.id;
@@ -144,6 +158,7 @@ if (uploadBox) {
       response=await insist(url+'?offset='+state.received,{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:part},alive);
       status.textContent=label;
       // 409 reports what the server already has, for example when only its answer was lost.
+      if (response.status===422) throw Error(window.tpText("The file changed or can no longer be read. Select it again."));
       if (!response.ok && (response.status!==409 || ++repeats>50)) await refuse(response);
       if (response.ok) repeats=0;
       state=await response.json();

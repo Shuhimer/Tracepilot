@@ -10,7 +10,7 @@ from uuid import uuid4
 from flask import Response, request
 
 from pi_recovery import FinishedJob, app, controller, db, local_server, model_stream, provider, token
-from service import blobs
+from service import blobs, git_http, git_runtime
 
 observed = []
 COMMAND = """set -e
@@ -52,6 +52,13 @@ def main():
         os.environ.update(BLOB_ROOT=str(folder / "blobs"), MODEL_URL=mock + "/git", TRACEPILOT_GIT_CONNECTIONS="true",
                           NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
         (folder / "blobs").mkdir()
+        home, root = folder / "home", folder / "existing"
+        home.mkdir()
+        (root / "repo").mkdir(parents=True)
+        marker = root / "repo/.git"
+        marker.write_text("gitdir: ../other")
+        assert not git_runtime.mount(home, root, os.environ.copy(), {"branch": "main", "urls": []}, host)
+        assert marker.read_text() == "gitdir: ../other"
         work = folder / "work"
 
         def git(*args):
@@ -70,6 +77,9 @@ def main():
         with db() as c:
             c.execute("""INSERT INTO git_connection(storage_id,host,repository,created_by,public_key,sealed_key,writable,current_branch,revision,bundle)
                 VALUES (%s,'github.com','team/sales','recovery','public','SEALED',true,'main',%s,%s)""", (space, git("rev-parse", "HEAD"), bundle))
+            c.execute("""INSERT INTO workspace_blob_name(storage_id,blob,path)
+                SELECT %s,gen_random_uuid(),'repo/deleted-' || n FROM generate_series(1,1001) n""", (space,))
+            assert set(git_http.describe(c, space)["deleted"]) == {f"deleted-{n}" for n in range(1, 1002)}
         assert post("/sessions", storage=space, key=str(uuid4()), prompt="Fix the totals").status_code == 302
         with db() as c:
             rid = c.execute("SELECT id FROM claim_analysis()").fetchone()["id"]

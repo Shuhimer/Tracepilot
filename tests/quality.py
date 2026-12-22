@@ -2,6 +2,7 @@
 from io import BytesIO
 from itertools import product
 import os
+import re
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
@@ -69,8 +70,10 @@ def main():
         # Administrators see the count, but not a question that was not shared.
         assert "secret question" not in get(page).text and "0%" in get(page).text
         assert post(rate, "alice", rating="wrong", reason="number", note="It is 5", shared="1").status_code == 303
-        assert "secret question" in get(page).text and "secret question</textarea>" in get(f"{page}?from={run}").text
-        sample = dict(action="save", name="From a user", prompt="Total of data.csv?", expected=" 5 \n\n", source=str(run))
+        form = get(f"{page}?from={run}").text
+        assert "secret question" in get(page).text and "secret question</textarea>" in form
+        version = re.search(r'name="report_version" value="([^"]+)"', form).group(1)
+        sample = dict(action="save", name="From a user", prompt="Total of data.csv?", expected=" 5 \n\n", source=str(run), report_version=version)
         assert post(page, **sample, files=(BytesIO(b"a\n2\n3\n"), "data.csv")).status_code == 303
         assert "secret question" not in get(page).text and post(page, **sample).status_code == 409
         # Adding them again, in another language or over those of an earlier version, creates no duplicates.
