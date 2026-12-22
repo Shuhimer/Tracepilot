@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -33,7 +33,7 @@ jobs:
       matrix:
         target: [web, worker]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build --target ${{ matrix.target }} -t scanned:${{ matrix.target }} .
       - run: docker save scanned:${{ matrix.target }} -o image.tar
       # The scanner is pinned by digest and receives only the image, without the Docker socket or a token.
