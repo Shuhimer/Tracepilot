@@ -109,7 +109,22 @@
 <label>PyPI<select name="pip_registry"></select></label>
 <label>npm<select name="npm_registry"></select></label>
 </div>
-<div class="profile-toolbar" id="profile-registry-note"><small>{{ tr('Disabled keeps the package manager offline. Local packages remain available.') }}</small><button type="button" id="profile-add-registry">{{ tr('Add registry') }}</button></div>
+<div class="profile-toolbar" id="profile-registry-note"><small>{{ tr('Disabled turns off registry access. The install policy still applies to local packages.') }}</small><button type="button" id="profile-add-registry">{{ tr('Add registry') }}</button></div>
+</fieldset>
+<fieldset class="profile-policies"><legend>{{ tr('Package installation') }}</legend>
+<div class="profile-fields">
+{% for kind,label in [('pip','pip install policy'),('npm','npm install policy')] %}
+<label>{{ tr(label) }}
+<select name="{{ kind }}_policy" aria-describedby="{{ kind }}-safe-note profile-blocked-note" required>
+<option value="standard">{{ tr('Standard') }}</option>
+<option value="safe">{{ tr('Safe') }}</option>
+<option value="blocked">{{ tr('Blocked') }}</option>
+</select>
+<small id="{{ kind }}-safe-note">{{ tr('Safe defaults to wheels only.') if kind == 'pip' else tr('Safe skips install scripts by default.') }}</small>
+</label>
+{% endfor %}
+</div>
+<small id="profile-blocked-note">{{ tr('Blocked prevents installs through that manager, including offline installs and dependency restores. These policies do not isolate arbitrary code.') }}</small>
 </fieldset>
 <fieldset class="profile-workspaces"><legend>{{ tr('Workspace access') }}</legend>
 <label><input type="radio" name="workspace_scope" value="all" checked> {{ tr('All workspaces') }}</label>

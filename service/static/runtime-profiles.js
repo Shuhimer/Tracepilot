@@ -161,6 +161,7 @@
       for (const alias of registries[kind]) select.add(new Option(alias,alias));
       if (current && current !== '!disabled' && !registries[kind].includes(current)) select.add(new Option(t('Unavailable')+' · '+current,current));
       select.value = current;
+      form.elements[kind+'_policy'].value = values[kind+'_policy'] ?? 'standard';
     }
     selectedSpaces = new Map((values.workspace_ids || []).map(id => [String(id), String(id)]));
     form.elements.workspace_scope.value = values.restricted || selectedSpaces.size ? 'selected' : 'all';
@@ -180,6 +181,7 @@
     } catch {status.textContent = t('Could not delete the runtime profile.');}
   }
   const registryLabel = alias => alias === '!disabled' ? t('Disabled') : alias || t('System default');
+  const policies = {standard:t('Standard'), safe:t('Safe'), blocked:t('Blocked')};
   function render() {
     list.replaceChildren();
     if (!profiles.length) {list.textContent = t('No runtime profiles configured.'); return;}
@@ -197,9 +199,14 @@
         profile.restricted ? t('Selected workspaces') + ' (' + profile.workspace_ids.length + ')' : t('All workspaces')].join('   /   ');
       body.append(name);
       if (profile.is_default) {const badge = document.createElement('small'); badge.textContent = ' · ' + t('Default'); body.append(badge);}
-      body.append(details,subtitle);
+      const installs = document.createElement('small');
+      installs.textContent = t('Package installation') + ' · ' + ['pip','npm'].map(kind =>
+        kind + ' · ' + policies[profile[kind+'_policy'] ?? 'standard']).join('   /   ');
+      body.append(details,subtitle,installs);
       const actions = document.createElement('div'); actions.className = 'runtime-profile-actions';
       actions.append(button('Test', () => {
+        location.hash = '#registries';
+        showSettings();
         const select = document.querySelector('#runtime-diagnostics select');
         select.value = profile.id;
         select.focus();
@@ -228,12 +235,14 @@
   region.querySelector('#profile-cancel').addEventListener('click', () => dialog.close());
   form.addEventListener('submit', async event => {
     event.preventDefault(); error.textContent = '';
-    const profile = {id:editingId, pip_registry:form.elements.pip_registry.value, npm_registry:form.elements.npm_registry.value, name:form.elements.name.value, is_default:form.elements.is_default.checked};
+    const profile = {id:editingId, name:form.elements.name.value, is_default:form.elements.is_default.checked};
     for (const key of [...resources,'model_call_limit']) profile[key] = Number(form.elements[key].value);
     profile.workspace_ids = form.elements.workspace_scope.value === 'selected' ? [...selectedSpaces.keys()] : [];
     if (form.elements.workspace_scope.value === 'selected' && !profile.workspace_ids.length) {error.textContent = t('Select at least one workspace.'); return;}
     for (const kind of ['pip','npm']) {
-      const alias = profile[kind+'_registry'];
+      const alias = form.elements[kind+'_registry'].value;
+      profile[kind+'_registry'] = alias;
+      profile[kind+'_policy'] = form.elements[kind+'_policy'].value;
       if (alias && alias !== '!disabled' && !registries[kind].includes(alias)) {
         error.textContent = t('Unavailable') + ' · ' + alias;
         form.elements[kind+'_registry'].focus();
@@ -543,8 +552,12 @@
     diagnosticStatus.textContent = t('Starting test…'); renderStages();
     try {
       const response = await fetch('/admin/runtime/diagnostics', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      if (!response.ok) throw new Error();
       const probe = await response.json();
+      if (response.status === 409 && probe.message === 'Package installation blocked by profile.') {
+        diagnosticStatus.textContent = t('This profile blocks installation. Clear the package field for the blocked manager or select another profile.');
+        return;
+      }
+      if (!response.ok) throw new Error();
       let state = probe.status, stages = probe.stages; renderStages(stages);
       while (state === 'queued' || state === 'running') {
         diagnosticStatus.textContent = state === 'queued' ? t('Waiting for a test worker…') : t('Testing package registries…');

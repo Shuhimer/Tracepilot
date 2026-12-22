@@ -141,7 +141,8 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
         pod["initContainers"] = [calculator_container()]
         pod["volumes"].extend([{"name":"calculator","emptyDir":{"medium":"Memory","sizeLimit":"512Mi"}},
                                {"name":"calculator-shm","emptyDir":{"medium":"Memory","sizeLimit":"64Mi"}}])
-    disabled = all((profile or {}).get(kind + "_registry") == "!disabled" for kind in ("pip", "npm"))
+    disabled = all((profile or {}).get(kind + "_registry") == "!disabled" or
+                   (profile or {}).get(kind + "_policy") == "blocked" for kind in ("pip", "npm"))
     if runtime and not disabled and not candidate and os.getenv("RUNTIME_PACKAGE_CACHE_PVC"):
         pod["volumes"].append({"name": "package-cache", "persistentVolumeClaim": {
             "claimName": os.environ["RUNTIME_PACKAGE_CACHE_PVC"], "readOnly": True}})
@@ -159,9 +160,11 @@ def schedule(core,batch,run,probe=False,*,timeout_seconds=None,profile=None):
             timeout_seconds = profile["timeout_seconds"]
     if runtime:
         for manager in ("pip", "npm"):
+            policy = (profile or {}).get(manager + "_policy", "standard")
+            container["env"].append({"name": f"TRACEPILOT_{manager.upper()}_POLICY", "value": policy})
             selected = (profile or {}).get(manager + "_registry")
             content = (profile or {}).get(manager + "_registry_content")
-            if selected == "!disabled":
+            if policy == "blocked" or selected == "!disabled":
                 key, value = ("PIP_NO_INDEX", "1") if manager == "pip" else ("NPM_CONFIG_OFFLINE", "true")
                 container["env"].append({"name": key, "value": value})
                 content = "!disabled"

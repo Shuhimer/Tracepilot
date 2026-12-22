@@ -9,6 +9,7 @@ from .registry_admin import lock_profiles
 from .catalog import organization_resources
 
 FIELDS = ("id", "name", "cpu_millis", "memory_mib", "temporary_mib", "timeout_seconds", "is_default")
+OPTIONAL_FIELDS = {"workspace_ids", "pip_registry", "npm_registry", "model_call_limit", "pip_policy", "npm_policy"}
 CALL_LIMIT = (10, 400)
 BOUNDS = {"cpu_millis": (100, 64000), "memory_mib": (256, 262144),
           "temporary_mib": (512, 262144), "timeout_seconds": (1, 86400)}
@@ -19,7 +20,7 @@ def current_bounds(c):
 
 
 def validate(data, bounds):
-    if not isinstance(data, dict) or set(data) - set(FIELDS) - {'workspace_ids', 'pip_registry', 'npm_registry', 'model_call_limit'} or not set(FIELDS).issubset(data):
+    if not isinstance(data, dict) or set(data) - set(FIELDS) - OPTIONAL_FIELDS or not set(FIELDS).issubset(data):
         raise ValueError("Invalid profile fields")
     if not isinstance(data['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,47}', data['id']):
         raise ValueError("Invalid profile ID")
@@ -30,6 +31,9 @@ def validate(data, bounds):
     for key, (lower, upper) in bounds.items():
         if type(data[key]) is not int or not lower <= data[key] <= upper:
             raise ValueError("Invalid " + key)
+    for field in ('pip_policy', 'npm_policy'):
+        if field in data and data[field] not in ('standard', 'safe', 'blocked'):
+            raise ValueError('Invalid ' + field)
     calls = data.get('model_call_limit', 40)
     if type(calls) is not int or not CALL_LIMIT[0] <= calls <= CALL_LIMIT[1]:
         raise ValueError('Invalid model_call_limit')
@@ -46,6 +50,7 @@ def validate(data, bounds):
 
 def list_profiles(c, storage_id=None, admin=False):
     rows = c.execute("""SELECT p.id,p.name,p.cpu_millis,p.memory_mib,p.temporary_mib,p.timeout_seconds,p.model_call_limit,p.is_default,p.restricted,p.pip_registry,p.npm_registry,
+        p.pip_policy,p.npm_policy,
         COALESCE((SELECT array_agg(w.storage_id::text ORDER BY w.storage_id::text) FROM runtime_profile_workspace w WHERE w.profile_id=p.id), ARRAY[]::text[]) AS workspace_ids
         FROM runtime_profile p WHERE %s OR NOT p.restricted OR EXISTS
         (SELECT 1 FROM runtime_profile_workspace w WHERE w.profile_id=p.id AND w.storage_id=%s)
@@ -123,13 +128,15 @@ def init_app(app, db):
                 return jsonify(message=str(exc)), 400
             previous = {}
             if not creating:
-                previous = c.execute("""SELECT pip_registry,npm_registry,restricted,model_call_limit
+                previous = c.execute("""SELECT pip_registry,npm_registry,pip_policy,npm_policy,restricted,model_call_limit
                                         FROM runtime_profile WHERE id=%s FOR UPDATE""",
                                      (data['id'],)).fetchone()
                 if not previous:
                     return jsonify(message='Runtime profile unavailable.'), 404
             data.setdefault('model_call_limit', previous.get('model_call_limit', 40))
             for kind in ('pip', 'npm'):
+                policy = kind + '_policy'
+                data.setdefault(policy, previous.get(policy, 'standard'))
                 field = kind + '_registry'
                 alias = data.get(field, previous.get(field, ''))
                 if not isinstance(alias, str) or (alias not in ('', '!disabled') and alias not in registries[kind]):
@@ -149,13 +156,15 @@ def init_app(app, db):
             if data['is_default']:
                 c.execute('UPDATE runtime_profile SET is_default=false WHERE is_default AND id<>%s', (data['id'],))
             c.execute('''INSERT INTO runtime_profile(id,name,cpu_millis,memory_mib,temporary_mib,
-                    timeout_seconds,model_call_limit,is_default,restricted,pip_registry,npm_registry)
+                    timeout_seconds,model_call_limit,is_default,restricted,pip_registry,npm_registry,pip_policy,npm_policy)
                 VALUES (%(id)s,%(name)s,%(cpu_millis)s,%(memory_mib)s,%(temporary_mib)s,
-                    %(timeout_seconds)s,%(model_call_limit)s,%(is_default)s,%(restricted)s,%(pip_registry)s,%(npm_registry)s)
+                    %(timeout_seconds)s,%(model_call_limit)s,%(is_default)s,%(restricted)s,%(pip_registry)s,%(npm_registry)s,
+                    %(pip_policy)s,%(npm_policy)s)
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name,cpu_millis=excluded.cpu_millis,
                 memory_mib=excluded.memory_mib,temporary_mib=excluded.temporary_mib,
                 timeout_seconds=excluded.timeout_seconds,model_call_limit=excluded.model_call_limit,is_default=excluded.is_default,
-                restricted=excluded.restricted,pip_registry=excluded.pip_registry,npm_registry=excluded.npm_registry''', data)
+                restricted=excluded.restricted,pip_registry=excluded.pip_registry,npm_registry=excluded.npm_registry,
+                pip_policy=excluded.pip_policy,npm_policy=excluded.npm_policy''', data)
             c.execute('DELETE FROM runtime_profile_workspace WHERE profile_id=%s', (data['id'],))
             for workspace_id in data['workspace_ids']:
                 c.execute('INSERT INTO runtime_profile_workspace(profile_id,storage_id) VALUES (%s,%s)',

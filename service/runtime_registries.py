@@ -5,6 +5,15 @@ import re
 from urllib.parse import urlsplit
 
 
+POLICY_HEADER = "X-TracePilot-Package-Policy"
+
+
+def supports_policy(profile, headers):
+    """Reject pre-policy worker images before handing out a restricted job."""
+    return (headers.get(POLICY_HEADER) == "1" or
+            all((profile or {}).get(key) in (None, "standard") for key in ("pip_policy", "npm_policy")))
+
+
 class RegistryError(ValueError):
     """The deployment catalog or a selected registry alias is unavailable."""
 
@@ -119,6 +128,12 @@ def registry_maps(profile):
     maps = {}
     aliases = catalog()
     for manager in ("pip", "npm"):
+        policy = (profile or {}).get(manager + "_policy", "standard")
+        if policy not in ("standard", "safe", "blocked"):
+            raise RegistryError("Unknown package installation policy.")
+        if policy == "blocked":
+            maps["RUNTIME_" + manager.upper() + "_CONFIG_MAP"] = None
+            continue
         alias = (profile or {}).get(manager + "_registry", "")
         content = (profile or {}).get(manager + "_registry_content")
         if content is not None or alias == "!disabled":

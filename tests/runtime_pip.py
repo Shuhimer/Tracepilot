@@ -13,7 +13,53 @@ from registry_integration import LocalBatch, mirror
 from smoke import app, controller, db, serve
 
 
-def model_server():
+POLICY_CHECKS = """set -eu
+reject() {
+    if "$@" >result.log 2>&1; then echo "Unexpected success $1"; exit 1; fi
+    grep -i 'runtime .* policy' result.log
+}
+mkdir "$HOME/policy-check"
+cd "$HOME/policy-check"
+echo '{"name":"policy-check","version":"1.0.0","scripts":{"verify":"echo SCRIPT_OK"}}' > package.json
+echo 'ignore-scripts=false' > .npmrc
+test "$(npm config get ignore-scripts)" = true
+npm run verify | grep SCRIPT_OK
+pip --version
+python3 -m pip --version
+npm --version
+npx --version
+if test "$TRACEPILOT_PIP_POLICY" = blocked; then
+    test "$PIP_NO_INDEX" = 1
+    test "$(npm config get offline)" = true
+    reject pip install regtest
+    reject pip3 install .
+    reject python -m pip -q install .
+    reject npm i .
+    reject npm --prefix . install regtest
+    reject npm ci
+    reject npm exec regtest
+    reject npx regtest
+    reject python "$RESTORE_HELPER" --python requirements.txt
+    reject python "$RESTORE_HELPER" --npm .
+    echo BLOCKED_VERIFIED
+    exit 0
+fi
+test "$PIP_ONLY_BINARY" = :all:
+test -z "${PIP_NO_BINARY:-}"
+reject pip install --no-binary=:all: regtest
+reject python -m pip install --only-binary=:none: regtest
+echo 'raise RuntimeError("source executed")' > setup.py
+echo . > requirements.txt
+reject pip3 install --no-index -r requirements.txt
+reject python3 -m pip install --no-index -e .
+reject npm install --ignore-scripts=false regtest
+reject npm --no-ignore-scripts ci
+reject npx --ignore-scripts false regtest
+echo SAFE_VERIFIED
+"""
+
+
+def model_server(policy):
     model = Flask('pip-check')
     results = []
 
@@ -49,6 +95,8 @@ cd "$HOME/npm-check"
 npm install --cache "$PWD/cache" --ignore-scripts --no-audit --no-fund regtest
 node -e "if (require('./node_modules/regtest/package.json').version !== '1.0.0') process.exit(1)"
 echo NPM_FILE_VERIFIED"""
+            if policy != 'standard':
+                command = POLICY_CHECKS + command.replace(' --ignore-scripts', '')
             call = {'index':0, 'id':'pip_check', 'type':'function',
                     'function':{'name':'bash', 'arguments':json.dumps({'command':command})}}
             delta, finish = {'role':'assistant', 'tool_calls':[call]}, 'tool_calls'
@@ -64,7 +112,6 @@ echo NPM_FILE_VERIFIED"""
 
 def main():
     host = serve(app)
-    results = model_server()
     with tempfile.TemporaryDirectory() as tmp, mirror(Path(tmp), 'http') as (url, cert, downloads):
         root = Path(tmp)
         index = url + '/simple/'
@@ -80,7 +127,10 @@ def main():
             c.execute("""INSERT INTO runtime_profile(id,name,cpu_millis,memory_mib,temporary_mib,
                 timeout_seconds,is_default,pip_registry,npm_registry)
                 VALUES ('test','Local',1000,1024,1024,300,true,'local','local')""")
-        for mode in ('admin', 'configmap'):
+        for mode, policy in [('admin', 'standard'), ('configmap', 'safe'), ('blocked', 'blocked')]:
+            results = model_server(policy)
+            with db() as c:
+                c.execute("UPDATE runtime_profile SET pip_policy=%s,npm_policy=%s WHERE id='test'", (policy, policy))
             if mode == 'configmap':
                 with db() as c:
                     c.execute("UPDATE runtime_profile SET pip_registry='',npm_registry='' WHERE id='test'")
@@ -93,6 +143,11 @@ def main():
                 controller.schedule(None, batch, run, profile=run['runtime_profile_snapshot'])
             container = batch.container
             env = {v['name']:v['value'] for v in container['env'] if 'value' in v}
+            if policy != 'standard':
+                assert env['TRACEPILOT_PIP_POLICY'] == env['TRACEPILOT_NPM_POLICY'] == policy
+                env.update(PIP_NO_BINARY=':all:', PIP_ONLY_BINARY=':none:', npm_config_ignore_scripts='false',
+                           NPM_CONFIG_IGNORE_SCRIPTS='false', npm_config_offline='false',
+                           RESTORE_HELPER=str(Path(__file__).resolve().parents[1]/'service/restore_dependencies.py'))
             if mode == 'configmap':
                 assert env['PIP_CONFIG_FILE'] == '/etc/tracepilot/pip.conf'
                 assert env['NPM_CONFIG_USERCONFIG'] == '/etc/tracepilot/npmrc'
@@ -105,7 +160,7 @@ def main():
                 mounted.write_text(config)
                 mounted.chmod(0o444)
                 env['PIP_CONFIG_FILE'] = str(mounted)
-            else:
+            elif mode == 'admin':
                 assert env['TRACEPILOT_PIP_CONFIG'] == config
                 assert 'PIP_CONFIG_FILE' not in env
                 assert env['TRACEPILOT_NPM_CONFIG'] == npm_config
@@ -119,9 +174,19 @@ def main():
                        npm_config_userconfig=os.devnull, NO_PROXY='localhost,127.0.0.1',
                        PIP_INDEX_URL='http://127.0.0.1:1/wrong/', PIP_RETRIES='1',
                        PIP_EXTRA_INDEX_URL=url + '/fallback/', PIP_NO_INDEX='1', PIP_TIMEOUT='2')
+            if policy != 'standard':
+                old = app.test_client().get(f'/internal/{rid}/input', headers={'Authorization':'Bearer '+env['RUN_TOKEN']})
+                assert old.status_code == 409
             downloads.clear()
-            results.clear()
             output = subprocess.check_output([sys.executable, '-m', 'service.worker'], env=env, text=True, timeout=60)
+            assert f'pip · {policy.title()} / npm · {policy.title()}' in output, output
+            if policy == 'blocked':
+                assert len(results) == 1 and 'BLOCKED_VERIFIED' in str(results[0]), results
+                assert not downloads, downloads
+                print('Blocked local installs, aliases and restores', flush=True)
+                continue
+            if policy == 'safe':
+                assert len(results) == 1 and 'SAFE_VERIFIED' in str(results[0]), results
             assert 'Index matches' in output and 'pip timeout · 17' in output
             assert 'Registry matches' in output
             assert url not in output and env['RUN_TOKEN'] not in output

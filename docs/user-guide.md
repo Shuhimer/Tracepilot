@@ -223,6 +223,8 @@ Administrators can manage runtime profiles in **System settings**. A profile set
 
 When profiles are available, select one in the chat composer before submitting a request. Package installations in the run-local Python environment or npm global prefix last for that run. Keep dependency manifests in the workspace when the environment must be recreated later. Project-local installations, including `node_modules`, are workspace files and may be synchronized.
 
+Check **Runtime environment → Package installation** at startup for the pip and npm policies. Safe mode requires Python wheels and skips npm installation scripts. If installation is blocked, use existing libraries or ask an administrator for an image with the required packages.
+
 Ask the agent to restore dependencies from your manifests when needed. The runtime helper installs Python wheels and restores an npm lockfile without lifecycle scripts. Local npm dependencies and workspaces may require a project-local installation. See [runtime dependencies](runtime-dependencies.md) for details.
 
 Administrators can test the configured Python and npm registries from **System settings** by entering package names. The test uses a temporary runtime and the normal runtime capacity limit. The cluster operator configures the registries, certificates and network access as described in the [installation guide](install-minio.md). Runtime registry credentials accessible inside a worker are also accessible to code executed by that worker.

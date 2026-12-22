@@ -6,6 +6,7 @@ from .system_settings import current_settings
 from .files_routes import file_response, open_manifest_file, open_workspace_file, raster, valid_path
 from .db import db, token
 from .file_limits import FILE_LIMIT
+from .runtime_registries import supports_policy
 from .report_schema import parse_report_json, valid_report
 from uuid import uuid4
 from psycopg.types.json import Jsonb
@@ -117,6 +118,8 @@ def active_run(c, rid, *, lock=False, rpc=False, event=False):
         fields = """coalesce((r.runtime_profile_snapshot->>'model_call_limit')::int,40) AS call_limit,
             r.execution_mode,r.external_approved,r.prompt,r.tool_settings,a.transcript,a.storage_id,a.dataset_id,a.id AS sid,
             jsonb_build_object('name',r.runtime_profile_snapshot->'name',
+                'pip_policy',r.runtime_profile_snapshot->'pip_policy',
+                'npm_policy',r.runtime_profile_snapshot->'npm_policy',
                 'cpu',r.runtime_profile_snapshot->'cpu_millis',
                 'memory',r.runtime_profile_snapshot->'memory_mib',
                 'temporary',r.runtime_profile_snapshot->'temporary_mib',
@@ -135,6 +138,8 @@ def active_run(c, rid, *, lock=False, rpc=False, event=False):
 def job_input(rid):
     with db() as c:
         row=active_run(c,rid,lock=True)
+        if not supports_policy(row["profile_info"], request.headers):
+            abort(409, description="Update the worker image to support package policies.")
         c.execute("""UPDATE analysis_run SET worker_started_at=clock_timestamp(),startup_reason=NULL
             WHERE id=%s AND worker_started_at IS NULL""",(rid,))
         settings=row.pop("tool_settings")

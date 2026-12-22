@@ -83,6 +83,8 @@ Measure the migration on a restored copy first. Migration 049 builds history ind
 
 **Upgrading through 038–059**. Back up PostgreSQL and files together. Pause new admissions on the old controller, confirm the web init container has applied migrations through 059 and use matching controller and worker versions. For MinIO, refresh ingress with `python3 scripts/launch.py deploy`. For manual ingress, add `/jobs`, `/notifications` and `/schedules` to existing routes. Keep `/internal` private.
 
+**Upgrading to 078**. Apply the migration and update the web, controller and all worker images, including profile-specific images. Older workers cannot fetch jobs that require Safe or Blocked policies. Existing profiles and runs without a profile retain Standard behavior.
+
 **Upgrading to 077**. Apply the migration first. Pause uploads while replacing all web replicas because older versions can still resume by file metadata alone. Existing files are unaffected. Reselecting an interrupted upload from an older release starts a new transfer.
 
 **Upgrading through 076**. Migration 069 adds a table for large uploads, 070 the rounds of quality comparisons, 071 the files shared with answer reports, 072 GitHub pull requests of Git proposals, 073–074 Git connections of workspaces, and 075–076 the internal Git servers and server fingerprints that administrators manage. [Repository connections](project-tools.md#turn-on-repository-connections) stay off until you configure them. Update an existing Git sender together with the web. Grant AbortMultipartUpload on the bucket first. Follow the same procedure and update the web, controller and worker together. Migration 068 moves the files of Git proposals to a new table, so the change proposals page of the old web version can fail briefly during the rollout. If the API is enabled, only newly issued tokens can have the new permissions.
@@ -155,6 +157,20 @@ For example, create the CA ConfigMap with `kubectl --context <context> -n analys
 ConfigMaps and Runtime environment variables are visible to code executed in the job. Do not put shared credentials in them. Use a read-only anonymous internal mirror or an authenticated gateway that keeps credentials outside the job. Registry configuration is a default, not a network access control. Users can override package-manager settings, so enforce allowed destinations using network policy. This setup configures jobs, not Docker image builds. Prepare base images and pi using an internal build environment or import prebuilt images.
 
 After deployment, run a representative analysis that installs a small approved package from each configured mirror. Inspect the job's Pod events and logs if DNS, TLS or network access fails. An image built with required packages remains useful when the registry is unavailable. Package installations use temporary job storage and must fit the configured disk and execution limits.
+
+### Package installation policies
+
+Administrators choose pip and npm policies separately under **System settings → Runtime profiles → Add or Edit → Package installation**. Each run keeps the settings captured on submission, including while queued.
+
+| Mode | pip | npm |
+|---|---|---|
+| Standard | Existing behavior | Existing behavior |
+| Safe | Wheels only. Reject source and editable installs | Skip install scripts. Explicit project scripts can still run |
+| Blocked | Deny installation and restoration, including local files | Deny installs, restores, npx package execution and extension archive installation |
+
+For an analysis profile, try **Safe pip with an internal PyPI mirror** and **Blocked npm**. Disabling a registry turns off index or online lookup. Use Blocked to prevent local installs too. A blocked manager receives no registry mount. Leave its package field empty in profile diagnostics.
+
+Policies apply to the normal package commands and dependency helper. Use approved images, trusted registries and network egress controls for arbitrary code, other interpreters and direct downloads. Review default and workspace access settings because a user who can select another profile receives that profile's policies.
 
 ### Choose registries per runtime profile
 

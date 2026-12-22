@@ -7,6 +7,26 @@ from service import controller
 
 
 class RuntimeConfigTests(unittest.TestCase):
+    def test_install_policy_isolation(self):
+        settings = {'INTERNAL_URL':'http://web', 'MODEL_ID':'model', 'WORKER_IMAGE':'image',
+                    'RUNTIME_CLASS':'', 'S3_BUCKET':'bucket', 'RUNTIME_PIP_CONFIG_MAP':'pip',
+                    'RUNTIME_NPM_CONFIG_MAP':'npm', 'RUNTIME_PACKAGE_CACHE_PVC':'cache'}
+        profile = dict(id='data', cpu_millis=1000, memory_mib=1024, temporary_mib=2048, timeout_seconds=60,
+                       pip_policy='safe', npm_policy='blocked', npm_registry_content='private registry data')
+        with patch.dict(os.environ, settings, clear=True):
+            for probe in (False, True):
+                pod = self.schedule(profile=profile, probe=probe, kind='runtime')
+                env = {v['name']:v.get('value') for v in pod['containers'][0]['env']}
+                self.assertEqual(env['TRACEPILOT_PIP_POLICY'], 'safe')
+                self.assertEqual(env['TRACEPILOT_NPM_POLICY'], 'blocked')
+                self.assertIn('PIP_CONFIG_FILE', env)
+                self.assertNotIn('NPM_CONFIG_USERCONFIG', env)
+                self.assertNotIn('private registry data', str(pod))
+            pod = self.schedule(profile={**profile, 'pip_policy':'blocked'})
+            self.assertEqual({v['name'] for v in pod['volumes']}, {'workspace', 'tmp'})
+            with self.assertRaises(controller.RegistryError):
+                self.schedule(profile={**profile, 'pip_policy':'typo'})
+
     def test_operator_image_catalog(self):
         with patch.dict(os.environ, {'WORKER_IMAGE': 'default', 'RUNTIME_IMAGE_CATALOG_JSON': '{"analysis":"internal/worker@sha256:123"}'}, clear=True):
             self.assertEqual(controller.worker_image({'id': 'analysis', 'image': 'attacker'}), 'internal/worker@sha256:123')

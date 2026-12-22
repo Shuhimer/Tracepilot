@@ -39,6 +39,9 @@ def main():
     selection.add_argument("--python", metavar="REQUIREMENTS")
     selection.add_argument("--npm", metavar="PROJECT_DIRECTORY")
     args = parser.parse_args()
+    manager = "pip" if args.python else "npm"
+    if os.environ.get(f"TRACEPILOT_{manager.upper()}_POLICY") == "blocked":
+        parser.error(f"Package installation blocked by runtime {manager} policy")
     if args.python:
         if not os.environ.get("VIRTUAL_ENV"):
             parser.error("an active runtime virtual environment is required")

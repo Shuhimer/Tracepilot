@@ -21,6 +21,30 @@ from service.worker import agent_environment, package_configuration, runtime_sum
 
 
 class RuntimeEnvironmentTest(unittest.TestCase):
+    def test_install_policy_summary_cache_and_archive(self):
+        from service.worker import package_instructions, package_path, RunFailure
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "wheels").mkdir()
+            (root / "npm-cache").mkdir()
+            (root / "npm-cache" / "unused").touch()
+            config = {"TRACEPILOT_NPM_CONFIG": "never use", "TRACEPILOT_PIP_POLICY": "standard"}
+            with patch.dict(os.environ, config):
+                env = agent_environment(root, root, profile={"pip_policy":"safe", "npm_policy":"blocked"})
+            self.assertFalse((root / "cache/npm/unused").exists())
+            self.assertIn(str(root / "wheels"), env["PIP_FIND_LINKS"])
+            self.assertIn("pip · Safe / npm · Blocked", runtime_summary(env))
+            guidance = package_instructions(env, root)
+            self.assertIn("binary wheels", guidance)
+            self.assertNotIn("--npm PROJECT_DIR", guidance)
+            archive = root / "extension.tgz"
+            archive.touch()
+            with patch("service.worker.subprocess.run") as execute:
+                with self.assertRaises(RunFailure):
+                    package_path(archive, root / "target", env)
+                execute.assert_not_called()
+                self.assertEqual(package_path(root, root / "target", env), root)
+
     def test_environment_summary_redacts_secrets_and_detects_overrides(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "pip.conf"

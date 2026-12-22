@@ -31,6 +31,8 @@ def main():
         c.execute("""INSERT INTO runtime_profile(id,name,cpu_millis,memory_mib,temporary_mib,timeout_seconds)
                      VALUES ('data','Legacy',2000,4096,10240,1800)""")
     settings = client.get(profiles, headers=admin).json
+    legacy = settings['profiles'][0]
+    assert legacy['pip_policy'] == legacy['npm_policy'] == 'standard'
     assert settings['registries'] == {'pip':['science'], 'npm':['ui']}
     assert settings['bounds'] == settings['hard_bounds']
     bounds = {**settings['bounds'], 'cpu_millis':[500,2000], 'memory_mib':[1024,4096],
@@ -47,26 +49,43 @@ def main():
             assert client.post(profiles, json={**profile,key:value}, headers=admin).status_code == 400
     for invalid in ('ui', 'pip-science', 'https://example.org', ['science']):
         assert client.post(profiles, json={**profile,'pip_registry':invalid}, headers=admin).status_code == 400
-    edited = client.post(profiles, json={**profile,'pip_registry':'science','npm_registry':'ui'}, headers=admin)
+    policies = {'pip_policy': 'safe', 'npm_policy': 'blocked'}
+    assert client.post(profiles, json={**profile, **policies}, headers=user).status_code == 403
+    for field in policies:
+        for invalid in (None, True, ['safe'], {}, 'Safe', '', 'unknown'):
+            assert client.post(profiles, json={**profile, field:invalid}, headers=admin).status_code == 400
+    edited = client.post(profiles, json={**profile, **policies, 'pip_registry':'science','npm_registry':'ui'}, headers=admin)
     assert edited.json['profile']['id'] == 'data'
-    assert client.post(profiles, json=profile, headers=admin).json['profile']['pip_registry'] == 'science'
-    assert 'npm_registry' not in client.get('/runtime-profiles', headers=user).json['profiles'][0]
-    assert client.get('/runtime-profiles', headers=user).get_json()['profiles'][0]['id'] == 'data'
+    preserved = client.post(profiles, json=profile, headers=admin).json['profile']
+    assert preserved['pip_registry'] == 'science'
+    assert policies.items() <= preserved.items()
+    assert policies.items() <= client.get(profiles, headers=admin).json['profiles'][0].items()
+    public = client.get('/runtime-profiles', headers=user).json['profiles'][0]
+    assert public['id'] == 'data'
+    assert not {'pip_registry', 'npm_registry', *policies}.intersection(public)
     diagnostics = '/admin/runtime/diagnostics'
     request = {'profile_id': 'data', 'pip_package': 'numpy'}
     assert client.post(diagnostics, json=request, headers=user).status_code == 403
     assert client.post(diagnostics, json=['invalid'], headers=admin).status_code == 400
+    blocked = client.post(diagnostics, json={**request, 'npm_package':'typescript'}, headers=admin)
+    assert blocked.status_code == 409 and blocked.json['message'] == 'Package installation blocked by profile.'
     probe = client.post(diagnostics, json=request, headers=admin).get_json()
     pid = probe['id']
     assert probe['status'] == 'queued'
     assert client.post(diagnostics, json=request, headers=admin).status_code == 409
+    # A later edit must not affect the queued diagnostic.
+    changed = client.post(profiles, json={**profile, 'pip_policy':'blocked'}, headers=admin).json['profile']
+    assert changed['pip_policy'] == changed['npm_policy'] == 'blocked'
     internal = f'/internal/{pid}/runtime-probe'
     worker = {'Authorization': 'Bearer ' + token('probe-' + pid)}
     assert client.get(internal, headers=worker).status_code == 404
     with db() as c:
         c.execute("UPDATE connection_probe SET status='running' WHERE id=%s", (pid,))
     assert client.get(internal, headers=user).status_code == 403
+    assert client.get(internal, headers=worker).status_code == 409
+    worker['X-TracePilot-Package-Policy'] = '1'
     diagnostic_profile = client.get(internal, headers=worker).json['profile']
+    assert policies.items() <= diagnostic_profile.items()
     assert diagnostic_profile['cpu_millis'] == 2000
     assert diagnostic_profile['pip_registry'] == 'science'
     assert diagnostic_profile['npm_registry'] == 'ui'
@@ -83,9 +102,13 @@ def main():
         assert run['runtime_profile_snapshot']['cpu_millis'] == 2000
         assert run['runtime_profile_snapshot']['pip_registry'] == 'science'
         assert run['runtime_profile_snapshot']['npm_registry'] == 'ui'
+        assert run['runtime_profile_snapshot']['pip_policy'] == 'blocked'
+        assert run['runtime_profile_snapshot']['npm_policy'] == 'blocked'
     restricted={**profile, 'is_default':False, 'workspace_ids':[str(storage)]}
     restricted.pop('id')
-    profile_id = client.post(profiles, json=restricted, headers=admin).json['profile']['id']
+    created_profile = client.post(profiles, json=restricted, headers=admin).json['profile']
+    assert created_profile['pip_policy'] == created_profile['npm_policy'] == 'standard'
+    profile_id = created_profile['id']
     assert UUID(profile_id).version == 4
     assert client.post(profiles, json={**profile,'id':profile_id,'is_default':False},
                        headers=admin).json['profile']['workspace_ids'] == [str(storage)]
@@ -121,6 +144,9 @@ def main():
         controller.schedule(None,Batch(),{'id':str(run['id'])},profile=saved)
     job=created[0]['spec']
     container=job['template']['spec']['containers'][0]
+    job_env = {item['name']: item.get('value') for item in container['env']}
+    assert job_env['TRACEPILOT_PIP_POLICY'] == job_env['TRACEPILOT_NPM_POLICY'] == 'blocked'
+    assert job_env['TRACEPILOT_PIP_CONFIG'] == job_env['TRACEPILOT_NPM_CONFIG'] == '!disabled'
     assert job['activeDeadlineSeconds']==1800
     assert container['resources']['limits']['cpu']=='2000m'
     assert container['resources']['limits']['memory']=='4096Mi'

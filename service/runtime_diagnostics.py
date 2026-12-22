@@ -15,6 +15,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .runtime_registries import POLICY_HEADER, supports_policy
+
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 NPM_NAME = re.compile(r"(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]{0,127}\Z")
@@ -76,10 +78,14 @@ def init_app(app, db):
             profile = None
             if profile_id is not None:
                 profile = c.execute("""SELECT id,name,cpu_millis,memory_mib,temporary_mib,timeout_seconds,
-                    pip_registry,npm_registry,runtime_registry_configs(pip_registry,npm_registry) AS configs
+                    pip_policy,npm_policy,pip_registry,npm_registry,
+                    runtime_registry_configs(pip_registry,npm_registry) AS configs
                     FROM runtime_profile WHERE id=%s""", (profile_id,)).fetchone()
                 if not profile:
                     return jsonify(message='Runtime profile unavailable.'), 404
+                if ((pip_name and profile['pip_policy'] == 'blocked') or
+                        (npm_name and profile['npm_policy'] == 'blocked')):
+                    return jsonify(message='Package installation blocked by profile.'), 409
                 profile.update(profile.pop('configs') or {})
             config['profile'] = profile
             try:
@@ -97,6 +103,8 @@ def init_app(app, db):
             row = c.execute("SELECT config FROM connection_probe WHERE id=%s AND kind='runtime' AND status='running' AND expires_at>now()", (pid,)).fetchone()
             if not row:
                 abort(404)
+        if not supports_policy(row['config'].get('profile'), request.headers):
+            abort(409, description="Update the worker image to support package policies.")
         return jsonify(row['config'])
 
     @app.post('/internal/<uuid:pid>/runtime-probe')
@@ -231,6 +239,8 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
         def prepare():
             candidate = config.get('registry')
             options = {'candidate':candidate} if candidate else {}
+            if config.get('profile'):
+                options['profile'] = config['profile']
             values['env'] = agent_environment(directory, timeout=remaining(), **options)
             values['env']['PIP_DISABLE_PIP_VERSION_CHECK'] = '1'
         stage('environment', prepare)
@@ -274,6 +284,6 @@ def run(config, emit=lambda _stage, _status: None, timeout=60):
 
 
 if __name__ == '__main__':
-    req = urllib.request.Request(os.environ['RUN_URL'] + '/runtime-probe', headers={'Authorization': 'Bearer ' + os.environ['RUN_TOKEN']})
+    req = urllib.request.Request(os.environ['RUN_URL'] + '/runtime-probe', headers={'Authorization': 'Bearer ' + os.environ['RUN_TOKEN'], POLICY_HEADER: '1'})
     with urllib.request.urlopen(req, timeout=10) as response:
         run(json.load(response), emit=report, timeout=int(os.getenv('RUNTIME_PROBE_TIMEOUT', '60')))
