@@ -120,12 +120,14 @@ The built-in `workspace-reports` skill guides report generation. The built-in `s
 
 Owners can use **Rename workspace** in the file explorer. The new name appears in the workspace list and sidebar.
 
-Browse and search folders and upload or download files in a workspace. Review the destination and selected paths before uploading. If a selected path is already in the list, remove it before choosing another file with that path. When a stored file already exists, confirm replacement. If it changes before saving, upload again and review the current file. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
+Browse and search folders and upload or download files in a workspace. Review the destination and selected paths before uploading. If a selected path is already in the list, remove it before choosing another file with that path. When a stored file already exists, confirm replacement. If it changes before saving, upload again and review the current file. With permission, you can also create folders, rename, copy, cut, paste and delete. Files and folders can be dropped together; uploads and job outputs are limited to 1 GiB per file. Files above 5 MiB are sent in parts. After a lost connection the page tries again and continues, and stops after 5 minutes without a connection. Then choose **Upload** again. If you reopened the page, select the same file for the same location within 24 hours to continue. Web uploads may be rejected while analysis is running in the space to avoid conflicts; retry after it finishes.
 
 ### Download files and folders
 
 1. Open the folder containing the items you want. Use the checkboxes or Ctrl-click (⌘-click on Mac) to select individual items. To select a range, click the first item and Shift-click the last. With focus in the file list, press Ctrl+A (⌘A on Mac) to select everything in the current folder.
 2. Use the toolbar or right-click a selected item. Choose **Download** for a single file in its original format or **Download ZIP** for a folder or multiple items.
+
+If the connection is lost while you download a single file, choose **Resume** in the browser's download list. ZIP files are created for each request and cannot be resumed, so download them again.
 
 With the file list focused, Space toggles the current item, Esc clears the selection and Shift+F10 opens the context menu.
 

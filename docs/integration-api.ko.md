@@ -16,7 +16,7 @@
 | `/api/v1/runs/{run_id}/answer` | 실행의 답변(Markdown), 실패 이유와 되물은 질문. 끝나기 전에는 `answer`가 null입니다. 토큰에는 답변 권한이 필요합니다. |
 | `/api/v1/openapi.json` | 모든 경로와 필드의 OpenAPI 3.1 설명 |
 | `/api/v1/runs/{run_id}/files` | 성공한 내 실행의 결과 경로, 변경 종류, 크기, 현재 상태와 다운로드 URL |
-| `/api/v1/runs/{run_id}/files/download?path=...` | 원본과 현재 버전이 같을 때만 파일을 첨부로 반환합니다. 파일이 교체되거나 삭제되었으면 409를 반환합니다. |
+| `/api/v1/runs/{run_id}/files/download?path=...` | 원본과 현재 버전이 같을 때만 파일을 첨부로 반환합니다. 파일이 교체되거나 삭제되었으면 409를 반환합니다. 이어 받으려면 `Range`와 함께 이전 응답의 `ETag`를 `If-Range`로 보내세요. |
 | `/api/v1/publications` | 내가 게시한 워크스페이스 보고서의 ID, 워크스페이스 ID, 제목 |
 | `/api/v1/publications/{id}` | 내가 게시한 현재 보고서의 JSON. 다른 사용자의 보고서는 공유받았더라도 제외합니다. |
 

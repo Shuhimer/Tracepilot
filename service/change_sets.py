@@ -8,7 +8,7 @@ from . import blobs
 from .artifact_history import MAX_BYTES, MAX_LINES
 from .authorization import audit, writable
 from .db import db
-from .files_routes import file_response, valid_path
+from .files_routes import download_response, valid_path
 from .i18n import tr
 
 HOLD_DAYS = 14
@@ -154,7 +154,7 @@ def show_change(rid):
             if not row["blob"]:
                 abort(404)
             try:
-                return file_response(blobs.open_blob(storage, row["blob"]), name=PurePosixPath(path).name)
+                return download_response(storage, row, PurePosixPath(path).name)
             except FileNotFoundError:
                 abort(404, description=tr("This file version is unavailable."))
         plan(c, storage, [row])

@@ -47,6 +47,7 @@
 .upload-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .upload-actions .upload-clear{background:transparent}
 .upload-message{display:block;overflow-wrap:anywhere}
+.upload-box progress{width:100%;accent-color:var(--accent)}
 @media(max-width:650px){
  .dashboard .workspace-record{flex-wrap:wrap;gap:4px}
  .dashboard .workspace-record .item{flex-basis:100%}

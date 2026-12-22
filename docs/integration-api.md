@@ -16,7 +16,7 @@ Set `TRACEPILOT_INTEGRATION_API=true` in the web deployment and restart it. Use 
 | `/api/v1/runs/{run_id}/answer` | Markdown answer, failure reason and any question the run asked. `answer` is null until the run finishes. Tokens need the answer permission. |
 | `/api/v1/openapi.json` | OpenAPI 3.1 description of every path and field |
 | `/api/v1/runs/{run_id}/files` | Output paths, changes, sizes, current state and download URLs for a successful run you own |
-| `/api/v1/runs/{run_id}/files/download?path=...` | Binary attachment for an exact match to the current file version. A replaced or removed output returns 409. |
+| `/api/v1/runs/{run_id}/files/download?path=...` | Binary attachment for an exact match to the current file version. A replaced or removed output returns 409. To resume, send `Range` with the earlier `ETag` in `If-Range`. |
 | `/api/v1/publications` | IDs, workspace IDs and titles for workspace reports you published |
 | `/api/v1/publications/{id}` | Current report JSON for one of your publications. Reports shared with you by others are excluded. |
 

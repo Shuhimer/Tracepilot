@@ -1,7 +1,7 @@
 from .i18n import tr
-from . import blobs, run_revert, run_files
+from . import run_revert, run_files
 from .authorization import EDITORS, READABLE_SESSION, accessible_storage, audit, authorized_file_run, readable_params, record_workspace_access, writable
-from .files_routes import directory_profiles, file_response, image_response, valid_path
+from .files_routes import directory_profiles, download_response, image_response, valid_path
 from .db import db
 from .review import compare_reports
 from .report_schema import parse_report_json
@@ -81,14 +81,13 @@ def run_file_download(rid):
         if row["blob"]!=row["current_blob"]:
             abort(409,description=tr("This file version is no longer at its workspace path."))
         try:
-            opened=blobs.open_blob(run["storage_id"],row["blob"])
+            response=download_response(run["storage_id"],row,PurePosixPath(path).name)
         except FileNotFoundError:
             abort(404,description=tr("This file version is unavailable."))
         except ClientError as error:
             if error.response.get("Error",{}).get("Code") in ("NoSuchKey","404"):
                 abort(404,description=tr("This file version is unavailable."))
             raise
-        response=file_response(opened,name=PurePosixPath(path).name)
         record_workspace_access(c,accessible_storage(c,run["storage_id"]))
         return response
 

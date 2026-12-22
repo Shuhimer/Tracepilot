@@ -6,7 +6,7 @@ from botocore.exceptions import ClientError
 from flask import abort, g, jsonify, request, url_for
 
 from .authorization import PUBLISHER_ACTIVE
-from .files_routes import file_response, open_manifest_file, valid_path
+from .files_routes import download_response, valid_path
 
 
 def page():
@@ -86,7 +86,7 @@ def init_app(app, db, enabled):
             if row["blob"] != row["current_blob"]:
                 abort(409)
             try:
-                return file_response(open_manifest_file(sid, row), name=PurePosixPath(path).name)
+                return download_response(sid, row, PurePosixPath(path).name)
             except FileNotFoundError:
                 abort(404)
             except ClientError as error:

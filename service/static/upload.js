@@ -7,6 +7,7 @@ if (uploadBox) {
   const status=uploadBox.querySelector('[role=status]');
   const submit=uploadBox.querySelector('[type=submit]');
   const clear=uploadBox.querySelector('.upload-clear');
+  const meter=uploadBox.querySelector('progress');
   let reading=false;
   function summary() {
     list.replaceChildren();
@@ -101,6 +102,56 @@ if (uploadBox) {
       summary();
     };
   }
+  const failed=()=>Error(window.tpText("Upload failed · Check for file conflicts or work in progress."));
+  const patience=5*60*1000;
+  // Repeating these requests is safe. Keep trying while a server is replaced or the network is away.
+  async function insist(url,options,alive){
+    for (let wait=1000;;wait=Math.min(wait*2,15000)){
+      let response;
+      try {response=await fetch(url,{...options,signal:AbortSignal.timeout(240000)});} catch {}
+      if (response && ![408,429,500,502,503,504].includes(response.status)) {alive.at=Date.now();return response;}
+      if (Date.now()-alive.at>patience) throw Error(window.tpText("The connection was lost. Choose Upload to continue where it stopped."));
+      status.textContent=window.tpText("Connection lost · Trying again. Received data is kept.");
+      await new Promise(done=>{
+        const next=()=>{clearTimeout(timer);window.removeEventListener('online',next);done();};
+        const timer=setTimeout(next,wait);
+        window.addEventListener('online',next);
+      });
+    }
+  }
+  async function refuse(response){
+    if (response.status===507) throw Error(window.tpText('Storage limit exceeded. Free up space or contact an administrator.'));
+    if (response.status===413) throw Error(window.tpText("Upload request rejected. Check the 1 GiB per-file limit and Ingress request limit."));
+    throw failed();
+  }
+  const partSize=5*1024*1024;
+  // A large file arrives in parts. The server knows how much it has, also after this page was reloaded.
+  async function sendParts(path,file,replacement,label){
+    const alive={at:Date.now()};
+    const post=(url,data)=>insist(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,replacement})},alive);
+    let response=await post(uploadBox.action.replace(/\/files$/,'/uploads'),
+      {folder:uploadBox.elements.folder.value,path,size:file.size,modified:Math.max(0,file.lastModified)});
+    if (!response.ok) await refuse(response);
+    let state=await response.json();
+    const url='/storage/'+state.storage+'/uploads/'+state.id;
+    meter.hidden=false;
+    for (let repeats=0;;){
+      meter.value=state.received/file.size;
+      if (state.received===file.size) break;
+      let part;
+      try {part=await file.slice(state.received,state.received+state.part).arrayBuffer();}
+      catch {throw Error(window.tpText("The file changed or can no longer be read. Select it again."));}
+      response=await insist(url+'?offset='+state.received,{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:part},alive);
+      status.textContent=label;
+      // 409 reports what the server already has, for example when only its answer was lost.
+      if (!response.ok && (response.status!==409 || ++repeats>50)) await refuse(response);
+      if (response.ok) repeats=0;
+      state=await response.json();
+    }
+    response=await post(url+'/complete',{});
+    if (!response.ok) await refuse(response);
+    return response;
+  }
   uploadBox.onsubmit=async e=>{
     e.preventDefault();
     if (reading || duplicate || !(pending.size || dirs.size)) return;
@@ -111,7 +162,8 @@ if (uploadBox) {
     let entries=[], bytes=0;
     function queue(kind,path,file){
       const size=(file?.size || 0)+new Blob([path]).size+300;
-      if (entries.length && (bytes+size>7.9*1024*1024 || entries.length>=200)){
+      if (file?.size>partSize) {batches.push([{kind,path,file,large:true}]);return;}
+      if (entries.length && (bytes+size>partSize || entries.length>=200)){
         batches.push(entries);entries=[];bytes=0;
       }
       entries.push({kind,path,file});bytes+=size;
@@ -125,30 +177,35 @@ if (uploadBox) {
       let response;
       for (const [i,batch] of batches.entries()){
         const paths = batch.filter(entry => entry.file).map(entry => entry.path);
-        const check = await fetch(uploadBox.action + '/check', {
+        const check = await insist(uploadBox.action + '/check', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({folder: uploadBox.elements.folder.value, paths})
-        });
-        if (!check.ok) throw Error(window.tpText("Upload failed · Check for file conflicts or work in progress."));
+        }, {at: Date.now()});
+        if (!check.ok) throw failed();
         const replacements = (await check.json()).conflicts;
         if (Object.keys(replacements).length && !window.confirm(
           window.tpText("Replace existing files?") + '\n' + Object.keys(replacements).join('\n')
         )) throw Error(window.tpText("Upload canceled."));
-        status.textContent=window.tpText("Uploading · ")+(i+1)+' / '+batches.length;
-        const data=new FormData();
-        data.append('folder',uploadBox.elements.folder.value);
-        data.append('replacements', JSON.stringify(replacements));
-        for (const {kind,path,file} of batch){
-          if(file) data.append(kind,file,path);
-          else data.append(kind,path);
+        const label=window.tpText("Uploading · ")+(i+1)+' / '+batches.length;
+        status.textContent=label;
+        if (batch[0].large) {
+          const [{path,file}]=batch;
+          response=await sendParts(path,file,replacements[path],label);
+        } else {
+          const data=new FormData();
+          data.append('folder',uploadBox.elements.folder.value);
+          data.append('replacements', JSON.stringify(replacements));
+          for (const {kind,path,file} of batch){
+            if(file) data.append(kind,file,path);
+            else data.append(kind,path);
+          }
+          response=await fetch(uploadBox.action,{method:'POST',body:data,headers:{Accept:'application/json'}});
+          if (!response.ok) await refuse(response);
         }
+        meter.hidden=true;
         const chatForm=document.querySelector('#compose');
-        response=await fetch(uploadBox.action,{method:'POST',body:data,headers:chatForm?{Accept:'application/json'}:{}});
-        if (response.status===507) throw Error(window.tpText('Storage limit exceeded. Free up space or contact an administrator.'));
-
-        if (!response.ok) throw Error(response.status===413?window.tpText("Upload request rejected. Check the 1 GiB per-file limit and Ingress request limit."):window.tpText("Upload failed · Check for file conflicts or work in progress."));
+        const {storage, storage_name}=await response.json();
         if(chatForm){
-          const {storage, storage_name}=await response.json();
           chatForm.dataset.space=storage;
           const link = document.querySelector('#composer-workspace-link');
           if (link) {
@@ -167,12 +224,17 @@ if (uploadBox) {
         }
         for(const {path,file} of batch) (file?pending:dirs).delete(path);
       }
-      if (!uploadBox.closest('dialog')) {location.assign(response.url);return;}
+      if (!uploadBox.closest('dialog')) {
+        const folder=uploadBox.elements.folder.value;
+        location.assign(uploadBox.action.replace(/\/files$/,'')+(folder?'?folder='+encodeURIComponent(folder):''));
+        return;
+      }
       summary();
       status.textContent=window.tpText("Upload complete · Use @ to find files.");
     } catch(error) {status.textContent=error.message+window.tpText(" Remaining files: {count}").replace("{count}", pending.size);}
     finally {
       reading=false;
+      meter.hidden=true;
       const message = status.textContent;
       summary();
       status.textContent = message;

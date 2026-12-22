@@ -84,9 +84,12 @@ def open_manifest_file(sid,row):
     return BytesIO(data),len(data)
 
 
+def workspace_row(c,sid,path):
+    return c.execute("SELECT f.blob,d.csv_text FROM workspace_file f LEFT JOIN dataset d ON d.id=f.legacy_id WHERE f.storage_id=%s AND f.path=%s",(sid,path)).fetchone()
+
+
 def open_workspace_file(c,sid,path):
-    row=c.execute("SELECT f.blob,d.csv_text FROM workspace_file f LEFT JOIN dataset d ON d.id=f.legacy_id WHERE f.storage_id=%s AND f.path=%s",(sid,path)).fetchone()
-    return open_manifest_file(sid,row)
+    return open_manifest_file(sid,workspace_row(c,sid,path))
 
 
 def file_response(opened,*,name=None,image=False):
@@ -109,12 +112,35 @@ def file_response(opened,*,name=None,image=False):
     return response
 
 
+def download_response(sid,row,name):
+    """A stored file that browsers and tools can continue after an interruption (Range, If-Range)."""
+    if not row or not row["blob"]: return file_response(open_manifest_file(sid,row),name=name)
+    # A blob never changes, so its ID identifies the content exactly.
+    tag,wanted='"'+str(row["blob"])+'"',request.range
+    if wanted and wanted.units=="bytes" and len(wanted.ranges)==1 and request.headers.get("If-Range",tag)==tag:
+        total=blobs.size(sid,row["blob"])
+        part=wanted.range_for_length(total)
+        if not part:
+            response=Response(status=416)
+            response.headers["Content-Range"]=f"bytes */{total}"
+            return response
+        start,stop=part[0],part[1]-1
+        response=file_response(blobs.open_slice(sid,row["blob"],start,stop,total),name=name)
+        response.status_code=206
+        response.headers["Content-Range"]=f"bytes {start}-{stop}/{total}"
+    else:
+        response=file_response(blobs.open_blob(sid,row["blob"]),name=name)
+    response.headers["ETag"]=tag
+    response.headers["Accept-Ranges"]="bytes"
+    return response
+
+
 @bp.get("/storage/<uuid:sid>/download")
 def download(sid):
     path=valid_path(request.args["path"])
     with db() as c:
         store=accessible_storage(c,sid,read_lock=True)
-        response=file_response(open_workspace_file(c,sid,path),name=PurePosixPath(path).name)
+        response=download_response(sid,workspace_row(c,sid,path),PurePosixPath(path).name)
         record_workspace_access(c,store)
         return response
 
@@ -183,7 +209,9 @@ def referenced_blobs(c,sid):
             LATERAL jsonb_array_elements(r.interaction->'images') image WHERE r.storage_id=%s AND r.interaction ? 'images'
         -- Versions a run started from stay while its chat exists, so its file changes can be undone.
         UNION SELECT i.blob::text FROM run_input_file i JOIN analysis_run r ON r.id=i.run_id
-            WHERE r.storage_id=%s AND i.blob IS NOT NULL""",(sid,sid,sid,sid,sid))
+            WHERE r.storage_id=%s AND i.blob IS NOT NULL
+        -- Complete uploads that wait to be added to the workspace.
+        UNION SELECT blob::text FROM file_upload WHERE storage_id=%s AND state='stored'""",(sid,sid,sid,sid,sid,sid))
     return {row["id"] for row in rows}
 
 
@@ -243,6 +271,25 @@ def check_destination(c,sid,path,replace=False):
     if clash: abort(409,description=tr('A file or folder with the same name already exists.'))
 
 
+def check_target(c,sid,path,token=None):
+    """A new file needs a free path. A replacement needs a token for the version that the user saw."""
+    if token:
+        try:
+            signed = URLSafeSerializer(os.environ["WORKER_SECRET"], salt="upload-replace").loads(token)
+        except BadSignature:
+            abort(400)
+        row = c.execute("SELECT blob,legacy_id FROM workspace_file WHERE storage_id=%s AND path=%s", (sid,path)).fetchone()
+        if not row or signed != [str(sid),path,str(row["blob"]),str(row["legacy_id"])]:
+            abort(409)
+    check_destination(c,sid,path,replace=bool(token))
+
+
+def record_file(c,sid,path,blob,size):
+    c.execute("INSERT INTO workspace_blob_name VALUES (%s,%s,%s)",(sid,blob,path))
+    c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
+        ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,size))
+
+
 def personal_space(c):
     return c.execute("""INSERT INTO personal_storage(owner_id,name,is_personal_default)
                 VALUES (%s,%s,true) ON CONFLICT (owner_id) WHERE is_personal_default
@@ -287,7 +334,6 @@ def upload(sid):
         abort(400)
     if not isinstance(replacements, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k,v in replacements.items()):
         abort(400)
-    signer = URLSafeSerializer(os.environ["WORKER_SECRET"], salt="upload-replace")
     if not sources and not directories: abort(400)
     def destination(relative):
         valid_path(relative)
@@ -301,17 +347,7 @@ def upload(sid):
             if c.execute("SELECT 1 FROM workspace_file WHERE storage_id=%s AND (path=%s OR starts_with(%s,path||'/'))",(sid,path,path)).fetchone():
                 abort(409)
         for source in sources:
-            path = destination(source.filename)
-            expected = replacements.get(source.filename)
-            if expected:
-                try:
-                    signed = signer.loads(expected)
-                except BadSignature:
-                    abort(400)
-                row = c.execute("SELECT blob,legacy_id FROM workspace_file WHERE storage_id=%s AND path=%s", (sid,path)).fetchone()
-                if not row or signed != [str(sid),path,str(row["blob"]),str(row["legacy_id"])]:
-                    abort(409)
-            check_destination(c,sid,path,replace=bool(expected))
+            check_target(c,sid,destination(source.filename),replacements.get(source.filename))
     with db() as c:
         if sid is None: sid=personal_space(c)["id"]
         # Refuse early without the lock; the locked transaction below decides.
@@ -336,9 +372,7 @@ def upload(sid):
             for directory in directories:
                 c.execute("INSERT INTO workspace_folder VALUES (%s,%s) ON CONFLICT DO NOTHING",(sid,destination(directory)))
             for path,blob,size in copied:
-                c.execute("INSERT INTO workspace_blob_name VALUES (%s,%s,%s)",(sid,blob,path))
-                c.execute("""INSERT INTO workspace_file VALUES (%s,%s,%s,NULL,%s)
-                    ON CONFLICT(storage_id,path) DO UPDATE SET blob=excluded.blob,legacy_id=NULL,size_bytes=excluded.size_bytes""",(sid,path,blob,size))
+                record_file(c,sid,path,blob,size)
     except Exception:
         for _,blob,_ in copied:
             try: blobs.remove(sid,blob)

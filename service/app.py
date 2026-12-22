@@ -4,7 +4,7 @@ from . import library, git_mirror, skill_library
 from .i18n import tr, init_app
 from . import (
     active_jobs, admin_routes, artifact_routes, audit_history, branches, chat_actions_routes,
-    connection_policy, conversation_routes, files_routes, identity_routes, integration_api,
+    connection_policy, conversation_routes, file_uploads, files_routes, identity_routes, integration_api,
     notifications, operations, preferences_routes, reports_routes, runtime_diagnostics,
     runtime_profiles, schedules, storage_quota, system_settings, usage_admin, worker_routes,
     workspace_routes,
@@ -30,7 +30,7 @@ viewers = load_viewers(os.environ, administrators)
 
 app.extensions["tp_identity"] = lambda: identity_provider
 app.extensions["tp_directory"] = directory_provider
-for group in (admin_routes, files_routes, chat_actions_routes, reports_routes):
+for group in (admin_routes, files_routes, file_uploads, chat_actions_routes, reports_routes):
     app.register_blueprint(group.bp)
 
 branches.init_app(app, db, lambda c, storage: selected_tools(c, storage))

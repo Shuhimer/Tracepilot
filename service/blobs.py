@@ -29,6 +29,74 @@ def put(storage, blob, source):
                 raise
 
 
+def begin(storage, blob):
+    """Start an object that arrives in parts. Nothing is visible under its key before finish()."""
+    if os.getenv("S3_BUCKET"):
+        return s3().create_multipart_upload(Bucket=os.environ["S3_BUCKET"], Key=f"spaces/{storage}/{blob}")["UploadId"]
+
+
+def append(storage, blob, remote, number, offset, data):
+    """Store one part. Repeating a part replaces it."""
+    key = f"spaces/{storage}/{blob}"
+    if os.getenv("S3_BUCKET"):
+        saved = s3().upload_part(Bucket=os.environ["S3_BUCKET"], Key=key, UploadId=remote, PartNumber=number, Body=data)
+        # Storage that keeps part checksums expects them again in finish().
+        return {"PartNumber": number, "ETag": saved["ETag"],
+                **{name: value for name, value in saved.items() if name.startswith("Checksum") and name != "ChecksumType"}}
+    path = Path(os.environ["BLOB_ROOT"]) / (key + ".part")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o666), "wb") as output:
+        output.seek(offset)
+        output.write(data)
+    return {"PartNumber": number}
+
+
+def finish(storage, blob, remote, parts, size):
+    """Turn the parts into the object. A repeated call succeeds if an earlier one did."""
+    key = f"spaces/{storage}/{blob}"
+    if os.getenv("S3_BUCKET"):
+        from botocore.exceptions import ClientError
+        target = {"Bucket": os.environ["S3_BUCKET"], "Key": key}
+        try:
+            s3().complete_multipart_upload(**target, UploadId=remote, MultipartUpload={"Parts": parts})
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "NoSuchUpload":
+                raise
+        if s3().head_object(**target)["ContentLength"] != size:
+            raise OSError("Unexpected object size")
+        return
+    path = Path(os.environ["BLOB_ROOT"]) / key
+    partial = path.with_name(path.name + ".part")
+    if (partial if partial.exists() else path).stat().st_size != size:
+        raise OSError("Unexpected object size")
+    if partial.exists():
+        partial.replace(path)
+
+
+def abandon(storage, blob, remote, stored=False):
+    """Remove the parts, or the object if it was finished."""
+    key = f"spaces/{storage}/{blob}"
+    if os.getenv("S3_BUCKET"):
+        from botocore.exceptions import ClientError
+        if not stored:
+            try:
+                s3().abort_multipart_upload(Bucket=os.environ["S3_BUCKET"], Key=key, UploadId=remote)
+                return
+            except ClientError as error:
+                if error.response.get("Error", {}).get("Code") != "NoSuchUpload":
+                    raise
+    else:
+        (Path(os.environ["BLOB_ROOT"]) / (key + ".part")).unlink(missing_ok=True)
+    remove(storage, blob)
+
+
+def size(storage, blob):
+    key = f"spaces/{storage}/{blob}"
+    if os.getenv("S3_BUCKET"):
+        return s3().head_object(Bucket=os.environ["S3_BUCKET"], Key=key)["ContentLength"]
+    return (Path(os.environ["BLOB_ROOT"]) / key).stat().st_size
+
+
 def open_blob(storage, blob):
     key = f"spaces/{storage}/{blob}"
     if os.getenv("S3_BUCKET"):

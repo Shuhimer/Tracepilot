@@ -4,4 +4,5 @@
 <div class="upload-choices"><label>{{ tr('Choose files') }}<input type="file" name="file" multiple></label><label>{{ tr('Choose folder') }}<input type="file" webkitdirectory multiple></label></div>
 <ul class="upload-pending" aria-label="{{ tr('Selected files') }}"></ul>
 <small class="upload-message" role="status">{{ tr('Drop files and folders here. Maximum 1 GiB per file.') }}</small>
+<progress max="1" value="0" aria-label="{{ tr('Upload progress') }}" hidden></progress>
 <div class="upload-actions"><button type="submit" disabled>{{ tr('Upload') }}</button><button type="button" class="upload-clear" hidden>{{ tr('Clear selection') }}</button></div></form>
