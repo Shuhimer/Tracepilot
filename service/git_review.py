@@ -7,6 +7,7 @@ import os
 from flask import abort, g, redirect, render_template, request, url_for
 
 from . import blobs
+from .account_status import ACTIVE, DISABLED, configured, status
 from .authorization import accessible_storage, audit, permits
 from .db import db
 from .git_mirror import git, mirror, tree
@@ -14,6 +15,10 @@ from .i18n import tr
 
 MAX_FILES = 20
 MAX_BYTES = 65536
+
+
+class Stop(Exception):
+    """A problem that another attempt cannot solve."""
 
 
 def enabled():
@@ -96,6 +101,21 @@ def change(repo, sid, files, revision):
     return contents,"\n".join(diff)
 
 
+def authorized(item):
+    with db() as c:
+        roles = c.execute("""SELECT a.role AS author,r.role AS reviewer FROM workspace_access a JOIN workspace_access r USING (storage_id)
+            WHERE a.storage_id=%s AND a.member_id=%s AND r.member_id=%s""", (item["storage_id"], item["author"], item["reviewer"])).fetchone()
+    if (not roles or item["author"] == item["reviewer"] or roles["author"] not in ("owner", "admin", "editor")
+            or roles["reviewer"] not in ("owner", "admin")):
+        raise Stop("access")
+    if configured():
+        states = {status(item[key]) for key in ("author", "reviewer")}
+        if DISABLED in states:
+            raise Stop("access")
+        if states != {ACTIVE}:
+            raise OSError("Account status unavailable")
+
+
 def files_of(c, proposal):
     return c.execute("SELECT path,action,blob FROM git_proposal_file WHERE proposal_id=%s ORDER BY path",(proposal,)).fetchall()
 
@@ -110,7 +130,9 @@ def current(c, sid, files):
 def propose(c, sid, repo):
     title=request.form.get("title","").strip()
     revision=request.form["revision"]
-    if len(title)>200 or not title.isprintable():
+    description=request.form.get("description","").replace("\r\n","\n").strip()
+    if (len(title)>200 or not title.isprintable() or len(description)>4000
+            or not description.replace("\n","").replace("\t","").isprintable()):
         abort(400)
     if head(repo)!=revision:
         abort(409,description=tr("Source or workspace version changed."))
@@ -128,8 +150,8 @@ def propose(c, sid, repo):
     if c.execute("""SELECT 1 FROM git_proposal p JOIN git_proposal_file f ON f.proposal_id=p.id
             WHERE p.storage_id=%s AND p.state IN ('pending','approved') AND f.path=ANY(%s)""",(sid,paths)).fetchone():
         abort(409,description=tr("An open proposal already contains one of these files."))
-    pid=c.execute("INSERT INTO git_proposal(storage_id,revision,author,title) VALUES (%s,%s,%s,%s) RETURNING id",
-                  (sid,revision,g.owner,title or paths[0].removeprefix("repo/")[:200])).fetchone()["id"]
+    pid=c.execute("INSERT INTO git_proposal(storage_id,revision,author,title,description) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+                  (sid,revision,g.owner,title or paths[0].removeprefix("repo/")[:200],description)).fetchone()["id"]
     for item in chosen:
         c.execute("INSERT INTO git_proposal_file VALUES (%s,%s,%s,%s)",(pid,item["path"],item["action"],item["blob"]))
     audit(c,sid,"git_proposed",str(pid),files=len(chosen))
@@ -162,11 +184,29 @@ def decide(c, sid, repo, action, manager):
     audit(c,sid,"git_"+state,str(item["id"]))
 
 
+def follow(c, sid, action, manager):
+    """Ask the sender to look at a pull request now, or to try again to open it."""
+    item=c.execute("""SELECT p.author,r.* FROM git_pull_request r JOIN git_proposal p ON p.id=r.proposal_id
+        WHERE p.storage_id=%s AND p.id::text=%s FOR UPDATE OF r""",(sid,request.form["id"])).fetchone()
+    if not item:
+        abort(404)
+    if action=="open_pull":
+        if not manager or g.owner==item["author"]:
+            abort(403)
+        if item["state"]!="failed":
+            abort(409)
+        c.execute("UPDATE git_pull_request SET state='waiting',problem=NULL,attempts=0,next_at=now() WHERE proposal_id=%s",(item["proposal_id"],))
+    else:
+        c.execute("""UPDATE git_pull_request SET next_at=now() WHERE proposal_id=%s AND number IS NOT NULL AND state<>'merged'
+            AND next_at>now() AND problem IS NULL AND checked_at<now()-interval '20 seconds'""",(item["proposal_id"],))
+
+
 def init_app(app):
     app.jinja_env.globals["git_review_enabled"]=enabled
 
     @app.route("/storage/<uuid:sid>/changes",methods=["GET","POST"])
     def git_changes(sid):
+        from . import github_pulls
         repo=mirror(sid)
         if not enabled() or not repo:
             abort(404)
@@ -179,18 +219,24 @@ def init_app(app):
                     propose(c,sid,repo)
                 elif action in ("approve","reject","retry"):
                     decide(c,sid,repo,action,manager)
+                elif action in ("open_pull","refresh"):
+                    follow(c,sid,action,manager)
                 else:
                     abort(400)
                 return redirect(url_for("git_changes",sid=sid),303)
             revision=head(repo)
             open_changes=candidates(c,sid,tree(repo,revision))
             items=c.execute("SELECT * FROM git_proposal WHERE storage_id=%s ORDER BY created_at DESC LIMIT 100",(sid,)).fetchall()
+            pulls={row["proposal_id"]:row for row in c.execute("SELECT * FROM git_pull_request WHERE proposal_id=ANY(%s)",
+                                                                 ([item["id"] for item in items],))}
             for item in items:
                 item["files"]=files_of(c,item["id"])
+                item["pull"]=pulls.get(item["id"])
                 if str(item["id"])==request.args.get("review"):
                     try:
                         if item["state"]=="failed" or current(c,sid,item["files"]):
                             _,item["diff"]=change(repo,sid,item["files"],item["revision"])
                     except (ValueError,FileNotFoundError):
                         pass
-        return render_template("git_changes.html",items=items,store=store,manager=manager,revision=revision,changes=open_changes)
+        return render_template("git_changes.html",items=items,store=store,manager=manager,revision=revision,changes=open_changes,
+                               github=github_pulls.repository(sid))

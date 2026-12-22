@@ -59,6 +59,20 @@
 
 운영자가 하나만 바로 발송하려면 `python scripts/publish-change.py "$WORKSPACE_ID" "$PROPOSAL_ID"`를 사용합니다.
 
+### GitHub 풀 리퀘스트 열기
+
+GitHub App을 연결하면 발송 프로세스가 새 브랜치마다 풀 리퀘스트를 엽니다. 제안에는 열림, 병합, 닫힘 상태와 검사 결과, 리뷰, 충돌, TracePilot 승인 후 추가된 커밋이 표시됩니다.
+
+1. [GitHub App을 등록](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)합니다. 웹훅은 끄고 저장소 권한은 **Pull requests** 읽기와 쓰기, **Checks** 읽기, **Commit statuses** 읽기만 줍니다. 연결할 저장소에만 설치하세요.
+2. 웹과 발송 프로세스에 모두 `TRACEPILOT_GITHUB_REPOSITORIES`를 지정합니다. 예시는 `{"559e06c6-f8b8-449a-b510-1d44f720d278": {"repository": "team/sales", "base": "main"}}`입니다. `TRACEPILOT_GIT_DESTINATIONS`로 푸시하는 저장소와 같아야 합니다. `base`의 기본값은 `main`입니다. 웹에서는 승인하면 어떤 일이 일어나는지 검토자에게 알리는 데만 사용합니다.
+3. 발송 프로세스에만 `TRACEPILOT_GITHUB_APP_ID`와 `TRACEPILOT_GITHUB_APP_KEY_FILE`(개인 키 파일 경로)을 지정합니다. 값이 없거나 키를 읽을 수 없으면 프로세스가 시작되지 않습니다. GitHub Enterprise Server를 쓰면 `https://github.example.com/api/v3` 같은 주소를 `TRACEPILOT_GITHUB_API`에 지정합니다. 발송 프로세스에서 이 주소나 `api.github.com`에 HTTPS로 연결할 수 있어야 합니다.
+
+풀 리퀘스트에는 제안의 제목과 설명, ID가 들어가고 작성자와 검토자의 이름은 들어가지 않습니다. 설명에 쓴 `@이름`과 `Fixes #1`은 GitHub에서 그대로 동작하므로 검토할 때 설명도 확인하세요.
+
+**풀 리퀘스트가 열리면 저장소의 비밀 값에 접근할 수 있는 워크플로가 실행될 수 있습니다.** 브랜치가 같은 저장소에 있기 때문입니다. 켜기 전에 `pull_request`와 `push` 워크플로를 확인하고, 배포용 비밀 값은 승인이 필요한 환경(environment)으로 보호하세요. 대상 브랜치에는 GitHub 리뷰를 거쳐야 병합되도록 보호 규칙을 설정하세요. TracePilot은 병합하지 않습니다.
+
+상태는 변경 직후 1분마다, 이후에는 점점 드물게 확인하며 간격은 최대 하루입니다. **상태 새로 고침**을 누르면 몇 초 안에 다시 확인합니다. GitHub에 연결할 수 없으면 계속 다시 시도하고 요청 한도를 지킵니다. GitHub가 풀 리퀘스트를 거부하면 제안에 표시되며 검토자가 다시 시도할 수 있습니다. 저장소를 연결하기 전에 만든 브랜치에는 풀 리퀘스트를 열지 않습니다.
+
 ## 분석 품질 비교
 
 **관리자 콘솔 → 분석 품질**에서 정답이 있는 질문으로 두 설정을 비교합니다. 모델, 추론 수준, 런타임 프로필, 프로젝트 지침과 승인된 스킬을 바꿀 수 있습니다.

@@ -1,4 +1,4 @@
-# Optional: creates tracepilot/* branches for approved proposals. This pod alone holds the Git credentials.
+# Optional: creates tracepilot/* branches, and GitHub pull requests if configured, for approved proposals. This pod alone holds the Git credentials.
 # Use a web image built with WITH_GIT_MIRRORS=true and an SSH client, or HTTPS with a credential helper.
 # Secret git-sender: GIT_DESTINATIONS ({"<workspace UUID>": "ssh://git@host/team/repo.git"}), id_ed25519, known_hosts.
 apiVersion: apps/v1
@@ -24,6 +24,11 @@ spec:
         - {name: GIT_SSH_COMMAND, value: "ssh -i /git-secret/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/git-secret/known_hosts"}
         - name: TRACEPILOT_GIT_DESTINATIONS
           valueFrom: {secretKeyRef: {name: git-sender, key: GIT_DESTINATIONS}}
+        # GitHub pull requests (optional). Add the private key of the GitHub App to the git-sender Secret as github-app.pem
+        # and use the same TRACEPILOT_GITHUB_REPOSITORIES in the web deployment.
+        # - {name: TRACEPILOT_GITHUB_REPOSITORIES, value: '{"<workspace UUID>": {"repository": "team/repo", "base": "main"}}'}
+        # - {name: TRACEPILOT_GITHUB_APP_ID, value: "<App ID>"}
+        # - {name: TRACEPILOT_GITHUB_APP_KEY_FILE, value: /git-secret/github-app.pem}
         resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
         securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
         volumeMounts:

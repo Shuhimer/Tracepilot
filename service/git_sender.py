@@ -1,4 +1,4 @@
-"""Create branches for approved proposals in a separate process that holds the Git credentials.
+"""Create branches and pull requests for approved proposals in a separate process that holds the Git credentials.
 
 Run: python -m service.git_sender. The commit of a proposal is always the same, so an interrupted
 attempt is repeated safely: an existing branch with that commit counts as sent."""
@@ -13,17 +13,13 @@ import time
 
 from werkzeug.exceptions import HTTPException
 
-from .account_status import ACTIVE, DISABLED, configured, status
+from . import github_pulls
 from .db import db
 from .git_mirror import mirror
-from .git_review import change, enabled, files_of
+from .git_review import Stop, authorized, change, enabled, files_of
 
 LEASE_MINUTES = 5
 ATTEMPTS = 10
-
-
-class Stop(Exception):
-    """A problem that another attempt cannot solve."""
 
 
 def destination(sid):
@@ -40,21 +36,6 @@ def claim(sids, proposal=None):
                 AND (id=%s OR (%s::uuid IS NULL AND available_at<=now()))
                 AND (sending_until IS NULL OR sending_until<=now()) ORDER BY available_at LIMIT 1 FOR UPDATE SKIP LOCKED)
             RETURNING *""", (LEASE_MINUTES, LEASE_MINUTES, sids, proposal, proposal)).fetchone()
-
-
-def authorized(item):
-    with db() as c:
-        roles = c.execute("""SELECT a.role AS author,r.role AS reviewer FROM workspace_access a JOIN workspace_access r USING (storage_id)
-            WHERE a.storage_id=%s AND a.member_id=%s AND r.member_id=%s""", (item["storage_id"], item["author"], item["reviewer"])).fetchone()
-    if (not roles or item["author"] == item["reviewer"] or roles["author"] not in ("owner", "admin", "editor")
-            or roles["reviewer"] not in ("owner", "admin")):
-        raise Stop("access")
-    if configured():
-        states = {status(item[key]) for key in ("author", "reviewer")}
-        if DISABLED in states:
-            raise Stop("access")
-        if states != {ACTIVE}:
-            raise OSError("Account status unavailable")
 
 
 def push(item, files, repo, remote):
@@ -86,7 +67,7 @@ def push(item, files, repo, remote):
                     raise Stop("changed")
                 blob = run("hash-object", "-w", "--stdin", body=data)
             run("update-index", "-z", "--index-info", body=f"{mode} {blob}\t{name}\0".encode())
-        message = f"{item['title']}\n\nReviewed workspace change {item['id']}"
+        message = "\n\n".join(filter(None, (item["title"], item["description"], f"Reviewed workspace change {item['id']}")))
         commit = run("commit-tree", run("write-tree"), "-p", revision, "-F", "-", body=message.encode())
         ref = "refs/heads/tracepilot/" + str(item["id"])
 
@@ -130,6 +111,10 @@ def send_one(proposal=None):
             c.execute("""INSERT INTO workspace_audit(storage_id,workspace_name,actor,action,target,detail)
                 SELECT id,name,%s,'git_sent',%s,jsonb_build_object('commit',%s::text) FROM personal_storage WHERE id=%s""",
                 (item["reviewer"], str(item["id"]), commit, item["storage_id"]))
+            target = github_pulls.repository(item["storage_id"])
+            if target:
+                c.execute("INSERT INTO git_pull_request(proposal_id,repository,base) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                          (item["id"], target["repository"], target["base"]))
         elif problem or item["attempts"] >= ATTEMPTS:
             c.execute("UPDATE git_proposal SET state='failed',problem=%s,sending_until=NULL WHERE id=%s", (problem or "remote", item["id"]))
         else:
@@ -141,13 +126,18 @@ def send_one(proposal=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="process the ready proposals and exit")
-    if parser.parse_args().once:
-        while send_one() is not None:
+    once = parser.parse_args().once
+    try:
+        github_pulls.check()
+    except ValueError as error:
+        parser.error(str(error))
+    if once:
+        while send_one() is not None or github_pulls.step() is not None:
             pass
     else:
         while True:
             try:
-                if send_one() is None:
+                if send_one() is None and github_pulls.step() is None:
                     time.sleep(10)
             except Exception:
                 logging.exception("Git sender failed")

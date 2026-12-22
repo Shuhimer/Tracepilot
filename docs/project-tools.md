@@ -59,6 +59,20 @@ The sender rechecks the roles and account status of the author and reviewer. A p
 
 To send one proposal immediately, an operator can run `python scripts/publish-change.py "$WORKSPACE_ID" "$PROPOSAL_ID"`.
 
+### Open GitHub pull requests
+
+With a GitHub App, the sender also opens a pull request for each new branch and shows its status in the proposal: open, merged or closed, checks, reviews, conflicts, and commits added after the approval in TracePilot.
+
+1. [Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) without a webhook and with these repository permissions: **Pull requests** read and write, **Checks** read, **Commit statuses** read. Install it only on the repositories you connect.
+2. Set `TRACEPILOT_GITHUB_REPOSITORIES` in both the web and the sender, for example `{"559e06c6-f8b8-449a-b510-1d44f720d278": {"repository": "team/sales", "base": "main"}}`. Use the repository that `TRACEPILOT_GIT_DESTINATIONS` pushes to. `base` defaults to `main`. The web uses the setting only to tell reviewers what approval does.
+3. Set `TRACEPILOT_GITHUB_APP_ID` and `TRACEPILOT_GITHUB_APP_KEY_FILE` (path of the private key) in the sender only. The sender does not start if they are missing or the key cannot be read. For GitHub Enterprise Server also set `TRACEPILOT_GITHUB_API`, such as `https://github.example.com/api/v3`. The sender needs access to that address, or `api.github.com`, over HTTPS.
+
+The pull request contains the title and description of the proposal and its ID, but no names of the author or reviewer. `@name` and `Fixes #1` in a description work as usual on GitHub, so reviewers should read it as well.
+
+**Opening a pull request can start workflows with access to repository secrets**, because the branch is in the same repository. Before you turn this on, check the `pull_request` and `push` workflows and protect deployment secrets with environments that need approval. Protect the base branch so that merging needs a review on GitHub. TracePilot never merges.
+
+The sender asks for the status every minute after a change and less often later, at most once a day. **Refresh status** asks within seconds. Attempts continue while GitHub is unreachable, and rate limits are respected. If GitHub refuses a pull request, the proposal says so and a reviewer can try again. Branches created before the repository was connected do not get pull requests.
+
 ## Compare analysis quality
 
 **Admin console → Analysis quality** compares two settings on questions with known answers. The model, reasoning effort, runtime profile, project instructions and an approved skill can differ.

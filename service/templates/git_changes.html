@@ -7,23 +7,35 @@
 <section class="skill-card"><h2>{{tr('Files that differ from HEAD')}}</h2>
 {% if changes %}<form method="post" class="quality-form"><input type="hidden" name="revision" value="{{revision}}">
 <label>{{tr('Title')}}<input name="title" maxlength="200" placeholder="{{tr('What this change does')}}"></label>
+<label>{{tr('Description (optional)')}}<textarea name="description" maxlength="4000" rows="3" placeholder="{{tr('Why it is needed and how you checked it')}}"></textarea></label>
 <fieldset><legend>{{tr('Select up to 20 files for one commit')}}</legend>{% for item in changes %}<label class="check"><input type="checkbox" name="change" value="{{item.blob or 'deleted'}}:{{item.path}}" {% if request.args.get('path')==item.path %}checked{% endif %}> {{item.path}} <small>{{actions[item.action]}}</small></label>{% endfor %}</fieldset>
 <button name="action" value="propose">{{tr('Propose change')}}</button></form>
 {% else %}<p>{{tr('No differences. Edit, add or delete files in the repo folder of this workspace.')}}</p>{% endif %}</section>
 {% set states={'pending':tr('Awaiting review'),'approved':tr('Approved'),'rejected':tr('Rejected'),'sent':tr('Branch created'),'failed':tr('Failed')} %}
 {% set problems={'changed':tr('A file changed in the repository or workspace. Create a new proposal.'),'access':tr('The author or reviewer no longer has access.'),'remote':tr('The Git server could not be reached or refused the branch.'),'branch':tr('A different branch with this name already exists.')} %}
+{% set pull_states={'waiting':tr('Being opened'),'failed':tr('Not opened'),'open':tr('Pull request open'),'draft':tr('Draft'),'closed':tr('Closed without merging'),'merged':tr('Merged')} %}
+{% set pull_problems={'access':tr('The author or reviewer no longer has access.'),'refused':tr('GitHub refused the pull request. Ask an administrator to check the repository, the base branch and that the change is not already in it.'),'github':tr('GitHub could not be reached or refused access. Another attempt follows automatically.')} %}
+{% set check_states={'pending':tr('Checks running'),'success':tr('Checks passed'),'failure':tr('Checks failed')} %}
+{% set review_states={'approved':tr('Approved on GitHub'),'changes_requested':tr('Changes requested on GitHub')} %}
 {% for item in items %}
 <section class="skill-card">
 <a href="?review={{item.id}}">{{item.title}}</a> · {{item.author}} · {{states[item.state]}}{% if item.state=='approved' %} · {{tr('Waiting to be sent')}}{% endif %}
 <small>{{item.created_at.strftime('%Y-%m-%d %H:%M')}} · <code>{{item.id}}</code></small>
 {% if item.commit_id %}<code>{{item.commit_id}}</code>{% endif %}
+{% set pull=item.pull %}{% if pull %}<p>{% if pull.url %}<a href="{{pull.url}}" target="_blank" rel="noopener noreferrer">{{tr('Pull request')}} #{{pull.number}}</a>{% else %}{{tr('Pull request')}}{% endif %} · <strong>{{pull_states[pull.state]}}</strong>{% if pull.state!='merged' %}{% if pull.review %} · {{review_states[pull.review]}}{% endif %}{% if pull.checks %} · {{check_states[pull.checks]}}{% endif %}{% if pull.conflict %} · {{tr('Conflicts with the base branch')}}{% endif %}{% endif %}
+<small>{{pull.repository}} · {{pull.base}}{% if pull.checked_at %} · {{tr('Checked')}} {{pull.checked_at.strftime('%Y-%m-%d %H:%M')}}{% endif %}</small></p>
+{% if pull.changed %}<p>{{tr('Commits were added on GitHub after the approval here.')}}</p>{% endif %}
+{% if pull.problem %}<p>{{pull_problems[pull.problem]}}</p>{% endif %}
+{% if pull.number and pull.state!='merged' or pull.state=='failed' and manager and g.owner!=item.author %}<form class="toolbar" method="post"><input type="hidden" name="id" value="{{item.id}}">{% if pull.number %}<button class="secondary" name="action" value="refresh">{{tr('Refresh status')}}</button>{% else %}<button name="action" value="open_pull">{{tr('Try again')}}</button>{% endif %}</form>{% endif %}{% endif %}
 {% if item.problem %}<p>{{problems[item.problem]}}</p>{% endif %}
 <ul>{% for file in item.files %}<li>{{file.path}} <small>{{actions[file.action]}}</small></li>{% endfor %}</ul>
 {% if request.args.get('review')==item.id|string %}
+{% if item.description %}<p style="white-space:pre-wrap">{{item.description}}</p>{% endif %}
 {% if item.diff %}<pre style="overflow:auto;max-height:50vh" tabindex="0">{{item.diff}}</pre>{% else %}<p>{{tr('Source or workspace version changed.')}}</p>{% endif %}
 {% if manager and g.owner!=item.author and item.state in ['pending','approved','failed'] %}
+{% if github and item.state!='approved' %}<p>{{tr('After approval, a pull request to {base} of {repository} is opened with the title and description above.').format(base=github.base,repository=github.repository)}}</p>{% endif %}
 <form class="toolbar" method="post"><input type="hidden" name="id" value="{{item.id}}">
-{% if item.diff and item.state=='pending' %}<button name="action" value="approve">{{tr('Approve branch creation')}}</button>{% endif %}
+{% if item.diff and item.state=='pending' %}<button name="action" value="approve">{{tr('Approve and open pull request') if github else tr('Approve branch creation')}}</button>{% endif %}
 {% if item.diff and item.state=='failed' %}<button name="action" value="retry">{{tr('Try again')}}</button>{% endif %}
 <button class="secondary" name="action" value="reject">{{tr('Reject')}}</button></form>{% endif %}
 {% endif %}</section>

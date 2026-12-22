@@ -40,13 +40,36 @@ def content():
     return space, chat, comparison, report
 
 
+def proposals(space, folder):
+    """A connected repository with changes and pull requests in different states."""
+    def git(*args):
+        run(["git", "-C", folder, "-c", "user.name=Test", "-c", "user.email=test@example.org", *args], check=True)
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    os.environ.update(TRACEPILOT_GIT_REVIEW="true", TRACEPILOT_GIT_MIRRORS=json.dumps({str(space): folder + "/.git"}),
+                      TRACEPILOT_GITHUB_REPOSITORIES=json.dumps({str(space): {"repository": "team/sales"}}))
+    with db() as c:
+        c.execute("INSERT INTO workspace_file(storage_id,path,blob,size_bytes) VALUES (%s,'repo/totals.py',gen_random_uuid(),10)", (space,))
+        for title, state, problem, *status in (("Fix totals", "open", None, 12, "failure", "changes_requested", True),
+                                               ("Add report", "merged", None, 11, "success", "approved", False), ("Rename", "failed", "refused")):
+            pid = c.execute("""INSERT INTO git_proposal(storage_id,revision,author,reviewer,title,description,state,commit_id)
+                VALUES (%s,repeat('0',40),'bob','alice',%s,'Why it is needed','sent',repeat('a',40)) RETURNING id""", (space, title)).fetchone()["id"]
+            c.execute("INSERT INTO git_proposal_file VALUES (%s,'repo/totals.py','deleted',NULL)", (pid,))
+            number, checks, review, conflict = status or (None, None, None, False)
+            c.execute("""INSERT INTO git_pull_request(proposal_id,repository,base,state,problem,number,url,checks,review,conflict,changed,checked_at)
+                VALUES (%s,'team/sales','main',%s,%s,%s,%s,%s,%s,%s,%s,now())""",
+                (pid, state, problem, number, number and f"https://github.com/team/sales/pull/{number}", checks, review, conflict, conflict))
+
+
 def main():
     source, host = axe_source(), serve(app)
     os.environ.update(PUBLIC_ORIGIN=host, TRACEPILOT_INTEGRATION_API="true", TRACEPILOT_PERSONAL_TOKENS="true")
     space, chat, comparison, report = content()
+    repository = TemporaryDirectory()
+    proposals(space, repository.name)
     pages = [("alice", path) for path in (
         "/", f"/sessions/{chat}", "/?view=files", "/?view=chats", "/?view=reports", f"/storage/{space}", f"/storage/{space}/preferences",
-        "/schedules", "/jobs", "/notifications", "/settings/skills", "/settings/connections/personal", "/settings/library", "/settings/memory", "/settings/tokens", f"/runs/{report}/rating/files")] + [("operator", path) for path in (
+        "/schedules", "/jobs", "/notifications", "/settings/skills", "/settings/connections/personal", "/settings/library", "/settings/memory", "/settings/tokens", f"/runs/{report}/rating/files", f"/storage/{space}/changes")] + [("operator", path) for path in (
         "/admin/system", "/admin/operations", "/admin/storage", "/admin/usage", "/admin/accounts", "/admin/audit", "/admin/skills", "/admin/quality", f"/admin/quality/{comparison}", "/admin/storage-quotas", "/settings/connections/shared")]
     problems = []
     with sync_playwright() as pw:
