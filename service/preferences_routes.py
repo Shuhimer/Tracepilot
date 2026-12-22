@@ -57,6 +57,13 @@ def probe_status(scope,pid):
     return jsonify(row)
 
 
+def suggested_chat(c,owner,run):
+    return c.execute("""SELECT a.id,r.interaction->'connection_draft' AS draft
+        FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
+        WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now()
+        AND r.status='succeeded' AND NOT r.inherited""",(run,owner)).fetchone()
+
+
 def manage_connections(scope):
     owner=connection_owner(scope)
     group=request.args.get("group","")
@@ -92,13 +99,22 @@ def manage_connections(scope):
                         (proof_id,g.owner,scope,kind)).fetchone()
                     if not proof or not connections.same_config(config,proof["config"]):
                         abort(400,description=tr('The connection test expired or the settings changed. Test again.'))
-                default=owner is None and bool(request.form.get("is_default"))
+                default=owner is None and kind=="models" and bool(request.form.get("is_default"))
+                new_chats=kind!="models" and bool(request.form.get("new_chats"))
                 if default and kind=="models":
                     c.execute("UPDATE runtime_connection SET is_default=false WHERE kind='models' AND is_default")
                 if old:
-                    c.execute("UPDATE runtime_connection SET label=%s,config=%s,is_default=%s WHERE id=%s",(label,Jsonb(config),default,key))
+                    c.execute("UPDATE runtime_connection SET label=%s,config=%s,is_default=%s,new_chats=%s WHERE id=%s",(label,Jsonb(config),default,new_chats,key))
                 else:
-                    c.execute("INSERT INTO runtime_connection(owner_id,kind,label,config,is_default) VALUES (%s,%s,%s,%s,%s)",(owner,kind,label,Jsonb(config),default))
+                    key=c.execute("""INSERT INTO runtime_connection(owner_id,kind,label,config,is_default,new_chats)
+                        VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",(owner,kind,label,Jsonb(config),default,new_chats)).fetchone()["id"]
+                    chat=suggested_chat(c,owner,request.args.get("source_run",type=UUID)) if owner else None
+                    if chat and kind!="models":
+                        # Turn the suggested connection on where it was requested.
+                        c.execute("""UPDATE analysis_session SET tool_settings=jsonb_set(tool_settings,ARRAY[%s],
+                            coalesce(tool_settings->%s,'[]'::jsonb) || jsonb_build_array(%s::text)) WHERE id=%s""",
+                            (kind,kind,key,chat["id"]))
+                        return redirect(url_for("conversation",sid=chat["id"],_anchor="compose"))
             notice="deleted" if request.form.get("action")=="delete" else "saved" if old else "created"
             return redirect(url_for("manage_connections",scope=scope,group=group or None,notice=notice))
         rows=c.execute("SELECT * FROM runtime_connection WHERE owner_id IS NOT DISTINCT FROM %s ORDER BY kind,label",(owner,)).fetchall()
@@ -106,20 +122,19 @@ def manage_connections(scope):
         key=request.args.get("edit") or request.args.get("remove")
         row=connection_row(c,key,owner) if key else None
         values={}
+        source_chat=None
         if "source_run" in request.args:
             source=request.args.get("source_run",type=UUID)
             if not source or scope!="personal" or row: abort(404)
-            run=c.execute("""SELECT r.interaction->'connection_draft' AS draft
-                FROM analysis_run r JOIN authorized_session a ON r.session_id=a.id
-                WHERE r.id=%s AND a.owner_id=%s AND a.expires_at>now()
-                AND r.status='succeeded' AND NOT r.inherited""",(source,owner)).fetchone()
+            run=suggested_chat(c,owner,source)
             values=connection_draft(run["draft"]) if run else None
             if not values or values["kind"]!=request.args.get("new"): abort(404)
+            source_chat=run["id"]
     mode="delete" if request.args.get("remove") else "edit" if row else "add" if request.args.get("new") else "list"
     kind=row["kind"] if row else request.args.get("new","models")
     if kind not in ("models","agents","servers"): abort(404)
     notice={"created":tr('Connection added.'),"saved":tr('Changes saved.'),"deleted":tr('Connection deleted.')}.get(request.args.get("notice"))
-    return render_template("connections.html",scope=scope,entries=rows,group=group,mode=mode,kind=kind,row=row,
+    return render_template("connections.html",scope=scope,entries=rows,source_chat=source_chat,group=group,mode=mode,kind=kind,row=row,
                            shared_default_model=connection_defaults["model"], values=values,arguments=row["config"]["config"].get("args",[]) if row and kind=="servers" else [],notice=notice)
 
 
@@ -139,7 +154,14 @@ def manage_skills():
             if builtin:
                 abort(409,description=tr('A skill with this name already exists.'))
             draft=request.form.get("draft")=="1"
-            if request.form.get("edit")=="1" and not draft:
+            if draft and request.form.get("replace"):
+                saved=c.execute("""SELECT description,body FROM personal_skill
+                    WHERE owner_id=%s AND name=%s FOR UPDATE""",(g.owner,name)).fetchone()
+                if not saved or user_skills.revision(saved)!=request.form["replace"]:
+                    abort(409,description=tr('This skill changed after the draft was shown. Reload the chat and compare again.'))
+                c.execute("UPDATE personal_skill SET description=%s,body=%s,enabled=true WHERE owner_id=%s AND name=%s",
+                          (skill["description"],skill["body"],g.owner,name))
+            elif request.form.get("edit")=="1" and not draft:
                 updated=c.execute("""UPDATE personal_skill SET description=%s,body=%s WHERE owner_id=%s AND name=%s
                     RETURNING name""",(skill["description"],skill["body"],g.owner,name)).fetchone()
                 if not updated: abort(404)

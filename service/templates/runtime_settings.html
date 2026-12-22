@@ -5,7 +5,7 @@
 {% for key,title in [('servers','MCP'),('agents','A2A')] %}
 <fieldset><legend>{{title}}</legend>
 {% for id,label in catalog[key].items() %}
-<label><input type="checkbox" form="compose" name="{{key}}" value="{{id}}" data-label="{{catalog.agent_names[id] if key=='agents' else label}}" data-display="{{label}}" {% if key not in selected or id in selected[key] %}checked{% endif %}> {{label}}</label>
+<label><input type="checkbox" form="compose" name="{{key}}" value="{{id}}" data-label="{{catalog.connection_names[id]}}" data-display="{{label}}" {% if id in selected.get(key, defaults[key]) %}checked{% endif %}> {{label}}</label>
 {% else %}<small>{{ tr('No connections configured.') }}</small>{% endfor %}
 </fieldset>{% endfor %}
 <fieldset id="skills-settings"><legend>{{ tr('Skills') }}</legend>
@@ -13,6 +13,7 @@
 {% for name,description in catalog.skills|default({})|dictsort %}<label><input type="checkbox" form="compose" name="skills" value="{{name}}" data-description="{{description}}" {% if name in selected.get('skills', defaults.skills|default([])) %}checked{% endif %}> <strong>{{name}}</strong> · {{description}}</label>{% else %}<small>{{ tr('No enabled skills.') }}</small>{% endfor %}
 <p><a href="/settings/skills">{{ tr('Manage my skills') }}</a></p></fieldset>
 {% if catalog.packages %}<fieldset><legend>{{ tr('Extension packages') }}</legend>{% for id,label in catalog.packages.items() %}<label><input type="checkbox" form="compose" name="packages" value="{{id}}" {% if id in selected.get('packages',[]) %}checked{% endif %}>{{label}}</label>{% endfor %}</fieldset>{% endif %}
+{% if current and (catalog.servers or catalog.agents) %}<label class="save-tool-defaults"><input type="checkbox" form="compose" name="save_defaults" value="1" autocomplete="off"> {{ tr('Use these MCP and A2A choices in my new chats in this workspace') }}</label>{% endif %}
 <footer><button type="button" id="cancel-tools">{{ tr('Cancel') }}</button>
 {% if session %}<button type="submit" form="compose" formaction="{{url_for('session_settings',sid=session.id)}}" formnovalidate>{{ tr('Apply') }}</button>
 {% else %}<button type="button" id="apply-tools">{{ tr('Apply') }}</button>{% endif %}</footer>

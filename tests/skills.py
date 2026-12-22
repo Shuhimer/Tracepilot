@@ -73,6 +73,21 @@ def main():
     assert save(alice, "proposed", "Draft instructions", draft="1", source_session=alice_path.split("/")[-1]).status_code == 302
     with db() as c:
         assert c.execute("SELECT 1 FROM personal_skill WHERE owner_id='alice' AND name='proposed'").fetchone()
+    page = client.get(alice_path, headers=alice).text
+    assert "Update existing skill" in page
+    with db() as c:
+        c.execute("UPDATE personal_skill SET body='Edited elsewhere',enabled=false WHERE owner_id='alice' AND name='proposed'")
+    digest = page.split('name="replace" value="')[1].split('"')[0]
+    source = alice_path.split("/")[-1]
+    assert save(alice, "proposed", "Draft instructions", draft="1", replace=digest, source_session=source).status_code == 409
+    page = client.get(alice_path, headers=alice).text
+    assert "-Edited elsewhere" in page and "+Draft instructions" in page
+    digest = page.split('name="replace" value="')[1].split('"')[0]
+    assert save(bob, "proposed", "Draft instructions", draft="1", replace=digest).status_code == 409
+    assert save(alice, "proposed", "Draft instructions", draft="1", replace=digest, source_session=source).status_code == 302
+    with db() as c:
+        assert c.execute("""SELECT enabled FROM personal_skill WHERE owner_id='alice' AND name='proposed'
+            AND body='Draft instructions'""").fetchone()["enabled"]
     # A session predating skill selections resolves the account defaults at submission.
     with db() as c:
         c.execute("UPDATE analysis_session SET tool_settings=tool_settings-'skills' WHERE id=%s", (bob_path.split('/')[-1],))

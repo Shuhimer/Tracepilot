@@ -411,7 +411,22 @@ function cancelTools(){
 toolDialog.addEventListener('cancel',cancelTools);
 document.querySelector('#cancel-tools').onclick=()=>{cancelTools();toolDialog.close();};
 const applyTools=document.querySelector('#apply-tools');
-if(applyTools) applyTools.onclick=()=>toolDialog.close();
+if(applyTools) applyTools.onclick=()=>{window.tpToolSummary();toolDialog.close();};
+// Say what this request may contact without opening the settings.
+window.tpToolSummary=()=>{
+  const planning=executionMode.value==='plan' || (executionMode.value==='review' && !form.elements.allow_connections.checked);
+  const available=toggles.filter(input=>['servers','agents'].includes(input.name));
+  const names=planning && !executionMode.disabled ? [] : available.filter(input=>input.checked).map(input=>input.dataset.label);
+  const button=document.querySelector('#open-tools'), summary=document.querySelector('#tool-summary');
+  summary.hidden=!available.length;
+  summary.textContent=names.length?names[0]+(names.length>1?' +'+(names.length-1):''):window.tpText('No connections');
+  summary.dataset.count=names.length;
+  const label=window.tpText('Tool settings')+' · '+(names.join(', ') || window.tpText('No connections'));
+  button.title=label;button.setAttribute('aria-label',label);
+};
+executionMode.addEventListener('change',window.tpToolSummary);
+form.elements.allow_connections.addEventListener('change',window.tpToolSummary);
+window.tpToolSummary();
 const titleDialog=document.querySelector('#title-dialog');
 if(titleDialog){
   document.querySelector('#edit-title').onclick=()=>{

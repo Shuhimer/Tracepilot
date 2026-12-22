@@ -166,7 +166,14 @@
     const query = quoted ? match[2].replace(/\\(["\\])/g, '$1') : match[3];
     const start = before.length - match[1].length - 1;
     const insert = value => { replace(value + ' ', start); hide(); };
-    const agents = [...document.querySelectorAll('#tool-dialog [name=agents]:checked')];
+    const agents = [...document.querySelectorAll('#tool-dialog [name=agents]')];
+    const servers = [...document.querySelectorAll('#tool-dialog [name=servers]')];
+    const enable = box => {
+      if (box.checked) return;
+      box.checked = true;
+      window.tpToolSummary?.();
+    };
+    const off = box => box.checked ? '' : ' · ' + window.tpText("Turn on for this chat");
     const agentQuery = query.replace(/^agent:/, '').toLowerCase();
     const items = quoted ? [] : agents.filter(box =>
       [box.value, box.dataset.label].some(s => s.toLowerCase().includes(agentQuery))
@@ -174,11 +181,17 @@
       const name = box.dataset.label;
       const unique = agents.filter(peer => peer.dataset.label === name || peer.value === name).length === 1;
       const ref = unique ? name : box.value;
-      return {label: window.tpText("Agent · ") + box.dataset.display + (unique ? '' : ' · ' + box.value),
-        run: () => insert('@agent:' + JSON.stringify(ref))};
+      return {label: window.tpText("Agent · ") + box.dataset.display + (unique ? '' : ' · ' + box.value) + off(box),
+        run: () => { enable(box); insert('@agent:' + JSON.stringify(ref)); }};
     });
+    const serverQuery = query.replace(/^mcp:/, '').toLowerCase();
+    if (!quoted && !query.startsWith('agent:')) for (const box of servers) {
+      if (!box.dataset.label.toLowerCase().includes(serverQuery)) continue;
+      items.push({label: 'MCP · ' + box.dataset.display + off(box),
+        run: () => { enable(box); insert('@mcp:' + JSON.stringify(box.dataset.label)); }});
+    }
     show(items, form.dataset.space ? window.tpText("Searching files…") : window.tpText("No connected files."));
-    if (!form.dataset.space || !quoted && query.startsWith('agent:')) return;
+    if (!form.dataset.space || !quoted && /^(agent|mcp):/.test(query)) return;
     try {
       await new Promise(resolve => setTimeout(resolve, 140));
       if (ticket !== sequence) return;
@@ -188,7 +201,7 @@
       const paths = await response.json();
       if (ticket !== sequence) return;
       for (const path of paths) {
-        const quote = quoted || /[\s"\\]/.test(path) || path.startsWith('agent:');
+        const quote = quoted || /[\s"\\]/.test(path) || /^(agent|mcp):/.test(path);
         items.push({label: (path.endsWith('/') ? window.tpText("Folder · ") : window.tpText("File · ")) + path,
           run: () => insert('@' + (quote ? JSON.stringify(path) : path))});
       }

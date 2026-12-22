@@ -6,7 +6,7 @@
 {% set add_label=tr('Add shared connection') if shared else tr('Add personal connection') %}
 {% set heading=tr('Manage shared connections') if scope=='shared' else tr('My connections') %}
 {% set list_url=url_for('manage_connections',scope=scope,group=group if group else none) %}
-{% set return_url=list_url~('#edit-'~row.id if row else '#add-connection') %}
+{% set return_url=url_for('conversation',sid=source_chat) if source_chat else list_url~('#edit-'~row.id if row else '#add-connection') %}
 {% block title %}{{heading}}{% endblock %}
 {% block body %}
 <div class="connections">
@@ -80,6 +80,7 @@
 {% if row and row.config.token %}<label class="check"><input type="checkbox" name="clear_token" {% if values.get('clear_token') %}checked{% endif %}>{{ tr('Remove saved token') }}</label>{% endif %}</div>
 {% if kind=='models' %}<label class="check"><input type="checkbox" name="image_input" {% if row and row.config.image_input %}checked{% endif %}>{{ tr('Supports image input') }}</label>{% endif %}
 {% if scope=='shared' and kind=='models' %}<label class="check"><input type="checkbox" name="is_default" {% if row and row.is_default %}checked{% endif %}>{{ tr('Use as the default model for new chats') }}</label>{% endif %}
+{% if kind!='models' %}<label class="check"><input type="checkbox" name="new_chats" value="1" {% if (row.new_chats if row else not shared) %}checked{% endif %}>{{ tr('Select in new chats') }}</label>{% endif %}
 <div class="connection-test"><button type="button" id="test-connection">{{ tr('Test connection') }}</button>
 <small>{{tr('Initializes the selected transport and checks the tool list.') if kind=='servers' else tr('Sends a real request, including any configured capability.') if kind=='agents' else tr('Sends a short test message. Provider usage charges may apply.')}}</small></div>
 <p id="test-status" role="status" aria-live="polite">{% if not row %}{{tr('Test this connection before saving.')}}{% endif %}</p>

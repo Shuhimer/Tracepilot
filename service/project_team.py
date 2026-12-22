@@ -5,6 +5,8 @@ from flask import abort, g, redirect, render_template, request, url_for
 import requests
 
 from . import catalog, connections
+from .a2a_client import AgentError
+from .i18n import tr
 from .authorization import accessible_storage, permits, audit
 from .db import db
 from .model_usage import StreamUsage
@@ -101,18 +103,26 @@ def delegate(rid,number,selected,role,message):
     headers={"Authorization":"Bearer "+secret} if secret else {}
     try:
         with connections.post({},url,headers=headers,json=payload,stream=True,timeout=(5,40)) as response:
+            if response.status_code in (401,403):
+                raise AgentError(tr("The role's model refused the request. Ask an administrator to check the model connection."),"auth")
+            if response.status_code==429:
+                raise AgentError(tr("The role's model reached its request limit. Try again later."),"limit")
             if response.status_code!=200:
-                abort(502)
+                raise AgentError(tr("The model server returned HTTP {code}. ").format(code=response.status_code).strip(),"http")
             data=bytearray()
             for part in response.iter_content(32768):
                 data.extend(part)
                 if len(data)>1048576:
-                    abort(502)
+                    raise ValueError()
         result=json.loads(data)["choices"][0]["message"]["content"]
         if not isinstance(result,str):
-            abort(502)
-    except (requests.RequestException,ValueError,KeyError,IndexError,TypeError,RecursionError):
-        abort(502)
+            raise ValueError()
+    except requests.Timeout as error:
+        raise AgentError(tr("The role's model did not answer in time. Ask for a smaller task or try again later."),"timeout") from error
+    except (requests.RequestException,OSError) as error:
+        raise AgentError(tr("Unable to connect to the role's model."),"unreachable") from error
+    except (ValueError,KeyError,IndexError,TypeError,RecursionError) as error:
+        raise AgentError(tr("The role's model returned an invalid or oversized response."),"format") from error
     usage=StreamUsage()
     usage.observe(data)
     with db() as c:

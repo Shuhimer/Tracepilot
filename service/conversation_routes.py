@@ -32,12 +32,14 @@ def selected_tools(c, storage_id):
         selected=set(request.form.getlist(group))
         if selected-available.keys(): abort(400)
         if group!="packages" and not selected and not request.form.get("tool_selection"):
-            selected=set(available)
+            selected=set(defaults[group])
         settings[group]=sorted(selected)
     if request.form.get("skills_selection") or request.form.getlist("skills"):
         selected=set(request.form.getlist("skills"))
         if any(not user_skills.valid_name(name) for name in selected): abort(400)
         settings["skills"]=[name for name in defaults["skills"] if name in selected]
+    if request.form.get("save_defaults")=="1":
+        catalog.save_defaults(c,g.owner,storage_id,settings)
     return settings
 
 
@@ -222,6 +224,7 @@ def conversation(sid):
         run_rpc.add_turn_state(c,runs)
         run_files.add_turn_outputs(c,runs,session["storage_id"])
         memory.saved_suggestions(c,runs,g.owner)
+        user_skills.compare_drafts(c,runs,g.owner)
         for run in runs:
             run["can_branch"]=session["has_transcript"] and run["status"]=="succeeded"
             run["previews"]=preview_items(run,previews_by_run.get(run["id"],[]))

@@ -520,9 +520,15 @@ def delegated_prompt(prompt, agents):
         try:
             result = json.loads(call("/a2a", {"agent":key,"message":prompt}))
         except urllib.error.HTTPError as exc:
+            try:
+                reason = json.loads(exc.read(16384)).get("message")
+            except (ValueError, AttributeError, OSError):
+                reason = None
             if exc.code in (401,403,429):
-                raise RunFailure(tr("The {label} agent request was rejected (HTTP {code}).").format(label=label, code=exc.code)) from exc
-            result = {"error":f"HTTP {exc.code}"}
+                # TracePilot itself withdrew access or stopped the run.
+                raise RunFailure(f"{label} · {reason}" if reason else
+                                 tr("The {label} agent request was rejected (HTTP {code}).").format(label=label, code=exc.code)) from exc
+            result = {"error":reason or f"HTTP {exc.code}"}
         call("/event", {"kind":"tool_error" if "error" in result else "output",
                         "body":f"{label} · " + (result.get("error") or result.get("state") or tr("Response received"))})
 

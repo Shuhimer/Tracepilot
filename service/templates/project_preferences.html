@@ -7,5 +7,11 @@
 <p>{{ tr('Applies to every new run in this workspace. Do not include secrets.') }}</p>
 <label>{{ tr('Default runtime profile') }}<select name="profile"><option value="">{{tr('Default')}}</option>
 {% for p in profiles %}<option value="{{p.id}}" {% if prefs.profile==p.id %}selected{% endif %}>{{p.name}}</option>{% endfor %}</select></label>
+{% if options %}{% set project_choice=prefs and prefs.connections is not none %}
+<fieldset><legend>{{tr('Connections selected in new chats')}}</legend>
+<label class="check"><input type="radio" name="connection_policy" value="" {% if not project_choice %}checked{% endif %}> {{tr('Use the setting of each connection')}}</label>
+<label class="check"><input type="radio" name="connection_policy" value="project" {% if project_choice %}checked{% endif %}> {{tr('Choose for this project')}}</label>
+{% for id,label in options.items() %}<label class="check"><input type="checkbox" name="connections" value="{{id}}" {% if project_choice and id in prefs.connections %}checked{% endif %}> {{label}}</label>{% endfor %}
+<small>{{tr('Members can still change the selection in each chat.')}}</small></fieldset>{% endif %}
 <button>{{tr('Save changes')}}</button></form></div>
 {% endblock %}

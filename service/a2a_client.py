@@ -5,14 +5,24 @@ import time
 from uuid import uuid4
 
 import requests
-from urllib3.exceptions import HTTPError
+from urllib3.exceptions import HTTPError, ReadTimeoutError
 
 from .connections import EndpointBlocked, auth_headers, endpoint_request
 from .mcp_sse import events
 
 
 class AgentError(Exception):
-    pass
+    def __init__(self, message, code="failed"):
+        super().__init__(message)
+        self.code = code
+
+
+def http_error(status):
+    if status in (401,403):
+        return AgentError(tr("The agent refused the saved credentials (HTTP {code}). Check the key in the connection settings.").format(code=status),"auth")
+    if status==429:
+        return AgentError(tr("The agent's request limit was reached. Try again later."),"limit")
+    return AgentError(tr("The A2A server returned HTTP {code}.").format(code=status),"http")
 
 
 def parts(item):
@@ -35,7 +45,7 @@ def send(peer,message):
     headers={**auth_headers(peer),"Accept":"text/event-stream" if streaming else "application/json"}
     try:
         with endpoint_request(peer,"POST",peer["url"],json=payload,headers=headers,stream=True,timeout=(5,50)) as response:
-            if response.status_code!=200: raise AgentError(tr("The A2A server returned HTTP {code}.").format(code=response.status_code))
+            if response.status_code!=200: raise http_error(response.status_code)
             deadline=time.monotonic()+50
             if streaming:
                 if response.headers.get("Content-Type","").split(";")[0].strip()!="text/event-stream":
@@ -45,7 +55,8 @@ def send(peer,message):
                 raw=bytearray()
                 for chunk in response.iter_content(8192):
                     raw.extend(chunk)
-                    if len(raw)>512000 or time.monotonic()>deadline: raise ValueError()
+                    if time.monotonic()>deadline: raise requests.Timeout()
+                    if len(raw)>512000: raise ValueError()
                 messages=[raw]
             artifacts={}
             status={}
@@ -55,7 +66,7 @@ def send(peer,message):
                 if size>512000: raise ValueError()
                 rpc=json.loads(data)
                 if rpc["jsonrpc"]!="2.0" or rpc["id"]!=identifier: raise ValueError()
-                if "error" in rpc: raise AgentError(tr('The A2A server rejected the message request.'))
+                if "error" in rpc: raise AgentError(tr('The A2A server rejected the message request.'),"rejected")
                 result=rpc["result"]
                 if capability and isinstance(result,(dict,list)) and not (isinstance(result,dict) and "kind" in result):
                     return {"text":json.dumps(result,ensure_ascii=False,separators=(",",":"))[:32000],"state":None}
@@ -72,7 +83,7 @@ def send(peer,message):
                 elif kind=="status-update" and streaming: status=result["status"]
                 else: raise ValueError()
                 state=status["state"]
-                if state in ("failed","rejected","canceled"): raise AgentError(tr('The remote agent could not complete the task.'))
+                if state in ("failed","rejected","canceled"): raise AgentError(tr('The remote agent could not complete the task.'),"rejected")
                 if state not in ("submitted","working","completed","input-required","auth-required"): raise ValueError()
                 if not streaming or result.get("final") or state in ("completed","input-required","auth-required"):
                     texts=list(artifacts.values())
@@ -80,8 +91,10 @@ def send(peer,message):
                     return {"text":"\n".join(filter(None,texts))[:32000],"state":state}
             raise AgentError(tr('The connection closed before the A2A response completed.'))
     except EndpointBlocked as exc:
-        raise AgentError(exc.explanation()) from exc
+        raise AgentError(exc.explanation(),"blocked") from exc
+    except (requests.Timeout,TimeoutError,ReadTimeoutError) as exc:
+        raise AgentError(tr('The agent did not answer in time. Ask for a smaller task or try again later.'),"timeout") from exc
     except (requests.RequestException,OSError,HTTPError) as exc:
-        raise AgentError(tr('Unable to connect to the A2A server. Check the address and network.')) from exc
+        raise AgentError(tr('Unable to connect to the A2A server. Check the address and network.'),"unreachable") from exc
     except (ValueError,TypeError,KeyError,AttributeError) as exc:
         raise AgentError(tr('Check the A2A response format and size.')) from exc

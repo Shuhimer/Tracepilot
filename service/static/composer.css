@@ -230,3 +230,25 @@
   #compose .message-delivery:has(#live-mode:not([hidden])) {grid-column:3/-1}
   #compose #execution-mode {max-width:100%;justify-self:end}
 }
+#compose #open-tools:has(#tool-summary:not([hidden])) {
+  display: inline-flex;
+  width: auto;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 8px;
+}
+#tool-summary {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .82rem;
+}
+/* A narrow composer has room for the number of connections only. */
+@container composer (max-width: 28rem) {
+  #tool-summary { max-width: none; font-size: 0; }
+  #tool-summary::after { content: attr(data-count); font-size: .82rem; }
+  #compose #open-tools:has(#tool-summary:not([hidden])) { gap: 2px; padding-inline: 4px; }
+}
+#tool-dialog .save-tool-defaults { grid-column: 1 / -1; }
+.skill-diff { max-height: 320px; overflow: auto; }

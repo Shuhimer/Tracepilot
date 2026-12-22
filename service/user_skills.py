@@ -1,4 +1,6 @@
 """Validate personal Markdown skills and read the account registry."""
+from difflib import unified_diff
+import hashlib
 from pathlib import Path
 import re
 
@@ -8,6 +10,10 @@ from .i18n import tr
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 INVOCATION = re.compile(r"^/skill:([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)", re.ASCII)
 MAX_BODY_BYTES = 65536
+# Source text for translations; the database keeps the same English description.
+BUILTIN_DESCRIPTIONS = {
+    "skill-creator": "Draft a reusable Markdown skill from the current conversation or analysis workflow.",
+}
 
 
 def valid_name(name):
@@ -34,11 +40,32 @@ def validated_skill(value):
     return {"name":name,"description":description,"body":body}
 
 
+def revision(skill):
+    return hashlib.sha256((skill["description"] + "\0" + skill["body"]).encode()).hexdigest()
+
+
+def compare_drafts(c, runs, owner):
+    """Show how a drafted revision differs from the reader's saved skill."""
+    drafts = {}
+    for run in runs:
+        draft = (run["interaction"] or {}).get("skill_draft")
+        if draft:
+            drafts.setdefault(draft["name"], []).append((run, draft))
+    if not drafts:
+        return
+    for saved in c.execute("""SELECT name,description,body FROM personal_skill
+            WHERE owner_id=%s AND name=ANY(%s)""", (owner, list(drafts))).fetchall():
+        for run, draft in drafts[saved["name"]]:
+            before, after = ([item["description"], "", *item["body"].splitlines()] for item in (saved, draft))
+            run["skill_revision"] = {"digest": revision(saved),
+                                     "diff": "\n".join(list(unified_diff(before, after, lineterm="", n=2))[2:])}
+
+
 def entries(c, owner):
     rows = c.execute('SELECT * FROM account_skills(%s) ORDER BY name COLLATE "C"', (owner,)).fetchall()
     for row in rows:
         if row["builtin"]:
-            row["description"] = tr(row["description"])
+            row["description"] = tr(BUILTIN_DESCRIPTIONS.get(row["name"], row["description"]))
             path = Path(__file__).with_name("skills") / row["name"] / "SKILL.md"
             row["body"] = path.read_text(encoding="utf-8").split("---", 2)[2].lstrip("\n")
     return rows

@@ -43,7 +43,7 @@ jobs:
       matrix:
         include:
           - suite: Access and conversations
-            tests: workspace_access project_roles authorization shared_chats branches memory chat_search notifications integration_api site_integration skills personal_tokens external_notifications project_tools action_api team_roles account_lifecycle report_history
+            tests: workspace_access project_roles authorization shared_chats branches memory chat_search notifications integration_api site_integration skills connection_defaults personal_tokens external_notifications project_tools action_api team_roles account_lifecycle report_history
           - suite: Files and storage
             tests: workspace_archive upload_locking upload_conflicts run_files run_restore retained_storage storage_quota artifact_history git_review
           - suite: Controller and usage

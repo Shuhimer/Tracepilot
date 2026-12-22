@@ -60,15 +60,15 @@ def review(client, host, page, draft):
     link = page.locator("a.connection-draft")
     url = f"/settings/connections/personal?new={kind}&source_run={rid}"
     expect(link).to_have_attribute("href", url)
-    with page.expect_popup() as popup:
-        link.click()
-    editor = popup.value
+    link.click()
+    editor = page
     expect(editor).to_have_url(host + url)
     form = editor.locator(".connection-editor")
     for name, value in {**draft, "token": "", "proof": ""}.items():
         expect(form.locator(f"[name={name}]")).to_have_value(value)
     expect(form.locator("button[type=submit]")).to_be_disabled()
-    editor.close()
+    editor.locator(".dialog-context a").click()
+    expect(editor).to_have_url(host + path)
 
     # Even an administrator's own draft must stay in personal settings.
     for target, auth in [(url, ("bob", "pw")), (url.replace("/personal", "/shared"), OWNER)]:

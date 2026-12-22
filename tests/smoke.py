@@ -236,20 +236,20 @@ def main():
     assert client.post(page+"personal",headers=bob,data={"id":entry["id"],"action":"delete"}).status_code==404
     assert client.post(page+"personal",headers=alice,data={"id":entry["id"],"action":"delete"}).status_code==302
     remote={"kind":"servers","transport":"http","label":"Remote MCP","url":os.environ["MODEL_URL"].replace("/model","/mcp"),
-            "token":"mcp-fixture-secret"}
+            "token":"mcp-fixture-secret","new_chats":"1"}
     assert client.post(page+"shared/test",headers=operator,data={**remote,"token":"wrong"}).status_code==422
     proof=client.post(page+"shared/test",headers=operator,data=remote).get_json()["id"]
     assert client.post(page+"shared",headers=operator,data={**remote,"proof":proof}).status_code==302
     assert client.post(page+"personal/test",headers=alice,data=remote).status_code==400
     assert b"Remote MCP" in client.get(page+"shared",headers=operator).data
     legacy_config={"type":"sse","url":remote["url"].replace("/mcp","/legacy"),"authHeader":"X-API-Key"}
-    legacy_form={"kind":"servers","label":"Legacy docs","token":"legacy-fixture-key","mcp_json":json.dumps(legacy_config)}
+    legacy_form={"kind":"servers","label":"Legacy docs","token":"legacy-fixture-key","new_chats":"1","mcp_json":json.dumps(legacy_config)}
     assert client.post(page+"shared/test",headers=operator,data={**legacy_form,"token":"wrong"}).status_code==422
     proof=client.post(page+"shared/test",headers=operator,data=legacy_form).get_json()["id"]
     assert client.post(page+"shared",headers=operator,data={**legacy_form,"proof":proof}).status_code==302
     assert client.post(page+"shared/test",headers=operator,data={**legacy_form,"mcp_json":"{}"}).status_code==400
     agent_url=remote["url"].replace("/mcp","/agent")
-    agent={"kind":"agents","label":"Peer","url":agent_url,"auth_header":"X-API-Key","token":"agent-key"}
+    agent={"kind":"agents","label":"Peer","url":agent_url,"auth_header":"X-API-Key","token":"agent-key","new_chats":"1"}
     assert client.post(page+"shared/test",headers=operator,data=agent).status_code==200
     agent["a2a_json"]=json.dumps({"type":"stream","url":agent_url,"authHeader":"X-API-Key"})
     assert client.post(page+"shared/test",headers=operator,data={**agent,"token":"wrong"}).status_code==422

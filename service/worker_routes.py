@@ -353,6 +353,8 @@ def remote_mcp(rid,server):
 
 @worker_credential
 def ask_agent(rid):
+    def refused(message,status):
+        return jsonify(message=message),status
     from . import a2a_client, project_team
     body=request.get_json()
     if not isinstance(body,dict): abort(400)
@@ -360,19 +362,21 @@ def ask_agent(rid):
     message=body.get("message")
     with db() as c:
         settings=active_run(c,rid,lock=True)["tool_settings"]
-        if not isinstance(target,str) or target not in settings.get("agents",[]) : abort(403)
+        if not isinstance(target,str) or target not in settings.get("agents",[]):
+            return refused(tr("This agent is not selected for the run."),403)
         if not isinstance(message,str) or not 0<len(message.strip())<=16000: abort(400)
         budget=c.execute("UPDATE analysis_run SET model_calls=model_calls+1 WHERE id=%s AND model_calls<40 RETURNING model_calls",(rid,)).fetchone()
-        if not budget: abort(429)
+        if not budget: return refused(tr('The model call limit (40) was reached. Split your request.'),429)
         role=settings.get("project_roles",{}).get(target)
         if role:
             selected=project_team.prepare(c,rid,target,role,budget["model_calls"])
     if role:
-        return jsonify(project_team.delegate(rid,budget["model_calls"],selected,role,message))
+        try: return jsonify(project_team.delegate(rid,budget["model_calls"],selected,role,message))
+        except a2a_client.AgentError as error: return jsonify(message=str(error),code=error.code),502
     if target not in catalog.agents and target not in settings.get("connections",{}): abort(403)
     peer=catalog.entry(settings,catalog.agents,target)
     try: return jsonify(a2a_client.send(peer,message))
-    except a2a_client.AgentError as error: return jsonify(message=str(error)),502
+    except a2a_client.AgentError as error: return jsonify(message=str(error),code=error.code),502
 
 
 @worker_credential

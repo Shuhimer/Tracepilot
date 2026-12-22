@@ -26,6 +26,9 @@
 .skill-editor label{display:grid;gap:4px;font-weight:600}
 .skill-editor label small{font-weight:400}
 .skill-editor button{justify-self:start}
+.skill-editor .check{display:flex;align-items:center;gap:8px;font-weight:400}
+.skill-editor .check input{width:auto;margin:0}
+.skill-editor fieldset{display:grid;gap:8px;margin:0;border:1px solid var(--line);border-radius:8px}
 .system-nav{display:flex;flex-wrap:wrap;gap:4px;margin:16px 0;border-bottom:1px solid var(--line)}
 .system-nav a{padding:10px 12px;text-decoration:none;color:var(--muted);border-bottom:3px solid transparent}
 .system-nav a:hover{background:var(--soft);color:var(--ink)}

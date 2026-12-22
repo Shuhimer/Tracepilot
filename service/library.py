@@ -2,6 +2,7 @@
 from flask import abort, g, redirect, render_template, request, url_for
 
 from .authorization import accessible_storage, require_site_admin
+from . import catalog
 from .db import db
 from .i18n import tr
 
@@ -28,16 +29,22 @@ def init_app(app):
             profiles = c.execute("""SELECT id,name FROM runtime_profile p WHERE NOT restricted OR EXISTS (
                 SELECT FROM runtime_profile_workspace w WHERE w.storage_id=%s AND w.profile_id=p.id)
                 ORDER BY name""", (sid,)).fetchall()
+            options = catalog.project_connections(c, sid)
             if request.method == "POST":
+                chosen = None
+                if request.form.get("connection_policy") == "project":
+                    chosen = sorted(set(request.form.getlist("connections")))
+                    if not options.keys() >= set(chosen):
+                        abort(400)
                 profile = request.form.get("profile") or None
                 if profile and profile not in {p["id"] for p in profiles}:
                     abort(400)
-                c.execute("""INSERT INTO project_preference VALUES (%s,%s,%s)
-                    ON CONFLICT(storage_id) DO UPDATE SET body=excluded.body, profile=excluded.profile""",
-                    (sid, text_field(), profile))
+                c.execute("""INSERT INTO project_preference(storage_id,body,profile,connections) VALUES (%s,%s,%s,%s)
+                    ON CONFLICT(storage_id) DO UPDATE SET body=excluded.body, profile=excluded.profile,
+                        connections=excluded.connections""", (sid, text_field(), profile, chosen))
                 return redirect(url_for("files.explore", sid=sid),303)
             prefs = c.execute("SELECT * FROM project_preference WHERE storage_id=%s",(sid,)).fetchone()
-        return render_template("project_preferences.html", store=store, profiles=profiles, prefs=prefs)
+        return render_template("project_preferences.html", store=store, profiles=profiles, prefs=prefs, options=options)
 
     @app.route("/admin/skills",methods=["GET","POST"])
     def review_skills():

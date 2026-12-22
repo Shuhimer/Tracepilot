@@ -44,20 +44,64 @@ def organization_resources(c, owner):
     return row["allowed"] if row else {}
 
 
+def apply_defaults(c,owner,storage,labels,initial,personal):
+    """Personal choice, then project setting, then the connection's own setting."""
+    base=dict(initial)
+    if storage:
+        project=c.execute("SELECT connections FROM project_preference WHERE storage_id=%s",(storage,)).fetchone()
+        if project and project["connections"] is not None:
+            base.update({key:key in project["connections"] for key in base if key not in personal})
+    chosen=base.copy()
+    if storage:
+        for row in c.execute("""SELECT connection_id,enabled FROM connection_preference
+                WHERE owner_id=%s AND storage_id=%s""",(owner,storage)):
+            if row["connection_id"] in chosen: chosen[row["connection_id"]]=row["enabled"]
+    return base,{group:[key for key in labels[group] if chosen.get(key)] for group in ("servers","agents")}
+
+
+def save_defaults(c,owner,storage,settings):
+    """Remember a selection for new chats without freezing unchanged project settings."""
+    _,defaults=available(c,owner,storage)
+    selected={*settings["servers"],*settings["agents"]}
+    for key,enabled in defaults["connection_base"].items():
+        if (key in selected)==enabled:
+            c.execute("DELETE FROM connection_preference WHERE owner_id=%s AND storage_id=%s AND connection_id=%s",
+                      (owner,storage,key))
+        else:
+            c.execute("""INSERT INTO connection_preference VALUES (%s,%s,%s,%s)
+                ON CONFLICT(owner_id,storage_id,connection_id) DO UPDATE SET enabled=excluded.enabled""",
+                (owner,storage,key,not enabled))
+
+
+def project_connections(c,storage):
+    """Shared connections and project roles whose default a project can set."""
+    options={key:entry.get("label",key) for entries in (servers,agents) for key,entry in entries.items()}
+    options.update({row["id"]:row["label"] for row in c.execute("""SELECT id,label FROM runtime_connection
+        WHERE owner_id IS NULL AND kind IN ('servers','agents')
+        UNION ALL SELECT id,name FROM project_agent WHERE storage_id=%s ORDER BY 2""",(storage,))})
+    return options
+
+
 def available(c,owner,storage=None):
     labels=choices()
     labels["agent_names"]=labels["agents"].copy()
+    labels["connection_names"]={**labels["servers"],**labels["agents"]}
     labels["skills"]=enabled_labels(c,owner)
     defaults={"model":os.environ.get("MODEL_ID",tr('Default model')),"servers":[],"agents":[],"skills":list(labels["skills"])}
-    rows=c.execute("""SELECT id,kind,label,is_default,owner_id FROM runtime_connection
+    initial={key:entry.get("new_chats",True) is not False
+             for entries in (servers,agents) for key,entry in entries.items()}
+    personal=set()
+    rows=c.execute("""SELECT id,kind,label,is_default,new_chats,owner_id FROM runtime_connection
         WHERE owner_id IS NULL OR owner_id=%s ORDER BY label,id""",(owner,)).fetchall()
     for row in rows:
         group=row["kind"]
         labels[group][row["id"]]=row["label"]+(tr(' · Personal') if row["owner_id"] else tr(' · Shared'))
+        labels["connection_names"][row["id"]]=row["label"]
         if group=="agents": labels["agent_names"][row["id"]]=row["label"]
-        if row["is_default"]:
-            if group=="models": defaults["model"]=row["label"]
-            else: defaults[group].append(row["id"])
+        if group!="models":
+            initial[row["id"]]=row["new_chats"]
+            if row["owner_id"]: personal.add(row["id"])
+        elif row["is_default"]: defaults["model"]=row["label"]
     allowed = organization_resources(c, owner)
     if storage:
         for role in c.execute("""SELECT p.id,p.name,p.model FROM project_agent p JOIN workspace_access w
@@ -66,7 +110,8 @@ def available(c,owner,storage=None):
             if "models" in allowed and (role["model"] or "@default") not in allowed["models"]:
                 continue
             labels["agents"][role["id"]]=role["name"]+" · "+tr("Project team")
-            labels["agent_names"][role["id"]]=role["name"]
+            labels["agent_names"][role["id"]]=labels["connection_names"][role["id"]]=role["name"]
+            initial[role["id"]]=True
     for category in ("models", "servers", "agents", "packages"):
         if category not in allowed:
             continue
@@ -75,11 +120,12 @@ def available(c,owner,storage=None):
         if category == "models":
             default = next((r["id"] for r in rows if r["kind"] == "models" and r["is_default"]), "@default")
             labels["default_allowed"] = default in permitted
-        elif category in ("servers", "agents"):
-            defaults[category] = [key for key in defaults[category] if key in permitted]
-            if category == "agents":
-                labels["agent_names"] = {key: label for key, label in labels["agent_names"].items()
-                                         if key in permitted}
+        elif category == "agents":
+            labels["agent_names"] = {key: label for key, label in labels["agent_names"].items()
+                                     if key in permitted}
+    initial={key:value for key,value in initial.items() if key in labels["servers"] or key in labels["agents"]}
+    defaults["connection_base"],chosen=apply_defaults(c,owner,storage,labels,initial,personal)
+    defaults.update(chosen)
     return labels,defaults
 
 
@@ -101,8 +147,11 @@ def worker_settings(settings, c=None):
     for key in settings.get("servers",[]):
         item=entry(settings,servers,key)
         config=dict(item["config"])
+        # The display name lets the model match an @mcp mention to its server.
+        config.setdefault("description",item.get("label",key))
         if config.get("url"):
-            mcp[key]={"type":"sse" if config.get("type")=="sse" else "http","exposure":config.get("exposure","direct")}
+            mcp[key]={"type":"sse" if config.get("type")=="sse" else "http","exposure":config.get("exposure","direct"),
+                      "description":config["description"]}
             continue
         if item.get("token"): config["env"]={"MCP_TOKEN":credential(item)}
         mcp[key]=config

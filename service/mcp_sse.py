@@ -20,7 +20,7 @@ def events(stream, deadline=None):
     size=0
     kind="message"
     for chunk in stream_chunks(stream):
-        if deadline and time.monotonic()>deadline: raise ValueError("SSE timeout")
+        if deadline and time.monotonic()>deadline: raise TimeoutError("SSE timeout")
         pending.extend(chunk)
         while b"\n" in pending:
             line,_,rest=pending.partition(b"\n")

@@ -34,7 +34,7 @@
     save.disabled=true;test.disabled=false;tell(window.tpText("Test again after changing the settings."));
   }
   form.addEventListener('input',event=>{
-    if (!['label','is_default'].includes(event.target.name)) invalidate();
+    if (!['label','is_default','new_chats'].includes(event.target.name)) invalidate();
   });
   form.addEventListener('click',event=>{
     if(event.target.matches('[data-remove],#add-argument')) invalidate();
