@@ -15,7 +15,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from . import blobs, git_mount
+from . import blobs, git_mount, git_servers
 from .db import db
 from .git_connections import discard, enabled, folder, host_name, known, known_hosts, remote, trusted
 
@@ -58,6 +58,9 @@ def create_key(item):
 @contextmanager
 def credentials(item):
     """Environment for Git that uses only the key of this connection and only known servers."""
+    if not known(item["host"]):
+        # An administrator can withdraw an internal server, and a name can lead to another address by now.
+        server_address(item["host"])
     with TemporaryDirectory() as temp:
         key, hosts = Path(temp, "key"), Path(temp, "known_hosts")
         key.touch(mode=0o600)
@@ -90,15 +93,14 @@ def reason(error):
 
 
 def server_address(host):
-    """Resolve a server that the owner entered. Private networks need the consent of the operator."""
+    """Resolve a server that the owner entered. Private networks need the consent of an administrator."""
     from .connections import PRIVATE_NETWORKS, public_address
     name, port = host_name(host)
-    listed = {entry.strip().lower() for entry in os.getenv("TRACEPILOT_GIT_HOSTS", "").split(",")}
     try:
         found = [ipaddress.ip_address(record[4][0].partition("%")[0]) for record in socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)]
     except OSError:
         raise Problem("host") from None
-    private = {name, f"{name}:{port}"} & listed
+    private = git_servers.allowed(name, port)
     if not found or not all(public_address(ip) or private and any(ip in network for network in PRIVATE_NETWORKS) for ip in found):
         raise Problem("private")
     return str(found[0]), port

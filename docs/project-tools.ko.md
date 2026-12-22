@@ -47,7 +47,7 @@
 - 실행기가 웹 이미지에 Git과 SSH를 넣고 [git-connections.yaml](../deploy/git-connections.yaml)의 `git-connections` Pod 하나를 실행합니다. 이 Pod만 비밀값을 받습니다. 워커 이미지에도 Git이 들어갑니다. 웹과 워커를 함께 올리세요.
 - **`git_key_secret`을 복구 자료와 함께 보관하세요.** 잃어버리면 저장된 키를 열 수 없어 모든 워크스페이스에서 키를 교체해야 합니다.
 - 이 Pod에서 Git 서버로 나가는 SSH가 필요합니다. 443번만 열려 있으면 GitHub은 `ssh://git@ssh.github.com:443/team/sales.git` 주소로도 연결됩니다.
-- **내부망 서버는 등록하기 전까지 거부합니다.** `env`의 `TRACEPILOT_GIT_HOSTS`에 `"git.corp.example,git.corp.example:7999"`처럼 추가하세요. 포트를 생략하면 그 서버의 모든 포트를 허용합니다. 루프백과 링크 로컬 주소는 항상 차단합니다.
+- **내부망 서버는 관리자가 허용하기 전까지 거부합니다.** **시스템 설정 → Git 서버**에서 `git.corp.example` 또는 `git.corp.example:7999`처럼 추가하세요. 소유자가 이미 연결을 시도한 서버는 그 화면에 **허용** 버튼과 함께 나타나며, 허용하면 연결을 자동으로 이어서 진행합니다. 운영자는 `env`의 `TRACEPILOT_GIT_HOSTS`에 쉼표로 구분한 고정 목록을 둘 수도 있습니다. 서버를 제거하면 그 저장소의 업데이트와 변경 보내기가 중단됩니다. 마지막으로 읽은 파일은 소유자가 연결을 해제할 때까지 남습니다. 포트를 생략하면 그 서버의 모든 포트를 허용합니다. 루프백과 링크 로컬 주소는 항상 차단합니다.
 - 소유자가 지문을 확인하지 않게 하려면 확인한 호스트 키를 `known_hosts` 형식으로 `env`의 `TRACEPILOT_GIT_KNOWN_HOSTS`에 추가합니다. 이 서버는 어느 네트워크에 있든 허용합니다.
 - `github_app`은 선택이며 GitHub에서만 씁니다. 배포 키로는 풀 리퀘스트를 열 수 없습니다. [앱](#github-풀-리퀘스트-열기)을 저장소에 설치하면 자동으로 열리며 `TRACEPILOT_GITHUB_REPOSITORIES`는 필요 없습니다.
 - 운영자가 지정한 미러가 있으면 연결보다 우선합니다. 기능을 끄려면 설정을 지우고 다시 배포한 뒤 `kubectl -n analysis delete deployment,secret git-connections`를 실행합니다.

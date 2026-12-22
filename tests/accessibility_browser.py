@@ -71,6 +71,10 @@ def connection():
         c.execute("""INSERT INTO git_connection(storage_id,host,repository,address,created_by,public_key,sealed_key,host_keys,next_at)
             VALUES (%s,'[git.example.com]:7999','team/sales','ssh://git@git.example.com:7999/team/sales.git','alice','ssh-ed25519 AAAA tracepilot-test','sealed',
                 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl',NULL)""", (other,))
+        third = c.execute("INSERT INTO personal_storage(owner_id,name) VALUES ('alice','Internal server') RETURNING id").fetchone()["id"]
+        c.execute("""INSERT INTO git_connection(storage_id,host,repository,created_by,public_key,sealed_key,problem,next_at)
+            VALUES (%s,'git.corp.example','team/sales','alice','ssh-ed25519 AAAA tracepilot-test','sealed','private',NULL)""", (third,))
+        c.execute("INSERT INTO git_internal_server(server,created_by) VALUES ('git.corp.example:7999','operator')")
     os.environ["TRACEPILOT_GIT_CONNECTIONS"] = "true"
     return space, other
 
@@ -85,7 +89,7 @@ def main():
     pages = [("alice", path) for path in (
         "/", f"/sessions/{chat}", "/?view=files", "/?view=chats", "/?view=reports", f"/storage/{space}", f"/storage/{space}/preferences",
         "/schedules", "/jobs", "/notifications", "/settings/skills", "/settings/connections/personal", "/settings/library", "/settings/memory", "/settings/tokens", f"/runs/{report}/rating/files", f"/storage/{space}/changes", f"/storage/{connected}/git/connection", f"/storage/{unconfirmed}/git/connection", f"/storage/{connected}?folder=repo")] + [("operator", path) for path in (
-        "/admin/system", "/admin/operations", "/admin/storage", "/admin/usage", "/admin/accounts", "/admin/audit", "/admin/skills", "/admin/quality", f"/admin/quality/{comparison}", "/admin/storage-quotas", "/settings/connections/shared")]
+        "/admin/system", "/admin/system?git_servers=saved#git-servers", "/admin/operations", "/admin/storage", "/admin/usage", "/admin/accounts", "/admin/audit", "/admin/skills", "/admin/quality", f"/admin/quality/{comparison}", "/admin/storage-quotas", "/settings/connections/shared")]
     problems = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"), args=["--no-sandbox"])

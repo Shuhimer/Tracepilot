@@ -4,6 +4,7 @@ import re
 
 from flask import abort, g, redirect, render_template, request, url_for
 
+from . import git_servers
 from .i18n import tr
 
 
@@ -99,8 +100,9 @@ def init_app(app, db):
                 AND status='succeeded' AND NOT inherited AND started_at IS NOT NULL
                 AND worker_started_at IS NOT NULL AND execution_started_at IS NOT NULL
                 AND finalizing_at IS NOT NULL""").fetchone()
+            internal = git_servers.overview(c)
         names = {value: name for name, value in MODES.items()}
         return render_template("system_settings.html", timing=timing, startups=startups, values=values, limits=LIMITS,
                                metrics_mode=names[values["metrics_mode"]], image_input_mode=names[values["image_input_mode"]],
-                               revision=values["revision"], counts=counts, error=error,
+                               revision=values["revision"], counts=counts, error=error, git_servers=internal,
                                saved=request.method == "GET" and request.args.get("saved") == "1"), status

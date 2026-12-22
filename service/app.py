@@ -1,6 +1,6 @@
 from . import git_review, quality, rating_files
 from . import account_status, event_streams, project_team
-from . import library, git_connections, git_mirror, skill_library
+from . import library, git_connections, git_mirror, git_servers, skill_library
 from .i18n import tr, init_app
 from . import (
     active_jobs, admin_routes, artifact_routes, audit_history, branches, chat_actions_routes,
@@ -44,6 +44,7 @@ project_team.init_app(app)
 quality.init_app(app)
 rating_files.init_app(app)
 git_connections.init_app(app)
+git_servers.init_app(app)
 git_mirror.init_app(app)
 git_review.init_app(app)
 operations.init_app(app, db)

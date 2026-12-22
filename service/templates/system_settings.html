@@ -9,6 +9,7 @@
 <a href="#profiles">{{ tr('Runtime profiles') }}</a>
 <a href="#registries">{{ tr('Package registries') }}</a>
 <a href="#connections">{{ tr('Connection policy') }}</a>
+{% if git_servers %}<a href="#git-servers">{{ tr('Git servers') }}</a>{% endif %}
 </nav>
 <div id="overview" class="system-panel">
 <section aria-labelledby="capacity-heading">
@@ -197,6 +198,25 @@
 </template>
 </section>
 </div>
+{% if git_servers %}
+<div id="git-servers" class="system-panel">
+<section aria-labelledby="git-servers-heading"><h2 id="git-servers-heading">{{ tr('Internal Git servers') }}</h2>
+{% if request.args.get('git_servers')=='saved' %}<p class="settings-notice" role="status">{{ tr('Git servers saved.') }}</p>
+{% elif request.args.get('git_servers')=='invalid' %}<p class="settings-error" role="alert">{{ tr('Enter a server name or a private IPv4 address, with a port if needed. Do not enter a user or path.') }}</p>{% endif %}
+<p>{{ tr('Workspaces can connect repositories on public Git servers without an entry here. Servers on an internal network have to be listed.') }}</p>
+{% if git_servers.waiting %}<h3>{{ tr('Waiting for permission') }}</h3>
+<div class="scroll" role="region" tabindex="0" aria-label="{{tr('Waiting for permission')}}"><table><thead><tr><th scope="col">{{tr('Server')}}</th><th scope="col">{{tr('Workspaces')}}</th><th scope="col">{{tr('Actions')}}</th></tr></thead><tbody>
+{% for row in git_servers.waiting %}<tr><td><code>{{row.server}}</code></td><td>{{row.workspaces}}</td><td><form method="post" action="{{url_for('git_servers')}}"><input type="hidden" name="server" value="{{row.server}}"><button name="action" value="add" aria-label="{{tr('Allow')}} {{row.server}}">{{tr('Allow')}}</button></form></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<h3>{{ tr('Allowed servers') }}</h3>
+{% if git_servers.saved or git_servers.deployed %}<div class="scroll" role="region" tabindex="0" aria-label="{{tr('Allowed servers')}}"><table><thead><tr><th scope="col">{{tr('Server')}}</th><th scope="col">{{tr('Added by')}}</th><th scope="col">{{tr('Actions')}}</th></tr></thead><tbody>
+{% for row in git_servers.saved %}<tr><td><code>{{row.server}}</code></td><td>{{row.created_by}} · {{row.created_at.strftime('%Y-%m-%d')}}</td><td><form method="post" action="{{url_for('git_servers')}}"><input type="hidden" name="server" value="{{row.server}}"><button class="secondary" name="action" value="remove" aria-label="{{tr('Remove')}} {{row.server}}">{{tr('Remove')}}</button></form></td></tr>{% endfor %}
+{% for server in git_servers.deployed %}<tr><td><code>{{server}}</code></td><td>{{tr('Deployment')}} · <code>TRACEPILOT_GIT_HOSTS</code></td><td>—</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p>{{ tr('No internal server is allowed.') }}</p>{% endif %}
+<form method="post" action="{{url_for('git_servers')}}" class="profile-toolbar"><label>{{ tr('Server') }}<input name="server" required maxlength="260" placeholder="git.corp.example:7999" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="git-server-help"></label>
+<button name="action" value="add">{{ tr('Add server') }}</button></form>
+<small id="git-server-help">{{ tr('Without a port, every port of the server is allowed. After you remove a server, its repositories are no longer updated and changes are no longer sent there.') }}</small>
+</section></div>
+{% endif %}
 <script defer src="/static/connection-policy.js"></script>
 <script defer src="/static/runtime-profiles.js"></script>
 </div>{% endblock %}

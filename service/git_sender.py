@@ -48,8 +48,12 @@ def deliver(item, files):
         linked = connection(c, sid)
     if not linked or not linked["writable"]:
         raise Stop("access")
-    with git_sync.credentials(linked) as env:
-        return push(item, files, mirror(sid), remote(linked), env)
+    try:
+        with git_sync.credentials(linked) as env:
+            return push(item, files, mirror(sid), remote(linked), env)
+    except git_sync.Problem as error:
+        # Only a server that cannot be found may come back by itself.
+        raise Stop("remote") if str(error) == "private" else OSError("The Git server was not found")
 
 
 def claim(sids, proposal=None):

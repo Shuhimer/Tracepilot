@@ -342,3 +342,6 @@ dialog.guide-beside {right:410px}
 .quality-page table { border-collapse: collapse; }
 .quality-page :is(th, td) { padding: 6px 14px 6px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
 .quality-page pre { max-height: 320px; overflow: auto; white-space: pre-wrap; }
+#git-servers td button{white-space:nowrap}
+#git-servers td .secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+#git-servers form.profile-toolbar{margin-top:16px}

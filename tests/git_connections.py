@@ -356,7 +356,8 @@ def main():
             # A result for the previous connection is dropped with its files.
             with patch("socket.getaddrinfo", lambda *args, **options: [(2, 1, 6, "", ("10.0.0.7", 22))]):
                 late = sync()
-            assert late["public_key"] and late["problem"] == "private" and "TRACEPILOT_GIT_HOSTS" in get(page).text
+            assert late["public_key"] and late["problem"] == "private" and "System settings → Git servers" in get(page).text
+            internal(post, get, sync, row)
             act("connect", repository=address)
             late = sync()
             server.register((late["public_key"], "read"))
@@ -420,6 +421,51 @@ def mount(client, post, get, root):
     assert post(root + "/manage", {"folder": "repo", "action": "delete", "source": "README.md"}).status_code == 404
 
 
+def internal(post, get, sync, row):
+    """Administrators allow servers of internal networks. The connection above waits for git.example.com."""
+    def servers(action, server, user="operator"):
+        return post("/admin/git-servers", {"action": action, "server": server}, user)
+
+    def saved():
+        with db() as c:
+            return [item["server"] for item in c.execute("SELECT server FROM git_internal_server ORDER BY server")]
+    for user in ("alice", "dave"):
+        assert servers("add", "git.example.com", user).status_code == 403 and get("/admin/system", user).status_code == 403
+    for value in ("", "git@host", "host/path", "host:0", "host:70000", "127.0.0.1", "169.254.169.254", "8.8.8.8", "localhost", "127.1", "a b", "https://host"):
+        assert "git_servers=invalid" in servers("add", value).location, value
+    assert saved() == [] and servers("other", "host").status_code == 400
+    with patch.dict(os.environ, TRACEPILOT_GIT_HOSTS="fixed.example:7999"):
+        text = get("/admin/system", "operator").text
+    assert "fixed.example:7999" in text and "Waiting for permission" in text and 'value="git.example.com:22"' in text
+    with patch.dict(os.environ, TRACEPILOT_GIT_CONNECTIONS="false"):
+        assert "Internal Git servers" not in get("/admin/system", "operator").text and servers("add", "x.example").status_code == 404
+    # A different port does not help. The right entry lets the connection continue by itself.
+    assert servers("add", " GIT.example.com:7999 ").status_code == 303 and saved() == ["git.example.com:7999"] and not row()["due"]
+    assert servers("add", "git.example.com:22").location.endswith("git_servers=saved#git-servers") and row()["due"]
+    assert servers("add", "git.example.com:22").status_code == 303
+    key = "ssh-ed25519 " + git_connections.GITHUB_KEYS.split()[1]
+    names = patch("socket.getaddrinfo", lambda *args, **options: [(2, 1, 6, "", ("10.0.0.7", 22))])
+    with names, patch.object(git_sync, "scan", lambda item: git_sync.server_address(item["host"]) and key):
+        assert sync()["host_keys"] == key and row()["problem"] is None
+    text = get("/admin/system", "operator").text
+    assert "Waiting for permission" not in text and "operator ·" in text
+    # Removing a server also stops the credentials of confirmed connections. Entries without a port cover all of them.
+    item = {**row(), "host_confirmed": True}
+    with names:
+        with git_sync.credentials(item):
+            pass
+        assert servers("remove", "git.example.com:22").status_code == 303 and servers("remove", "git.example.com:7999").status_code == 303 and saved() == []
+        try:
+            with git_sync.credentials(item):
+                raise AssertionError("The server was removed")
+        except git_sync.Problem as error:
+            assert str(error) == "private"
+        servers("add", "git.example.com")
+        with git_sync.credentials(item):
+            pass
+    servers("remove", "git.example.com")
+
+
 def stranger(server, act, sync, row, get, page, address):
     """A server that nobody verified. The owner confirms its fingerprint before the key of the workspace is used."""
     known = os.environ.pop("TRACEPILOT_GIT_KNOWN_HOSTS")
@@ -441,20 +487,28 @@ def stranger(server, act, sync, row, get, page, address):
         assert server.log.read_text() == attempts and not row()["bundle"]
         assert act("trust", fingerprint="SHA256:other").status_code == 409 and act("trust", "bob", fingerprint=shown).status_code == 403
         assert act("trust", fingerprint=shown).status_code == 303 and "The fingerprint matches" not in get(page).text
+        # The address is checked again for every connection. A withdrawn server stops, and its last files stay.
         act("check")
-        assert sync()["bundle"]
+        assert sync()["problem"] == "private" and not row()["bundle"]
+        act("check")
+        reachable = patch("service.connections.public_address", return_value=True)
+        with reachable:
+            assert sync()["bundle"]
+        act("check")
+        assert sync()["problem"] == "private" and row()["bundle"] and "stay available" in get(page).text
+        reachable.start()
         # Another key later stops the connection until the owner looks again.
         with db() as c:
             c.execute("UPDATE git_connection SET host_keys=%s", (git_connections.GITHUB_KEYS.splitlines()[0].strip(),))
         act("check")
         assert sync()["problem"] == "host_key" and "Check the server again" in get(page).text
         assert act("scan").status_code == 303 and not row()["host_confirmed"]
-        with patch("service.connections.public_address", return_value=True):
-            assert shown.split(":")[1] in [value.split(":")[1] for _, value in git_connections.fingerprints(sync()["host_keys"])]
+        assert shown in [value for _, value in git_connections.fingerprints(sync()["host_keys"])]
         # Another repository on a confirmed server does not ask again.
         assert act("trust", fingerprint=shown).status_code == 303 and act("connect", repository=address.replace("sales", "other")).status_code == 303
         assert row()["host_confirmed"] and row()["public_key"] is None
     finally:
+        patch.stopall()
         os.environ["TRACEPILOT_GIT_KNOWN_HOSTS"] = known
 
 
