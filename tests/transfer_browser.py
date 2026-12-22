@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import time
 
 from playwright.sync_api import expect, sync_playwright
@@ -20,12 +21,10 @@ class Proxy:
     """Forwards slowly to the current server and, like an Ingress, keeps its address while servers change."""
 
     def __init__(self):
-        import threading
-        self.port, self.rate, self.links = None, 40 * 1024 ** 2, set()
+        self.port, self.rate = None, 40 * 1024 ** 2
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.address = "http://127.0.0.1:%s" % self.listener.getsockname()[1]
-        self.thread = lambda target, *values: threading.Thread(target=target, args=values, daemon=True).start()
-        self.thread(self.accept)
+        threading.Thread(target=self.accept, daemon=True).start()
 
     def accept(self):
         while True:
@@ -35,9 +34,15 @@ class Proxy:
             except OSError:
                 near.close()
                 continue
-            self.links |= {near, far}
-            self.thread(self.copy, near, far)
-            self.thread(self.copy, far, near)
+            threading.Thread(target=self.serve, args=(near, far), daemon=True).start()
+
+    def serve(self, near, far):
+        # Close both ends when one is gone. Otherwise the browser waits to send the rest of its request.
+        with near, far:
+            back = threading.Thread(target=self.copy, args=(far, near), daemon=True)
+            back.start()
+            self.copy(near, far)
+            back.join()
 
     def copy(self, source, target):
         try:

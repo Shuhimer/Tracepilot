@@ -1,17 +1,24 @@
 {% extends 'base.html' %}
 {% block title %}{{evaluation.name}} · {{ tr('Analysis quality') }}{% endblock %}
-{% block body %}<div class="connections skills-page quality-page">{% if waiting %}<meta http-equiv="refresh" content="10">{% endif %}
+{% block body %}<div class="connections skills-page quality-page">{% if waiting %}<meta http-equiv="refresh" content="{{10 if waiting<10 else 30}}">{% endif %}
 <h1>{{evaluation.name}}</h1><p><a href="{{url_for('admin_quality')}}">{{ tr('Analysis quality') }}</a></p>
-{% if waiting %}<p role="status">{{ tr('{count} runs remaining. This page refreshes until they finish.').format(count=waiting) }}</p>{% endif %}
+{% if waiting %}<form method="post"><p role="status">{{ tr('{count} runs remaining. This page refreshes until they finish.').format(count=waiting) }}</p><button class="secondary" name="action" value="stop">{{ tr('Stop remaining runs') }}</button></form>
+{% elif comparison %}<section class="skill-card" role="status"><h2>{% if comparison.chance>=0.05 %}{{ tr('No clear difference') }}{% elif comparison.points>0 %}{{ tr('B was better') }}{% else %}{{ tr('A was better') }}{% endif %}</h2>
+<p>{{ tr('B had more correct answers on {b} samples and A on {a}, out of {samples}. The average difference (B − A) is {points} percentage points.').format(b=comparison.b,a=comparison.a,samples=comparison.samples,points='%+.1f'|format(comparison.points)) }}</p>
+<p>{{ tr('If both settings were equally good, the share of comparisons with a difference this large would be {percent}. Below 5% counts as clear.').format(percent=('%.1f%%'|format(comparison.chance*100)) if comparison.chance>=0.001 else tr('less than 0.1%')) }}</p>
+{% if comparison.chance>=0.05 %}<p>{{ tr('This does not show that A and B are equal. More samples help most. More rounds only even out answers that vary.') }}</p>{% endif %}</section>{% endif %}
 <table><thead><tr><th></th>{% for side in evaluation.sides %}<th scope="col">{{'AB'[loop.index0]}}</th>{% endfor %}</tr></thead><tbody>
 {% for key,label in [('model_label',tr('Model')),('effort',tr('Reasoning effort')),('profile_label',tr('Runtime profile')),('skill_label',tr('Approved skill')),('instructions',tr('Project instructions'))] %}{% if evaluation.sides[0][key] or evaluation.sides[1][key] %}<tr><th scope="row">{{label}}</th>{% for side in evaluation.sides %}<td>{{ side[key]|truncate(200) or tr('Default') }}</td>{% endfor %}</tr>{% endif %}{% endfor %}
 <tr><th scope="row">{{ tr('Correct answers') }}</th>{% for t in totals %}<td><strong>{{t.correct}} / {{t.done}}</strong></td>{% endfor %}</tr>
+{% if groups[0][1][0].done and groups[1][1][0].done %}{% for reported,side in groups %}<tr><th scope="row">{{ tr('Reported by people') if reported else tr('Other samples') }}</th>{% for t in side %}<td>{{t.correct}} / {{t.done}}</td>{% endfor %}</tr>{% endfor %}{% endif %}
+<tr><th scope="row">{{ tr('Rounds') }}</th><td colspan="2">{{rounds}}</td></tr>
 <tr><th scope="row">{{ tr('Failed runs') }}</th>{% for t in totals %}<td>{{t.failed}}</td>{% endfor %}</tr>
 <tr><th scope="row">{{ tr('Median time') }}</th>{% for t in totals %}<td>{{ tr('{seconds} s').format(seconds=t.seconds) if t.seconds is not none else '—' }}</td>{% endfor %}</tr>
 <tr><th scope="row">{{ tr('Estimated cost') }}</th>{% for t in totals %}<td>{{ '$%.4f'|format(t.cost) if t.cost is not none else tr('No price set') }}</td>{% endfor %}</tr></tbody></table>
-{% if pairs|length<20 %}<p>{{ tr('With few samples, a difference of one or two answers can be chance. Repeat the comparison before deciding.') }}</p>{% endif %}
+{% if pairs|selectattr('reported')|list %}<p>{{ tr('Reported samples were chosen because a setting got them wrong. If A is that setting, they favor B, so check that the other samples agree.') }}</p>{% endif %}
+{% if not waiting and more %}<form method="post" class="quality-form"><label>{{ tr('More rounds') }}<select name="rounds">{% for n in range(1,more+1) %}<option>{{n}}</option>{% endfor %}</select><small>{{ tr('Runs the same samples with the same settings and adds the results here. One round is {count} runs.').format(count=pairs|length*2) }}</small></label><button class="secondary" name="action" value="repeat">{{ tr('Repeat comparison') }}</button></form>{% endif %}
 {% set states={'queued':tr('Queued'),'running':tr('Analyzing…'),'failed':tr('Run failed'),'canceled':tr('Canceled'),'missing':tr('This chat is no longer available.')} %}
-{% for pair in pairs %}<section class="skill-card"><h2>{{pair.name}}</h2><p>{{ tr('Expected in the answer') }}: <code>{{pair.expected.split('\n')|join(' · ')}}</code></p>
-<div class="trial-sides">{% for item in pair.sides %}<section><h3>{{'AB'[loop.index0]}} · {% if item.status=='succeeded' %}{{ tr('Correct') if item.correct else tr('Not found: {values}').format(values=item.missing|join(', ')) }}{% else %}{{states[item.status]}}{% endif %}</h3>
-{% if item.failure_reason %}<p>{{item.failure_reason}}</p>{% endif %}{% if item.answer %}<pre tabindex="0">{{item.answer}}</pre>{% endif %}</section>{% endfor %}</div></section>{% endfor %}
+<h2>{{ tr('Samples') }}</h2>{% for pair in pairs %}<details class="skill-card"><summary>{{pair.name}} · A {{pair.correct[0]}} / {{pair.done[0]}} · B {{pair.correct[1]}} / {{pair.done[1]}}</summary><p>{{ tr('Expected in the answer') }}: <code>{{pair.expected.split('\n')|join(' · ')}}</code></p>
+{% for number,sides in pair.rounds.items() %}{% if rounds>1 %}<h3>{{ tr('Round {number}').format(number=number) }}</h3>{% endif %}<div class="trial-sides">{% for item in sides %}<section><h4>{{'AB'[loop.index0]}} · {% if item.status=='succeeded' %}{{ tr('Correct') if item.correct else tr('Not found: {values}').format(values=item.missing|join(', ')) }}{% else %}{{states[item.status]}}{% endif %}</h4>
+{% if item.failure_reason %}<p>{{item.failure_reason}}</p>{% endif %}{% if item.answer %}<pre tabindex="0">{{item.answer}}</pre>{% endif %}</section>{% endfor %}</div>{% endfor %}</details>{% endfor %}
 </div>{% endblock %}

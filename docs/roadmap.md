@@ -2,9 +2,9 @@
 
 English | [한국어](roadmap.ko.md)
 
-All 16 items from the 2026-12-22 review and the items added since are implemented, through migration 069. What remains is to check them in a real environment and use the results to order the next work.
+All 16 items from the 2026-12-22 review and the items added since are implemented, through migration 070. What remains is to check them in a real environment and use the results to order the next work.
 
-## Delivered through migration 069
+## Delivered through migration 070
 
 - 053 · Account status provider and administrator cleanup queue
 - 054–055 · Scoped API actions, event streams, personal webhooks, multiple schedules and template copies
@@ -23,12 +23,13 @@ All 16 items from the 2026-12-22 review and the items added since are implemente
 - No migration · Web replicas and rolling updates, probes and resource defaults, weekly vulnerability scans and accessibility checks of 25 screens
 - No migration · Role calculations in a container of their own, as another user, without network access and with only the files they receive. Requires Kubernetes 1.29 or later
 - 069 · Large uploads in parts that continue after a lost connection, and downloads that can be resumed
+- 070 · 30 built-in quality samples, repeated comparisons with combined results, the likelihood of a chance difference and stopping remaining runs
 
 ## Check before production
 
 Automatic tests use mock model, MCP, A2A and OAuth servers and a test database. The following has not been checked in a real environment.
 
-1. **Database**: follow [Checks and recovery](verification.md) on a production replica to record migration times through 069, lock waits and consistent database and file recovery. Applying 036–068 to a nearly empty test database took 0.11 seconds, which says nothing about real data.
+1. **Database**: follow [Checks and recovery](verification.md) on a production replica to record migration times through 070, lock waits and consistent database and file recovery. Applying 036–068 to a nearly empty test database took 0.11 seconds, which says nothing about real data.
 2. **External connections**: use at least one real OAuth MCP server and one long-running A2A agent to check sign-in, token renewal, questions and replies.
 3. **Cluster**: deploy with two replicas and check that large uploads and downloads continue, that event streams and runs survive a rollout, and that pages open while a node drains. Adjust resource defaults to measured use. Also run one analysis with a project role, and check that a calculation returns and the Job finishes.
 4. **Git sender**: create a branch on the real Git server with a least-privilege key, and confirm that the key cannot write to the default branch.
@@ -39,7 +40,7 @@ Automatic tests use mock model, MCP, A2A and OAuth servers and a test database. 
 
 | Order | Item | Why |
 | --- | --- | --- |
-| 1 | More quality samples | Five built-in samples cannot show small differences. Collect 30 or more from failures that people share, and combine repeated comparisons |
+| 1 | Real failure cases | The 30 built-in samples use invented data. Comparing settings on your own questions needs 30 or more failures that people share. If missing files make samples hard to create, consider letting people share selected files with a report |
 | 2 | API events at scale | Streams occupy web threads, so their number is limited. Move them to a separate process if demand grows |
 | 3 | Git review integration | Automation ends at the branch. Once the Git server is known, open merge requests and show their status |
 

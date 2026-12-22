@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}{{ tr('Analysis quality') }}{% endblock %}
-{% block body %}<div class="connections skills-page quality-page"><h1>{{ tr('Analysis quality') }}</h1>
+{% block body %}{% set groups=[(tr('Reported by people'),samples|selectattr('reported')|list),(tr('Added by administrators'),samples|rejectattr('reported')|rejectattr('builtin')|list),(tr('Built-in'),samples|selectattr('builtin')|list)] %}<div class="connections skills-page quality-page"><h1>{{ tr('Analysis quality') }}</h1>
 <p>{{ tr('Compare two settings on questions with known answers before you change a default.') }}</p>
 <section class="skill-card"><h2>{{ tr('Compare settings') }}</h2>
 {% if samples %}<form method="post" class="quality-form"><label>{{ tr('Name') }}<input name="name" required maxlength="80" placeholder="{{ tr('New default model') }}"></label>
@@ -10,14 +10,17 @@
 {% if choices.profiles %}<label>{{ tr('Runtime profile') }}<select name="{{prefix}}profile"><option value="">{{ tr('Default') }}</option>{% for id,label in choices.profiles.items() %}<option value="{{id}}">{{label}}</option>{% endfor %}</select></label>{% endif %}
 {% if choices.skills %}<label>{{ tr('Approved skill') }}<select name="{{prefix}}skill"><option value="">{{ tr('None') }}</option>{% for id,label in choices.skills.items() %}<option value="{{id}}">{{label}}</option>{% endfor %}</select></label>{% endif %}
 <label>{{ tr('Project instructions') }}<textarea name="{{prefix}}instructions" rows="4" maxlength="3000"></textarea></label></fieldset>{% endfor %}</div>
-<fieldset><legend>{{ tr('Samples') }}</legend>{% for s in samples %}<label class="check"><input type="checkbox" name="sample" value="{{s.id}}" checked> {{s.name}}</label>{% endfor %}</fieldset>
-<p>{{ tr('Each sample runs once for A and once for B on the normal queue and uses model tokens. Two workspaces are created in your name.') }}</p>
-<button name="action" value="evaluate">{{ tr('Start comparison') }}</button></form>{% else %}<p>{{ tr('Add samples first.') }}</p>{% endif %}
+{% for title,rows in groups if rows %}<fieldset class="quality-samples"><legend>{{title}} · {{rows|length}}</legend>{% if rows|length>1 %}<label class="check choose-all" hidden><input type="checkbox" checked> <strong>{{ tr('Select all') }}</strong></label>{% endif %}
+<div>{% for s in rows %}<label class="check"><input type="checkbox" name="sample" value="{{s.id}}" checked> {{s.name}}</label>{% endfor %}</div></fieldset>{% endfor %}
+<label>{{ tr('Rounds') }}<select name="rounds">{% for n in range(1,6) %}<option>{{n}}</option>{% endfor %}</select><small>{{ tr('Every round runs each sample once for A and once for B. Choose the number before you see results.') }}</small></label>
+<p>{{ tr('Runs use the normal queue and model tokens, one at a time for each side. Two workspaces are created in your name.') }} <output data-max="{{max_runs}}"></output></p>
+<button name="action" value="evaluate">{{ tr('Start comparison') }}</button></form><script src="/static/quality.js" defer></script>{% else %}<p>{{ tr('Add samples first.') }}</p>{% endif %}
 {% if evaluations %}<h3>{{ tr('Results') }}</h3><ul>{% for e in evaluations %}<li><a href="{{url_for('show_evaluation',eid=e.id)}}">{{e.name}}</a> · {{e.created_by}} · {{e.created_at.strftime('%Y-%m-%d %H:%M')}}</li>{% endfor %}</ul>{% endif %}</section>
 <section class="skill-card" id="samples"><h2>{{ tr('Samples') }}</h2>
-{% for s in samples %}<details><summary>{{s.name}}</summary><p>{{s.prompt}}</p><p>{{ tr('Expected in the answer') }}: <code>{{s.expected.split('\n')|join(' · ')}}</code></p>{% if s.files %}<p>{{ tr('Files') }}: {{s.files|join(', ')}}</p>{% endif %}<form method="post"><input type="hidden" name="id" value="{{s.id}}"><button class="secondary" name="action" value="delete">{{ tr('Delete sample') }}</button></form></details>{% endfor %}
+{% set reported=groups[0][1]|length %}<p>{{ tr('{count} of the 30 recommended reported cases collected. Built-in samples use invented data and do not replace questions from your organization.').format(count=reported) }}</p>
+{% for title,rows in groups if rows %}<h3>{{title}} · {{rows|length}}</h3>{% for s in rows %}<details><summary>{{s.name}}</summary><p>{{s.prompt}}</p><p>{{ tr('Expected in the answer') }}: <code>{{s.expected.split('\n')|join(' · ')}}</code></p>{% if s.files %}<p>{{ tr('Files') }}: {{s.files|join(', ')}}</p>{% endif %}<form method="post"><input type="hidden" name="id" value="{{s.id}}"><button class="secondary" name="action" value="delete">{{ tr('Delete sample') }}</button></form></details>{% endfor %}{% endfor %}
 <form method="post"><button class="secondary" name="action" value="defaults">{{ tr('Add the built-in samples') }}</button></form>
-<details {% if source %}open{% endif %}><summary>{{ tr('Add a sample') }}</summary><form method="post" enctype="multipart/form-data" class="quality-form">{% if source %}<input type="hidden" name="source" value="{{source.run_id}}">{% endif %}
+<details {% if source %}open{% endif %}><summary>{{ tr('Add a sample') }}</summary><form method="post" enctype="multipart/form-data" class="quality-form">{% if source %}<input type="hidden" name="source" value="{{source.run_id}}"><p>{{reasons[source.reason]}}{% if source.note %} · {{source.note}}{% endif %}</p><p>{{ tr('Remove personal data. Files are not shared with the report, so attach a small file that shows the same problem.') }}</p>{% endif %}
 <label>{{ tr('Name') }}<input name="name" required maxlength="100"></label>
 <label>{{ tr('Request') }}<textarea name="prompt" rows="3" required maxlength="8000">{{source.prompt[:8000] if source else ''}}</textarea></label>
 <label>{{ tr('Expected in the answer') }}<textarea name="expected" rows="3" required maxlength="2000" placeholder="4300000&#10;37.5 ±0.1&#10;Seoul"></textarea><small>{{ tr('One value per line. All of them must appear. Add ±1% or ±0.5 to allow a difference.') }}</small></label>

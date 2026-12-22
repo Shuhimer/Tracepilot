@@ -1,14 +1,13 @@
 """Answer grading, ratings, shared candidates and the comparison of two settings."""
-import csv
-from io import BytesIO, StringIO
-import json
+from io import BytesIO
+from itertools import product
 import os
-from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 from psycopg.types.json import Jsonb
 from smoke import app, db
-from service.quality import grade
+from service.quality import chance, compare, grade
 
 
 def grading():
@@ -22,28 +21,27 @@ def grading():
         assert grade(expected, answer), (expected, answer)
 
 
-def built_in():
-    """Calculate every built-in answer again from its files."""
-    samples = json.loads((Path(__file__).parents[1] / "service/quality_samples.json").read_text())
-    tables = [{name: list(csv.DictReader(StringIO(text))) for name, text in item["files"].items()} for item in samples]
-    months = {}
-    for row in tables[0]["sales.csv"]:
-        months[row["month"]] = months.get(row["month"], 0) + int(row["revenue_krw"])
-    orders = {row["order_id"]: int(row["amount"]) for row in tables[2]["orders.csv"] if row["amount"]}
-    regions, places = {}, {row["store_id"]: row["region"] for row in tables[3]["stores.csv"]}
-    for row in tables[3]["sales.csv"]:
-        regions[places[row["store_id"]]] = regions.get(places[row["store_id"]], 0) + int(row["revenue"])
-    best = max(regions, key=regions.get)
-    units = [(int(row["unit_price"]), int(row["quantity"])) for row in tables[4]["units.csv"]]
-    answers = [sum(months.values()), f"{(months['2026-03'] / months['2026-01'] - 1) * 100:.1f}", f"{len(orders)}\n{sum(orders.values())}",
-               f"{best}\n{regions[best]}", f"{sum(a * b for a, b in units) / sum(b for _, b in units):.2f}"]
-    assert [item["expected"] for item in samples] == [str(value) for value in answers], answers
-    assert all(set(item["name"]) == set(item["prompt"]) == {"en", "ko", "ja"} for item in samples)
+def statistics():
+    """The exact test, compared with counting every combination of signs."""
+    for values in ([1] * 5, [1] * 6, [1, 1, 1, -1, 0], [.4, -.2, .6, .2], [1 / 3, 2 / 3, -1 / 3], [0, 0], [.5] * 3 + [-1]):
+        steps = [round(value * 120) for value in values]
+        sums = [abs(sum(sign * step for sign, step in zip(signs, steps))) for signs in product((1, -1), repeat=len(steps))]
+        assert abs(chance(values) - sum(value >= abs(sum(steps)) for value in sums) / len(sums)) < 1e-9, values
+    assert chance([1] * 5) > .05 > chance([1] * 6)
+    pair = lambda a, b, done=5: {"done": [done, done], "correct": [a, b]}
+    # Repeating one sample does not turn it into many samples.
+    assert compare([pair(0, 5)])["chance"] == 1
+    result = compare([pair(0, 5), pair(5, 5), pair(3, 2), {"done": [0, 5], "correct": [0, 5]}])
+    assert (result["samples"], result["a"], result["b"], round(result["points"], 1)) == (3, 1, 1, 26.7)
+    assert compare([]) is None
+    started = perf_counter()
+    chance([(index % 21 - 9) / 10 for index in range(100)])
+    assert perf_counter() - started < 5
 
 
 def main():
     grading()
-    built_in()
+    statistics()
     client = app.test_client()
     with TemporaryDirectory() as blobs:
         os.environ["BLOB_ROOT"] = blobs
@@ -75,11 +73,16 @@ def main():
         sample = dict(action="save", name="From a user", prompt="Total of data.csv?", expected=" 5 \n\n", source=str(run))
         assert post(page, **sample, files=(BytesIO(b"a\n2\n3\n"), "data.csv")).status_code == 303
         assert "secret question" not in get(page).text and post(page, **sample).status_code == 409
-        for _ in range(2):
-            assert post(page, action="defaults").status_code == 303
+        # Adding them again, in another language or over those of an earlier version, creates no duplicates.
+        for language in ("en", "en", "ko"):
+            with db() as c:
+                if language == "ko":
+                    c.execute("UPDATE quality_sample SET builtin=NULL WHERE name='Growth rate'")
+            assert client.post(page, auth=("operator", "pw"), data={"action": "defaults"}, headers={
+                "Origin": "https://test", "Accept-Language": language}).status_code == 303
         with db() as c:
             samples = {row["name"]: str(row["id"]) for row in c.execute("SELECT id,name FROM quality_sample")}
-            assert len(samples) == 6
+            assert len(samples) == 31 and c.execute("SELECT name FROM quality_sample WHERE reported").fetchone()["name"] == "From a user"
             release = c.execute("""INSERT INTO skill_release(author,name,description,body,state,version)
                 VALUES ('bob','totals','Totals','Sum it','approved',1) RETURNING id""").fetchone()["id"]
             c.execute("INSERT INTO model_price(model_id,input_rate,cached_rate,output_rate) VALUES ('m',2,1,10)")
@@ -106,10 +109,51 @@ def main():
             finish(row, status, answer)
         result = get(made.location).text
         assert "0 / 2" in result and "2 / 2" in result and "Not found: 5" in result and "$0.0050" in result, result
+        # The same comparison again adds to the result. Unequal counts and stopped runs are allowed.
+        assert "No clear difference" in result and "Reported by people" in result
+        assert post(made.location, "alice", action="repeat").status_code == 403
+        assert post(made.location, action="repeat", rounds="9").status_code == 400
+        assert post(made.location, action="repeat", rounds="2").status_code == 303
+        assert post(made.location, action="repeat", rounds="1").status_code == 409
+        with db() as c:
+            more = c.execute("""SELECT q.position,q.side,q.round,r.id,r.prompt,r.storage_id,r.tool_settings->'skill_snapshot' AS skills
+                FROM quality_result q JOIN analysis_run r ON r.id=q.run_id WHERE q.round>1 ORDER BY r.storage_id,r.created_at,q.round,q.position""").fetchall()
+            assert len(more) == 8 and {row["round"] for row in more} == {2, 3} and len({row["storage_id"] for row in more}) == 2
+            assert not {row["storage_id"] for row in more} & {row["storage_id"] for row in runs}
+            assert all(bool(row["skills"]) == (row["side"] == 1) and row["prompt"].endswith(f"@sample-{row['position']+1}") for row in more)
+        for row in more:
+            if row["round"] == 2:
+                finish(row, "succeeded", "5 and 4,300,000" if row["side"] else "none")
+        with db() as c:
+            c.execute("UPDATE analysis_run SET status='running' WHERE id=%s", (next(row["id"] for row in more if row["round"] == 3),))
+        assert "4 runs remaining" in get(made.location).text
+        assert post(made.location, "alice", action="stop").status_code == 403
+        assert post(made.location, action="stop").status_code == 303
+        with db() as c:
+            states = c.execute("SELECT r.status,r.cancel_requested FROM quality_result q JOIN analysis_run r ON r.id=q.run_id WHERE q.round=3").fetchall()
+            assert sorted(row["status"] for row in states) == ["canceled"] * 3 + ["running"] and all(row["cancel_requested"] for row in states)
+            c.execute("UPDATE analysis_run SET status='canceled' WHERE status='running'")
+        result = get(made.location).text
+        assert "0 / 4" in result and "4 / 4" in result and "+100.0" in result and "50.0%" in result and "No clear difference" in result, result
+        # Limits: rounds of one comparison, and runs started at once.
+        assert post(made.location, action="repeat", rounds="5").status_code == 303 and post(made.location, action="stop").status_code == 303
+        assert post(made.location, action="repeat", rounds="3").status_code == 400
+        everything = list(samples.values())
+        assert post(page, action="evaluate", name="Large", sample=everything, rounds="5", b_effort="high").status_code == 400
+        large = post(page, action="evaluate", name="Large", sample=everything, rounds="1", b_effort="high")
+        assert large.status_code == 303 and "62 runs remaining" in get(large.location).text and post(large.location, action="stop").status_code == 303
+        # A comparison from before migration 070 can be read, but not repeated.
+        with db() as c:
+            c.execute("UPDATE quality_result SET prompt=NULL,bundle=NULL WHERE evaluation_id::text=%s", (large.location.rsplit("/", 1)[-1],))
+        assert "Repeat comparison" not in get(large.location).text and post(large.location, action="repeat").status_code == 409
+        with db() as c:
+            c.execute("UPDATE skill_release SET state='closed'")
+        assert post(made.location, action="repeat").status_code == 409
+
         # Results outlive the chats that produced them.
         with db() as c:
             c.execute("DELETE FROM analysis_session")
-        assert get(made.location).text.count("2 / 2") == 1
+        assert get(made.location).text.count("4 / 4") == 1
 
         # A skill trial can use the same samples.
         with db() as c:

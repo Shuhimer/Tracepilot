@@ -47,7 +47,7 @@ jobs:
           - suite: Files and storage
             tests: workspace_archive upload_locking upload_conflicts file_uploads run_files mcp_oauth agent_tasks run_restore retained_storage storage_quota artifact_history git_review
           - suite: Controller and usage
-            tests: recovery runtime_capacity controller_load quality runtime_usage run_lifecycle active_jobs usage usage_admin schedules organization operations turn_usage roadmap_upgrade cancel_run system_settings runtime_profiles runtime_registry_admin monitoring schedule_workflows cost organization_policy workflow_templates runtime_inputs
+            tests: recovery runtime_capacity controller_load quality quality_samples runtime_usage run_lifecycle active_jobs usage usage_admin schedules organization operations turn_usage roadmap_upgrade cancel_run system_settings runtime_profiles runtime_registry_admin monitoring schedule_workflows cost organization_policy workflow_templates runtime_inputs
           - suite: Chromium
             tests: download_browser transfer_browser run_notice_browser tabs_browser composer_browser cancel_browser settings_navigation storage_cleanup system_settings_browser product_navigation accessibility_browser
           - suite: Pi worker

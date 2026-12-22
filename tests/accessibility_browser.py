@@ -30,17 +30,21 @@ def content():
             c.execute("UPDATE analysis_run SET status=%s,answer=%s WHERE id=%s", (status, answer, rid))
         c.execute("INSERT INTO personal_skill(owner_id,name,description,body,enabled) VALUES ('alice','sum','Sum','Add numbers',true)")
         c.execute("INSERT INTO quality_sample(name,prompt,expected) VALUES ('One','1+1?','2')")
-    return space, chat
+        comparison = c.execute("INSERT INTO quality_evaluation(created_by,name,sides) VALUES ('operator','Effort','[{},{\"effort\":\"high\"}]') RETURNING id").fetchone()["id"]
+        c.execute("""INSERT INTO quality_result(evaluation_id,position,round,side,name,prompt,expected,outcome)
+            SELECT %s,p,1,s,'Sample '||p,'1+1?','2',jsonb_build_object('status','succeeded','answer','It is 2','correct',s=1 OR p=1,'missing','["2"]'::jsonb)
+            FROM generate_series(1,8) p,generate_series(0,1) s""", (comparison,))
+    return space, chat, comparison
 
 
 def main():
     source, host = axe_source(), serve(app)
     os.environ.update(PUBLIC_ORIGIN=host, TRACEPILOT_INTEGRATION_API="true", TRACEPILOT_PERSONAL_TOKENS="true")
-    space, chat = content()
+    space, chat, comparison = content()
     pages = [("alice", path) for path in (
         "/", f"/sessions/{chat}", "/?view=files", "/?view=chats", "/?view=reports", f"/storage/{space}", f"/storage/{space}/preferences",
         "/schedules", "/jobs", "/notifications", "/settings/skills", "/settings/connections/personal", "/settings/library", "/settings/memory", "/settings/tokens")] + [("operator", path) for path in (
-        "/admin/system", "/admin/operations", "/admin/storage", "/admin/usage", "/admin/accounts", "/admin/audit", "/admin/skills", "/admin/quality", "/admin/storage-quotas", "/settings/connections/shared")]
+        "/admin/system", "/admin/operations", "/admin/storage", "/admin/usage", "/admin/accounts", "/admin/audit", "/admin/skills", "/admin/quality", f"/admin/quality/{comparison}", "/admin/storage-quotas", "/settings/connections/shared")]
     problems = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"), args=["--no-sandbox"])

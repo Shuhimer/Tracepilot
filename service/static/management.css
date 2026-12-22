@@ -337,6 +337,8 @@ dialog.guide-beside {right:410px}
 .quality-form > button { justify-self: start; }
 .quality-form label:not(.check) { display: grid; gap: 4px; }
 .quality-form fieldset { display: grid; gap: 10px; align-content: start; border: 1px solid var(--line); border-radius: 8px; }
+.quality-samples > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 14px; }
+.quality-page summary { overflow-wrap: anywhere; }
 .quality-page table { border-collapse: collapse; }
 .quality-page :is(th, td) { padding: 6px 14px 6px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
 .quality-page pre { max-height: 320px; overflow: auto; white-space: pre-wrap; }
